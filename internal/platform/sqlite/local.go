@@ -97,6 +97,13 @@ func databaseURI(path string) (url.URL, error) {
 	return url.URL{Scheme: "file", Path: name}, nil
 }
 
+// IdentityError identifies a format mismatch without treating corruption or I/O errors as upgrades.
+type IdentityError struct{ Owner, Version int }
+
+func (e *IdentityError) Error() string {
+	return fmt.Sprintf("unsupported database identity %d or schema version %d", e.Owner, e.Version)
+}
+
 func migrate(ctx context.Context, db *sql.DB, applicationID int, migrations []string) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -123,7 +130,7 @@ func migrate(ctx context.Context, db *sql.DB, applicationID int, migrations []st
 			return err
 		}
 	case version < 1 || version > len(migrations) || owner != applicationID:
-		return fmt.Errorf("unsupported database identity %d or schema version %d", owner, version)
+		return &IdentityError{owner, version}
 	}
 	for i := version; i < len(migrations); i++ {
 		if _, err := tx.ExecContext(ctx, migrations[i]); err != nil {

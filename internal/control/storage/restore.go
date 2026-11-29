@@ -20,14 +20,24 @@ const markRestoredTargets = `UPDATE targets SET restore_epoch=(SELECT epoch FROM
    OR EXISTS (SELECT 1 FROM target_slots s WHERE s.target=targets.id))`
 
 func PrepareRestore(ctx context.Context, backup, destination string) error {
-	return sqlite.PrepareRestore(ctx, backup, destination, controlBackupID, controlApplicationID, controlSchemaVersion, func(path string) error {
+	prepare := func(path string) error {
 		s, err := Open(ctx, path)
 		if err != nil {
 			return err
 		}
 		err = s.enterRecovery(ctx)
 		return errors.Join(err, s.Close())
-	})
+	}
+	err := sqlite.PrepareRestore(ctx, backup, destination, controlBackupID, controlApplicationID, controlApplicationID, controlSchemaVersion, prepare)
+	if hasFormat(err, previousBackupID) {
+		return sqlite.PrepareRestore(ctx, backup, destination, previousBackupID, previousControlID, controlApplicationID, 4, func(stage string) error {
+			if err := upgradeControl(ctx, stage, false); err != nil {
+				return err
+			}
+			return prepare(stage)
+		})
+	}
+	return err
 }
 
 func (s *Store) enterRecovery(ctx context.Context) error {

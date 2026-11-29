@@ -17,9 +17,9 @@ make build
 sudo make install
 # /usr/local/bin/moori、/usr/local/bin/moori-agent
 
-make release-agent VERSION=0.3.0
-# dist/release/moori-agent-0.3.0-linux-amd64.tar.gz
-# dist/release/moori-agent-0.3.0-linux-arm64.tar.gz
+make release-agent VERSION=0.3.1
+# dist/release/moori-agent-0.3.1-linux-amd64.tar.gz
+# dist/release/moori-agent-0.3.1-linux-arm64.tar.gz
 # dist/release/SHA256SUMS、sizes.txt
 ```
 
@@ -28,8 +28,8 @@ make release-agent VERSION=0.3.0
 ## 镜像
 
 ```bash
-docker build -f deploy/Dockerfile -t moori:0.3.0 .
-docker build -f deploy/Dockerfile.agent -t moori-agent:0.3.0 .
+docker build -f deploy/Dockerfile -t moori:0.3.1 .
+docker build -f deploy/Dockerfile.agent -t moori-agent:0.3.1 .
 ```
 
 默认的主服务镜像和 Agent 镜像都包含 Docker CLI 和 Compose 插件。主服务镜像包含控制台与本机执行器，Agent 镜像用于其他 Linux 节点。两类执行器均通过所在节点的 Docker socket 工作。两个镜像均以 `/data` 持久化各自的数据。
@@ -38,17 +38,17 @@ Makefile 使用 `IMG_SERVER=moori` 和 `IMG_AGENT=moori-agent` 默认值。`make
 
 ```bash
 docker buildx build -f deploy/Dockerfile --platform linux/amd64,linux/arm64 \
-  -t REGISTRY/moori:0.3.0 --push .
+  -t REGISTRY/moori:0.3.1 --push .
 docker buildx build -f deploy/Dockerfile.agent --platform linux/amd64,linux/arm64 \
-  -t REGISTRY/moori-agent:0.3.0 --push .
+  -t REGISTRY/moori-agent:0.3.1 --push .
 ```
 
 仅管理远程 Agent 时，可用同一个 Dockerfile 的 `control` 目标构建轻量主服务。该目标只打包主程序和运行时基础文件，并默认关闭本机执行。给轻量镜像使用独立的 `-slim` 标签：
 
 ```bash
-make image-control VERSION=0.3.0
+make image-control VERSION=0.3.1
 docker buildx build -f deploy/Dockerfile --target control --platform linux/amd64,linux/arm64 \
-  -t REGISTRY/moori:0.3.0-slim --push .
+  -t REGISTRY/moori:0.3.1-slim --push .
 ```
 
 单架构本地验证可使用 `--platform linux/amd64 --load`。体积以当前版本实际构建结果为准。
@@ -63,6 +63,6 @@ docker buildx build -f deploy/Dockerfile --target control --platform linux/amd64
 
 将已验证的改动推送到 `dev`，合并到 `main` 后，在对应的主分支提交上创建带注解的版本标签（`git tag -a`）并推送。GitHub Release 直接使用标签注解作为发行说明，写明用户可见变化和升级要求。发布前同步更新首页、两个 Compose 示例和控制台生成的 Agent 安装命令中的镜像版本。
 
-GitHub Actions 在向 `main` 推送或发起 PR 时运行测试、浏览器回归、静态检查和构建。推送形如 `v0.3.0` 的正式版本标签后，流水线先通过相同检查，再向 GHCR 推送相应版本的主服务和 Agent 双架构镜像，最后在 GitHub Release 提供 Agent 的双架构安装包、SHA256SUMS 和 sizes.txt。发布前必须通过 `make test`、`make vet` 和 `MOORI_BROWSER_BIN=/path/to/chromium make test-browser`；默认 Go 测试跳过浏览器，不能代替这一项。Compose 纳管改动还需在独立的 Linux Docker 环境核对卷和网络绑定、同机端口切换及失败回退。镜像构建后可在该环境执行 `bash scripts/smoke-multinode.sh moori:0.3.0 moori-agent:0.3.0`，核对两个 Docker 引擎的部署结果。脚本需要 Bash、curl、jq，并会启动临时的嵌套 Docker 引擎；它不使用生产环境。
+GitHub Actions 在向 `main` 推送或发起 PR 时运行测试、浏览器回归、静态检查和构建。推送形如 `v0.3.1` 的正式版本标签后，流水线先通过相同检查，再向 GHCR 推送相应版本的主服务和 Agent 双架构镜像，最后在 GitHub Release 提供 Agent 的双架构安装包、SHA256SUMS 和 sizes.txt。发布前必须通过 `make test`、`make vet` 和 `MOORI_BROWSER_BIN=/path/to/chromium make test-browser`；默认 Go 测试跳过浏览器，不能代替这一项。Compose 纳管改动还需在独立的 Linux Docker 环境核对卷和网络绑定、同机端口切换及失败回退。镜像构建后可在该环境执行 `bash scripts/smoke-multinode.sh moori:0.3.1 moori-agent:0.3.1`，核对两个 Docker 引擎的部署结果。脚本需要 Bash、curl、jq，并会启动临时的嵌套 Docker 引擎；它不使用生产环境。
 
-从 0.2.2 升级可继续使用原控制库和节点凭证。从 0.2.1 或更早版本切换到 0.3.0 时，主服务需要新控制库。先备份并保留旧卷，再从宿主机或外部运维环境更新主服务和 Agent。主服务会在替换时短暂停止，因此不通过这个实例自身的部署队列升级它。具体步骤见[运行要求](compatibility.md#更新)和[备份恢复](backup-recovery.md)。
+从旧版升级到 0.3.1 时，沿用原数据库路径和密钥，从宿主机或外部运维环境替换主服务和 Agent 镜像。主服务启动会自动备份并升级旧格式控制库。具体步骤见[部署指南](deployment.md)和[备份恢复](backup-recovery.md)。

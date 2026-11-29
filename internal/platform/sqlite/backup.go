@@ -18,7 +18,7 @@ func Backup(ctx context.Context, source, destination string, applicationID, back
 
 // PrepareRestore copies and validates the snapshot, then applies the
 // application's recovery barrier before the new live-format file is visible.
-func PrepareRestore(ctx context.Context, source, destination string, backupID, applicationID, maxVersion int, prepare func(string) error) error {
+func PrepareRestore(ctx context.Context, source, destination string, backupID, applicationID, destinationID, maxVersion int, prepare func(string) error) error {
 	if err := VerifyBackup(ctx, source, backupID, maxVersion); err != nil {
 		return err
 	}
@@ -27,7 +27,7 @@ func PrepareRestore(ctx context.Context, source, destination string, backupID, a
 			return err
 		}
 		return prepare(stage)
-	}, applicationID)
+	}, destinationID)
 }
 
 func publishSnapshot(ctx context.Context, source, destination string, standalone bool, sourceID, maxVersion int, prepare func(string) error, destinationID int) error {
@@ -170,7 +170,7 @@ func checkIdentity(ctx context.Context, db *sql.DB, applicationID, maxVersion in
 		return err
 	}
 	if owner != applicationID || version < 1 || version > maxVersion {
-		return fmt.Errorf("unsupported SQLite application ID %d or schema version %d", owner, version)
+		return &IdentityError{owner, version}
 	}
 	return nil
 }

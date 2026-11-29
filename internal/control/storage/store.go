@@ -57,6 +57,12 @@ const agentVersionSchema = "ALTER TABLE agent_credentials ADD COLUMN reported_ve
 
 func Open(ctx context.Context, path string) (*Store, error) {
 	db, err := sqlite.Open(ctx, path, controlApplicationID, schema, indexes, agentIdentityHistory, agentVersionSchema)
+	if hasFormat(err, previousControlID) {
+		if err = upgradeControl(ctx, path, true); err != nil {
+			return nil, fmt.Errorf("upgrade control database %q: %w", path, err)
+		}
+		db, err = sqlite.Open(ctx, path, controlApplicationID, schema, indexes, agentIdentityHistory, agentVersionSchema)
+	}
 	if err != nil {
 		return nil, err
 	}

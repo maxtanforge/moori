@@ -2,12 +2,12 @@
 
 Moori 是面向个人和小型团队的 Docker 管理控制台。在浏览器中切换节点，管理容器、Compose 项目、镜像、网络和卷，查看实时日志、容器终端和资源监控。主服务直接管理本机 Docker；其他 Linux 主机通过 Agent 主动接入。
 
-| 部署位置 | v0.3.0 镜像 | 持久化数据 |
+| 部署位置 | v0.3.1 镜像 | 持久化数据 |
 | --- | --- | --- |
-| 控制台所在主机 | `ghcr.io/maxtanforge/moori:0.3.0` | `/data/moori.db` 和本机执行账本 `/data/moori.db.local.db` |
-| 每台远程 Docker 主机 | `ghcr.io/maxtanforge/moori-agent:0.3.0` | `/data/agent.db` |
+| 控制台所在主机 | `ghcr.io/maxtanforge/moori:0.3.1` | `/data/moori.db` 和本机执行账本 `/data/moori.db.local.db` |
+| 每台远程 Docker 主机 | `ghcr.io/maxtanforge/moori-agent:0.3.1` | `/data/agent.db` |
 
-两个镜像均支持 Linux AMD64 和 ARM64。从 0.2.2 升级可沿用原数据卷。从 0.2.1 或更早版本切换时，主服务需要全新控制库。先备份并保留旧数据卷，再为 0.3.0 创建新卷并重新配置节点和流水线。[v0.3.0 发行说明](https://github.com/maxtanforge/moori/releases/tag/v0.3.0)
+两个镜像均支持 Linux AMD64 和 ARM64。升级时沿用原主服务数据卷、数据库路径和密钥。0.3.1 首次打开旧控制库时会先创建校验过的备份，再原地升级。[v0.3.1 发行说明](https://github.com/maxtanforge/moori/releases/tag/v0.3.1)
 
 ## 启动本机控制台
 

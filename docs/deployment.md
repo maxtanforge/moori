@@ -2,7 +2,9 @@
 
 主服务为 `moori`，可直接部署本机 Docker，无需单独安装 Agent。其他机器运行 `moori-agent`，主动连接主服务。下列命令在 Linux 上执行，示例使用可信内网中的主服务地址直连。需持续保留主库、本机执行账本及远程 Agent 的数据目录。
 
-从 0.2.2 升级可继续使用原控制库和节点凭证。从 0.2.1 或更早版本切换到 0.3.0 时，请先停止接收发布并核对未完成的任务。备份并保留旧主服务数据卷与密钥，为新主服务挂载单独的空卷。首次登录后重新登记节点、共享仓库凭证和流水线授权，并在 CI 中更新 Secret。如需回退，使用旧镜像与原卷。
+升级至 0.3.1 时，先停止提交新任务并核对未完成的执行，保留主服务和 Agent 原有的数据卷、密钥和启动参数，替换镜像后启动。已发布的 0.1.x、0.2.x 旧格式控制库会自动原地升级。主服务先在库文件旁写入并校验 `<数据库路径>.pre-0.3.1-*.backup`，再在一个事务中升级。已有账号、节点凭证、CI 令牌及其授权和发布记录会继续使用。已有 0.3.0 格式的控制库直接打开。
+
+如果 0.3.0 已报 `unsupported database identity 1297043299`，使用 0.3.1 挂载报错时的原数据卷即可。如果已经换用新库，先确认原库位置，再在停机状态下将主服务指回原库。升级失败时查看主服务日志，解决错误后可重试。保留原数据及密钥，恢复升级前快照请按[备份恢复](backup-recovery.md)执行。
 
 主服务首次启动会创建 `moori.db` 及其初始结构。
 
@@ -154,12 +156,12 @@ Agent 容器默认以 root 访问宿主 Docker socket。示例通过独立命名
 以容器名 `moori-agent` 为例，提前备好原来的 `docker run` 命令，保留其中的环境变量、挂载、网络和启动参数。若旧命令带 `--rm`，停止容器会自动删除它，需保留旧镜像标签和原启动参数以便回退。
 
 ```bash
-docker pull ghcr.io/maxtanforge/moori-agent:0.3.0
+docker pull ghcr.io/maxtanforge/moori-agent:0.3.1
 docker rename moori-agent moori-agent-old
 docker stop moori-agent-old
 ```
 
-随后执行原 `docker run` 命令，沿用原容器名，按上文核对 Token 并把镜像换为 `ghcr.io/maxtanforge/moori-agent:0.3.0`。在控制台确认**原节点恢复在线**后，用 `docker rm moori-agent-old` 清理保留的旧容器。若新 Agent 未能接入，先停止新容器，再用 `docker start moori-agent-old` 启动保留的旧实例。
+随后执行原 `docker run` 命令，沿用原容器名，按上文核对 Token 并把镜像换为 `ghcr.io/maxtanforge/moori-agent:0.3.1`。在控制台确认**原节点恢复在线**后，用 `docker rm moori-agent-old` 清理保留的旧容器。若新 Agent 未能接入，先停止新容器，再用 `docker start moori-agent-old` 启动保留的旧实例。
 
 ### 使用 Compose 的节点
 
