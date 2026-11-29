@@ -195,7 +195,7 @@ docker inspect "$(docker compose -f deploy/compose.example.yml ps -aq moori)" \
 
 现有 HTTPS 网关保留浏览器的 `Origin` 和 `Sec-Fetch-Site`。现代浏览器提供同源标头时，控制台可在代理改写后端 `Host` 的情况下访问。保留原始 `Host` 和端口可兼容缺少该标头的浏览器。Agent 路由还需保留 `Authorization` 和 WebSocket 升级，代理空闲超时至少 90 秒。
 
-需要信任转发协议头时，例如为远程 Agent 下发私有 Registry 凭证，在 Moori 进程或 Compose 环境中设置 `MOORI_TRUSTED_PROXY_CIDRS`，填写 Moori 实际看到的直连代理地址。宿主机进程间回环转发可使用 `127.0.0.1/32`。网关需覆盖客户端传入的 `X-Forwarded-Proto`，并限制后端端口仅供网关访问。
+远程 Agent 使用现有 WSS 入口即可复用主服务保存的镜像仓库凭证，Traefik 可以部署在另一台机器。对于实时日志等依赖转发协议头的功能，在 Moori 进程或 Compose 环境中设置 `MOORI_TRUSTED_PROXY_CIDRS`，填写 Moori 实际看到的直连代理地址。宿主机进程间回环转发可使用 `127.0.0.1/32`。网关需覆盖客户端传入的 `X-Forwarded-Proto`，并限制后端端口仅供网关访问。
 
 [Nginx 示例](../deploy/nginx.example.conf) 使用 `https://moori.example.com` 作为浏览器入口，Agent 使用 `wss://moori.example.com/agent/v1/connect`。将示例中的域名、证书路径和上游地址换成实际值。通用请求体上限为 2 MiB；浏览器镜像导入和 Agent 档案上传路径单独使用 8 GiB 上限及流式转发。已有网关请同步更新两条路径，并用实际传输速率核对超时。[Nginx 请求体配置](https://nginx.org/en/docs/http/ngx_http_core_module.html#client_max_body_size)
 

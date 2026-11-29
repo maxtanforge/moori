@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/maxtanforge/moori/internal/core/registry"
+	"github.com/maxtanforge/moori/internal/transport/registrywire"
 )
 
 var requestID = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`)
@@ -86,7 +88,16 @@ func (c *Client) fetch(ctx context.Context, path, digest string, dest any) error
 	if err != nil {
 		return registry.ErrDenied
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	var reply *registrywire.KeyPair
+	if endpoint.Scheme == "https" {
+		req, reply, err = c.protectRequest(req, digest)
+		if err != nil {
+			return err
+		}
+	}
+	if reply == nil {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
 	if digest != "" {
 		req.Header.Set("X-Moori-Snapshot-Digest", digest)
 	}
@@ -109,13 +120,69 @@ func (c *Client) fetch(ctx context.Context, path, digest string, dest any) error
 		return registry.ErrRetry
 	}
 	const limit = 2 << 20
-	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+registrywire.Overhead+1))
 	defer clear(data)
-	if err != nil || len(data) > limit {
+	if err != nil || len(data) > limit+registrywire.Overhead {
+		return registry.ErrRetry
+	}
+	if reply != nil {
+		if resp.Header.Get("Content-Type") != registrywire.MediaType {
+			return registry.ErrDenied
+		}
+		var ok bool
+		data, ok = reply.Open(data)
+		if !ok {
+			return registry.ErrDenied
+		}
+		defer clear(data)
+	}
+	if len(data) > limit {
 		return registry.ErrRetry
 	}
 	if err := json.Unmarshal(data, dest); err != nil {
 		return registry.ErrDenied
 	}
 	return nil
+}
+
+// Discover the origin key over the Agent's verified HTTPS endpoint. Older
+// controls reject an unauthenticated request and retain their TLS policy.
+func (c *Client) protectRequest(req *http.Request, digest string) (*http.Request, *registrywire.KeyPair, error) {
+	probe := req.Clone(req.Context())
+	probe.Header.Set("Accept", registrywire.MediaType)
+	response, err := c.http.Do(probe)
+	if err != nil {
+		return nil, nil, registry.ErrRetry
+	}
+	defer response.Body.Close()
+	if response.StatusCode == http.StatusUnauthorized {
+		return req, nil, nil
+	}
+	if response.StatusCode != http.StatusNoContent {
+		return nil, nil, registry.ErrRetry
+	}
+	public, ok := registrywire.ParsePublic(response.Header.Get(registrywire.PublicKeyHeader))
+	if !ok {
+		return nil, nil, registry.ErrDenied
+	}
+	reply, err := registrywire.Generate()
+	if err != nil {
+		return nil, nil, registry.ErrRetry
+	}
+	plain, err := json.Marshal(registrywire.Request{Token: c.token, Path: req.URL.Path, Digest: digest, ReplyKey: reply.PublicHeader()})
+	if err != nil {
+		return nil, nil, registry.ErrDenied
+	}
+	defer clear(plain)
+	body, err := registrywire.Seal(public, plain)
+	if err != nil {
+		return nil, nil, registry.ErrRetry
+	}
+	protected, err := http.NewRequestWithContext(req.Context(), req.Method, req.URL.String(), bytes.NewReader(body))
+	if err != nil {
+		return nil, nil, registry.ErrDenied
+	}
+	protected.Header.Set("Accept", registrywire.MediaType)
+	protected.Header.Set("Content-Type", registrywire.MediaType)
+	return protected, &reply, nil
 }
