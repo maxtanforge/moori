@@ -65,4 +65,4 @@ docker buildx build -f deploy/Dockerfile --target control --platform linux/amd64
 
 GitHub Actions 在向 `main` 推送或发起 PR 时运行测试、浏览器回归、静态检查和构建。推送形如 `v0.3.0` 的正式版本标签后，流水线先通过相同检查，再向 GHCR 推送相应版本的主服务和 Agent 双架构镜像，最后在 GitHub Release 提供 Agent 的双架构安装包、SHA256SUMS 和 sizes.txt。发布前必须通过 `make test`、`make vet` 和 `MOORI_BROWSER_BIN=/path/to/chromium make test-browser`；默认 Go 测试跳过浏览器，不能代替这一项。Compose 纳管改动还需在独立的 Linux Docker 环境核对卷和网络绑定、同机端口切换及失败回退。镜像构建后可在该环境执行 `bash scripts/smoke-multinode.sh moori:0.3.0 moori-agent:0.3.0`，核对两个 Docker 引擎的部署结果。脚本需要 Bash、curl、jq，并会启动临时的嵌套 Docker 引擎；它不使用生产环境。
 
-从 0.2.x 切换到 0.3.0 时，主服务需要新控制库。先备份并保留旧卷，再从宿主机或外部运维环境更新主服务和 Agent。主服务会在替换时短暂停止，因此不通过这个实例自身的部署队列升级它。具体步骤见[运行要求](compatibility.md#更新)和[备份恢复](backup-recovery.md)。
+从 0.2.2 升级可继续使用原控制库和节点凭证。从 0.2.1 或更早版本切换到 0.3.0 时，主服务需要新控制库。先备份并保留旧卷，再从宿主机或外部运维环境更新主服务和 Agent。主服务会在替换时短暂停止，因此不通过这个实例自身的部署队列升级它。具体步骤见[运行要求](compatibility.md#更新)和[备份恢复](backup-recovery.md)。
