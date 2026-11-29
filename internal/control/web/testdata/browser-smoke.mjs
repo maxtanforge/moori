@@ -96,6 +96,36 @@ try {
       const revoked = await fetch(path + '/' + encodeURIComponent(id),{method:'DELETE'});
       return [created.status,revoked.status];
     })()`),[201,204],'webhook revocation preserves the console session');
+    const bindingUpdate = await evaluate(`(async () => {
+      const {request} = await import('/api.js');
+      const targets = '/api/v1/ci/targets';
+      const before = await request(targets,{project:'app',target:'prod',node:'@local',generation:1,
+        container:'frontend',repository:'docker.io/library/nginx'});
+      const saved = await request(targets + '/prod',{before,next:{...before,container:'frontend-next'}},undefined,undefined,'PUT');
+      const list = await request(targets);
+      return [saved.container,list.items.find(item => item.target === 'prod')?.container,document.getElementById('login-panel').hidden];
+    })()`);
+    assert.deepEqual(bindingUpdate,['frontend-next','frontend-next',true],'updating a CI environment preserves the login session');
+    const tokenEdits = await evaluate(`(async () => {
+      const {request} = await import('/api.js');
+      const tokens = '/api/v1/ci/tokens';
+      const env = await request('/api/v1/ci/targets',{project:'app',target:'compose',kind:'compose',node:'@local',generation:1});
+      const grant = {instance_id:env.instance_id,project:env.project,target:env.target};
+      const issued = await request(tokens,{id:'release-ci',ttl_hours:24});
+      const tokenPath = tokens + '/' + issued.id;
+      const grantPath = tokenPath + '/grants/' + env.target;
+      const readToken = async () => (await request(tokens)).items.find(item => item.id === issued.id);
+      await request(grantPath,grant,undefined,undefined,'PUT');
+      const added = await readToken();
+      await request(grantPath,{...grant,allow_publish:true},undefined,undefined,'PUT');
+      const edited = await readToken();
+      await request(grantPath,grant,undefined,undefined,'DELETE');
+      const removed = await readToken();
+      await request(tokenPath,undefined,undefined,undefined,'DELETE');
+      return [added.grants[0].target,added.grants[0].allow_publish,edited.grants[0].allow_publish,
+        removed.grants.length,(await readToken()).revoked,(await request('/api/v1/auth/me')).username,document.getElementById('login-panel').hidden];
+    })()`);
+    assert.deepEqual(tokenEdits,['compose',false,true,0,true,'admin',true],'token grant changes preserve the administrator session');
     console.log('PASS: setup, session, logout, login and Agent endpoint through ' + mode);
   } else if (mode === 'setup') {
     await until(`document.getElementById('setup-panel') && !document.getElementById('setup-panel').hidden`);

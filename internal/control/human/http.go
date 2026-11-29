@@ -216,9 +216,9 @@ func (h *handler) password(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) sessionCookieName(r *http.Request) string {
-	// Use the browser's HTTPS origin for cookie attributes after the CSRF check.
-	if httpproxy.HTTPS(r, h.trustedProxies) || (r.Method == http.MethodPost || r.Method == http.MethodDelete) &&
-		strings.HasPrefix(r.Header.Get("Origin"), "https://") {
+	// A TLS-terminating proxy can forward plain HTTP. After the CSRF check,
+	// the browser's HTTPS Origin selects the same cookie for every write method.
+	if httpproxy.HTTPS(r, h.trustedProxies) || strings.HasPrefix(r.Header.Get("Origin"), "https://") {
 		return cookieName
 	}
 	// Browsers omit Origin on same-origin reads and send this cookie over HTTPS.
