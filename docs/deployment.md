@@ -2,6 +2,8 @@
 
 主服务为 `moori`，可直接部署本机 Docker，无需单独安装 Agent。其他机器运行 `moori-agent`，主动连接主服务。下列命令在 Linux 上执行，示例使用可信内网中的主服务地址直连。需持续保留主库、本机执行账本及远程 Agent 的数据目录。
 
+从 0.2.x 切换到 0.3.0 时，请先停止接收发布并核对未完成的任务。备份并保留旧主服务数据卷与密钥，为新主服务挂载单独的空卷。首次登录后重新登记节点、共享仓库凭证和流水线授权，并在 CI 中更新 Secret。如需回退，使用旧镜像与原卷。
+
 主服务首次启动会创建 `moori.db` 及其初始结构。
 
 ## 数据目录
@@ -31,7 +33,7 @@ moori serve
 
 ### 创建本机部署目标
 
-在「运行环境」可查看自动接入的「本机 Docker」。在「系统设置 → 流水线接入 → 部署记录」点击「创建部署目标」展开表单。选择「本机 Docker」后填写项目和目标名称即可创建。
+在「运行环境」可查看自动接入的「本机 Docker」。在「系统设置 → 流水线接入」点击「接入应用」，填写应用与环境标识，选择部署方式和本机执行节点后保存。
 
 主服务需要访问 `/var/run/docker.sock`，系统需提供 Docker CLI 和 Compose 插件。默认自动检测并接入本机，示例 Compose 无需额外启动参数。页面会显示 `local` 是否可用。需要显式控制时，可使用 `-local-execution on` 要求本机执行可用，否则启动报错；`off` 用于仅管理远程机器。
 
@@ -123,7 +125,7 @@ docker build -f deploy/Dockerfile.agent -t moori-agent:latest .
 
 ```bash
 docker compose -f deploy/compose.example.yml up -d
-# 登录后在「系统设置 → 流水线接入 → 部署记录」创建本机部署目标。
+# 登录后在「系统设置 → 流水线接入」接入应用并选择本机执行节点。
 ```
 
 只有管理其他机器时才启动 Agent。使用网页下载的配置，或使用 `deploy/compose.agent.example.yml`。在远程主机为 Compose 准备权限为 0600 的 `.env`，填入实际连接地址和 Token：
@@ -143,7 +145,7 @@ Agent 容器默认以 root 访问宿主 Docker socket。示例通过独立命名
 
 ## 升级远程 Agent
 
-升级远程节点时使用 `moori-agent` 镜像。升级前确认当前节点没有正在执行的操作，并保留原有的 Token、主服务连接地址、Docker socket 和 `/data` 挂载。使用凭证文件的节点沿用原文件。
+升级远程节点时使用 `moori-agent` 镜像。升级前确认当前节点没有正在执行的操作，并保留 Docker socket 和 Agent 的 `/data` 挂载。主服务沿用原控制库时可复用原 Token。主服务换用新控制库时，请使用新签发的 Token。使用凭证文件的节点，将新签发的 Token 写入 Agent 挂载的凭证文件。
 
 请在远程宿主机按原部署方式升级 Agent。若让 Agent 通过控制台替换自身容器，旧进程停止时可能中断后续改名、启动和验证步骤。
 
@@ -152,12 +154,12 @@ Agent 容器默认以 root 访问宿主 Docker socket。示例通过独立命名
 以容器名 `moori-agent` 为例，提前备好原来的 `docker run` 命令，保留其中的环境变量、挂载、网络和启动参数。若旧命令带 `--rm`，停止容器会自动删除它，需保留旧镜像标签和原启动参数以便回退。
 
 ```bash
-docker pull ghcr.io/maxtanforge/moori-agent:0.2.1
+docker pull ghcr.io/maxtanforge/moori-agent:0.3.0
 docker rename moori-agent moori-agent-old
 docker stop moori-agent-old
 ```
 
-随后执行原 `docker run` 命令，沿用原容器名，仅把镜像换为 `ghcr.io/maxtanforge/moori-agent:0.2.1`。在控制台确认**原节点恢复在线**后，用 `docker rm moori-agent-old` 清理保留的旧容器。若新 Agent 未能接入，先停止新容器，再用 `docker start moori-agent-old` 启动保留的旧实例。
+随后执行原 `docker run` 命令，沿用原容器名，按上文核对 Token 并把镜像换为 `ghcr.io/maxtanforge/moori-agent:0.3.0`。在控制台确认**原节点恢复在线**后，用 `docker rm moori-agent-old` 清理保留的旧容器。若新 Agent 未能接入，先停止新容器，再用 `docker start moori-agent-old` 启动保留的旧实例。
 
 ### 使用 Compose 的节点
 

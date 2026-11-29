@@ -1810,11 +1810,11 @@ try {
     await evaluate(`var ciTarget=document.getElementById('ci-target-form'); ciTarget.elements.project.value='my-app'; ciTarget.elements.target.value='edge-ci'; ciTarget.elements.repository.value='nginx:latest'; ciTarget.requestSubmit()`);
     await until("document.getElementById('ci-token-form')");
     assert.equal(await evaluate(`fetch('/api/v1/ci/targets',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({project:'second-app',target:'remote-ci',node:'test-worker',generation:1,container:'remote-app',repository:'docker.io/library/nginx'})}).then(r=>r.status)`),201);
+      body:JSON.stringify({project:'second-app',target:'remote-ci',node:'test-worker',generation:1,container:'remote-app',repository:'docker.io/library/nginx'})}).then(async r=>{window.remoteCIInstance=(await r.json()).instance_id;return r.status})`),201);
     await evaluate("document.getElementById('ci-token-form').closest('details').open=true");
     await evaluate(`var ciTokenForm=document.getElementById('ci-token-form');ciTokenForm.elements.id.value='gitea-edge';ciTokenForm.requestSubmit()`);
     await until("document.querySelector('#ci-token')?.value.startsWith('moori_ci_')");
-    assert.equal(await evaluate(`fetch('/api/v1/ci/tokens/gitea-edge/grants/remote-ci',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({project:'second-app',target:'remote-ci'})}).then(r=>r.status)`),204);
+    assert.equal(await evaluate(`fetch('/api/v1/ci/tokens/gitea-edge/grants/remote-ci',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({project:'second-app',target:'remote-ci',instance_id:window.remoteCIInstance})}).then(r=>r.status)`),204);
     assert.match(await evaluate("document.getElementById('ci-gitea-setup').value"), /api\/v1\/container-deployments/);
     assert.equal(await evaluate("document.getElementById('ci-gitea-setup').value.includes(document.getElementById('ci-token').value)"),false);
     const ciFlow = await evaluate(`(async () => {

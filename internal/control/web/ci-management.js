@@ -489,7 +489,7 @@ function showCITarget(target, back, tokensOnly = false, saved = '') {
     const version = ciCredentialEpoch;
     const input = {id:data.get('id').trim(),ttl_hours:Number(data.get('custom_hours') ?? data.get('ttl_hours'))};
     const grants = additionalTargets?.selectedGrants() || [];
-    if (target) grants.unshift({project:target.project,target:target.target,allow_publish:data.has('allow_publish')});
+    if (target) grants.unshift({instance_id:target.instance_id,project:target.project,target:target.target,allow_publish:data.has('allow_publish')});
     input.grants = grants;
     const result = await request(tokensAPI,input);
     if (!body.isConnected || version !== ciCredentialEpoch || currentRoute() !== (tokensOnly ? ciTokensPath : ciSettingsPath)) return;
@@ -553,7 +553,7 @@ async function authorizeExistingToken(target,reload) {
   if (target.kind==='compose') fields.push(field('publish','允许发布 Compose 版本',{type:'checkbox'}));
   status.textContent='';
   panel.append(managedForm(fields,'确认授权',async data=>{
-    await request(tokensAPI+'/'+enc(data.get('id'))+'/grants/'+enc(target.target),{project:target.project,target:target.target,allow_publish:data.has('publish')},undefined,undefined,'PUT');
+    await request(tokensAPI+'/'+enc(data.get('id'))+'/grants/'+enc(target.target),{instance_id:target.instance_id,project:target.project,target:target.target,allow_publish:data.has('publish')},undefined,undefined,'PUT');
     if (panel.isConnected && element('management-dialog').open) element('management-dialog').close();
     await reload();
   },undefined,status));
@@ -581,7 +581,7 @@ async function configureTokenGrants(token,reload) {
   if (!targets.size) { status.textContent='暂无部署环境。接入应用后即可授权。'; return; }
   const selector = optionField('target','部署环境',[...targets.values()].map(t=>[t.target,t.project+' / '+t.target]));
   const permission = field('permission','环境权限',{},'select');
-  const grants = new Map((token.grants || []).map(g=>[g.target,g]));
+  const grants = new Map((token.grants || []).filter(g=>g.instance_id===targets.get(g.target)?.instance_id).map(g=>[g.target,g]));
   function selectTarget() {
     const t = targets.get(selector.lastElementChild.value);
     const select = permission.lastElementChild;
@@ -601,7 +601,7 @@ async function configureTokenGrants(token,reload) {
   showImpact();
   panel.append(managedForm([selector,permission,impact],'保存环境授权',async data=>{
     const t=targets.get(data.get('target'));
-    const grant={project:t.project,target:t.target,allow_publish:data.get('permission')==='publish'};
+    const grant={instance_id:t.instance_id,project:t.project,target:t.target,allow_publish:data.get('permission')==='publish'};
     const remove=data.get('permission')==='none';
     await request(tokensAPI+'/'+enc(token.id)+'/grants/'+enc(t.target),grant,undefined,undefined,remove?'DELETE':'PUT');
     if (!panel.isConnected) return;
@@ -644,7 +644,7 @@ function tokenList(tokens,status,target) {
     confirmation.id = 'ci-revoke-confirmation';
     const confirm = managementButton(target ? '确认解除授权' : '确认撤销',async () => {
       const path=tokensAPI+'/'+enc(item.id);
-      if (target) await request(path+'/grants/'+enc(target.target),{project:target.project,target:target.target},undefined,undefined,'DELETE');
+      if (target) await request(path+'/grants/'+enc(target.target),{instance_id:target.instance_id,project:target.project,target:target.target},undefined,undefined,'DELETE');
       else await request(path,undefined,undefined,undefined,'DELETE');
       if (!tokens.isConnected) return;
       if (element('ci-credential')?.dataset.id === item.id) clearCICredential();
@@ -771,7 +771,7 @@ function ciTokenGrantPicker() {
     void loadPage();
   });
   return {details,selectedGrants:() => choices.filter(choice => choice.include.checked).map(choice => ({
-    project:choice.target.project,target:choice.target.target,allow_publish:!!choice.publish?.checked
+    instance_id:choice.target.instance_id,project:choice.target.project,target:choice.target.target,allow_publish:!!choice.publish?.checked
   }))};
 
   async function loadPage() {

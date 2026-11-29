@@ -10,6 +10,7 @@ import (
 )
 
 type CIPipelineGrant struct {
+	InstanceID   string `json:"instance_id,omitempty"`
 	Project      string `json:"project"`
 	Target       string `json:"target"`
 	AllowPublish bool   `json:"allow_publish"`
@@ -130,8 +131,8 @@ func (s *Store) PageCIPipelineTokens(ctx context.Context, session, target, after
 	}
 	const projection = `SELECT c.id,c.expires_ms,c.revoked,`
 	const grants = `
- (SELECT json_group_array(json_object('project',x.project,'target',x.target,'allow_publish',json(CASE WHEN x.can_publish THEN 'true' ELSE 'false' END)))
- FROM ci_credential_grants x WHERE x.credential=c.id)
+ (SELECT json_group_array(json_object('instance_id',t.instance_id,'project',x.project,'target',x.target,'allow_publish',json(CASE WHEN x.can_publish THEN 'true' ELSE 'false' END)))
+ FROM ci_credential_grants x JOIN targets t ON t.id=x.target WHERE x.credential=c.id)
 `
 	query := projection + grants + " FROM service_credentials c WHERE c.id>? ORDER BY c.id LIMIT 101"
 	args := []any{after}
@@ -188,11 +189,29 @@ func (s *Store) IssueCIPipelineToken(ctx context.Context, session, id string, tt
 		return "", err
 	}
 	for _, grant := range grants {
+		if err = checkGrantInstance(ctx, tx, grant); err != nil {
+			return "", err
+		}
 		if err = grantCITarget(ctx, tx, actor, id, grant); err != nil {
 			return "", err
 		}
 	}
 	return token, tx.Commit()
+}
+
+// Browser grants are tied to the environment that the administrator selected.
+func checkGrantInstance(ctx context.Context, tx *sql.Tx, g CIPipelineGrant) error {
+	if g.InstanceID == "" {
+		return nil
+	} // Trusted programmatic callers can address a target by name.
+	var exists bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM targets WHERE id=? AND project=? AND instance_id=?)", g.Target, g.Project, g.InstanceID).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return ErrConflict
+	}
+	return nil
 }
 
 func grantCITarget(ctx context.Context, tx *sql.Tx, actor, id string, g CIPipelineGrant) error {
@@ -217,6 +236,9 @@ func (s *Store) SetCIGrant(ctx context.Context, session, id string, g CIPipeline
 		return err
 	}
 	if err = requireRecoveryComplete(ctx, tx); err != nil {
+		return err
+	}
+	if err = checkGrantInstance(ctx, tx, g); err != nil {
 		return err
 	}
 	var active bool

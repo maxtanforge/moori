@@ -34,7 +34,7 @@ func (s *Store) issueServiceCredential(ctx context.Context, id, project, target 
 	if err != nil {
 		return "", err
 	}
-	if err = grantCITarget(ctx, tx, "local", id, CIPipelineGrant{project, target, publish}); err != nil {
+	if err = grantCITarget(ctx, tx, "local", id, CIPipelineGrant{Project: project, Target: target, AllowPublish: publish}); err != nil {
 		return "", err
 	}
 	return token, tx.Commit()

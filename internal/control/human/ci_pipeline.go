@@ -120,6 +120,12 @@ func (h *handler) ciIssueToken(w http.ResponseWriter, r *http.Request) {
 	if !decodeTemplate(w, r, &body) {
 		return
 	}
+	for _, grant := range body.Grants {
+		if grant.InstanceID == "" {
+			writeError(w, storage.ErrInvalid)
+			return
+		}
+	}
 	token, err := h.store.IssueCIPipelineToken(r.Context(), h.getSession(r), body.ID, body.TTLHours, body.Grants...)
 	writeCIJSON(w, http.StatusCreated, map[string]string{"id": body.ID, "token": token}, err)
 }
@@ -171,7 +177,7 @@ func (h *handler) ciGrant(w http.ResponseWriter, r *http.Request) {
 	if !decodeTemplate(w, r, &grant) {
 		return
 	}
-	if grant.Target != r.PathValue("target") || grant.Project == "" {
+	if grant.Target != r.PathValue("target") || grant.Project == "" || grant.InstanceID == "" {
 		writeError(w, storage.ErrInvalid)
 		return
 	}
