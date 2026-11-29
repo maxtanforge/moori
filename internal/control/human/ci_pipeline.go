@@ -2,6 +2,7 @@ package human
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -54,6 +55,11 @@ func (h *handler) ciCreateTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	item, err := h.store.CreateCIPipelineTarget(r.Context(), h.getSession(r), target)
+	var invalid storage.CITargetInputError
+	if errors.As(err, &invalid) {
+		writeErrorEnvelope(w, http.StatusBadRequest, "invalid", invalid.Error())
+		return
+	}
 	writeCIJSON(w, http.StatusCreated, item, err)
 }
 

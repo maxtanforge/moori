@@ -205,8 +205,8 @@ func TestCIContainerTargetSelectsSharedRegistry(t *testing.T) {
 	if _, err := s.CreateCIPipelineTarget(ctx, admin, b); !errors.Is(err, registry.ErrDenied) {
 		t.Fatalf("selected credential outside its repository: %v", err)
 	}
-	b.Repository = "registry.example/team/web"
-	if _, err := s.CreateCIPipelineTarget(ctx, admin, b); err != nil {
-		t.Fatal(err)
+	b.Repository = "registry.example/team/web:1.2"
+	if target, err := s.CreateCIPipelineTarget(ctx, admin, b); err != nil || target.Repository != "registry.example/team/web" {
+		t.Fatal(target, err)
 	}
 }

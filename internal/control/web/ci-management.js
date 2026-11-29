@@ -122,7 +122,7 @@ function editCITarget(draft = {}) {
   const generation = field('generation','节点代次',{type:'hidden'});
   generation.hidden = true;
   const generationInput = generation.querySelector('input');
-  const repository = field('repository','镜像仓库',{required:true,maxLength:310,placeholder:'docker.io/library/nginx',value:draft.repository || ''});
+  const repository = field('repository','镜像仓库',{required:true,maxLength:384,placeholder:'例如 nginx:latest 或 ghcr.io/team/app',value:draft.repository || ''});
   const repositoryInput = repository.lastElementChild;
   const registryField = field('registry_id','共享仓库凭证（可选）',{disabled:true},'select');
   const registry = registryField.lastElementChild;
@@ -138,7 +138,7 @@ function editCITarget(draft = {}) {
   const applicationOptions = workspaceText('datalist');
   applicationOptions.id = 'ci-app-options';
   for (const item of projects) option(applicationOptions,item.id,item.id);
-  const container = field('container','容器名称',{required:true,value:draft.container || ''});
+  const container = field('container','容器名称',{required:true,maxLength:128,pattern:'[A-Za-z0-9][A-Za-z0-9_.\\-]*',title:'以英文字母或数字开头，可包含点、下划线和短横线',value:draft.container || ''});
   const composeHint = managementText('Compose 定义随应用代码保存在 Git 中。流水线提交 YAML 和镜像摘要，由 Moori 创建受管项目；不会接管或覆盖节点上已有的外部 Compose 项目。');
   const form = managedForm([
     project,field('target','部署环境标识',{...key,placeholder:'例如 my-app-production'}),
@@ -213,7 +213,8 @@ function editCITarget(draft = {}) {
 
   function setRegistryOptions() {
     const selectedID = registry.value;
-    const [host,...segments] = repositoryInput.value.trim().split('/');
+    const input = repositoryInput.value.trim();
+    const [host,...segments] = (containerWebhookRepository(input) || input).split('/');
     const name = segments.join('/');
     registry.options.length = 1;
     for (const item of registries) {

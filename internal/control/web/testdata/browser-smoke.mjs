@@ -1807,7 +1807,7 @@ try {
     await evaluate("document.querySelector('#configure-container-ci').click()");
     await until("location.pathname === '/settings/ci' && document.querySelector('#ci-target-form [name=node]')?.value === '@local'");
     assert.equal(await evaluate("document.getElementById('ci-target-form').elements.container.value"),'edge-proxy');
-    await evaluate(`var ciTarget=document.getElementById('ci-target-form'); ciTarget.elements.project.value='my-app'; ciTarget.elements.target.value='edge-ci'; ciTarget.requestSubmit()`);
+    await evaluate(`var ciTarget=document.getElementById('ci-target-form'); ciTarget.elements.project.value='my-app'; ciTarget.elements.target.value='edge-ci'; ciTarget.elements.repository.value='nginx:latest'; ciTarget.requestSubmit()`);
     await until("document.getElementById('ci-token-form')");
     assert.equal(await evaluate(`fetch('/api/v1/ci/targets',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({project:'second-app',target:'remote-ci',node:'test-worker',generation:1,container:'remote-app',repository:'docker.io/library/nginx'})}).then(r=>r.status)`),201);
