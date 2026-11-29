@@ -149,7 +149,10 @@ try {
     assert.ok(await evaluate("document.querySelector('.environment-row').getBoundingClientRect().height <= 64"), 'compact node rows');
     assert.equal(await evaluate("document.querySelector('#console-nav [data-view=environments] svg')?.getAttribute('aria-hidden')"), 'true');
     assert.match(await evaluate("document.getElementById('brand-caption').textContent"), /^主服务 .+/);
-    assert.ok(await evaluate("document.getElementById('node-list').textContent.includes('远程 Agent 0.2.1')"));
+    await until("document.getElementById('node-list').textContent.includes('远程 Agent · 版本未上报')");
+    assert.equal(await evaluate("fetch('/_test/report-version/0.3.0',{method:'POST'}).then(r => r.status)"),204);
+    await evaluate('refreshVisibleNodeViews()');
+    await until("document.getElementById('node-list').textContent.includes('远程 Agent 0.3.0')");
     await screenshot('environment-directory');
     await evaluate(`const contactFilter = document.getElementById('node-contact-filter');
       contactFilter.value = 'offline'; contactFilter.dispatchEvent(new Event('change'));`);
@@ -166,6 +169,7 @@ try {
     ]);
     await evaluate("document.querySelector('#node-directory a[href*=\"%40local\"]').click()");
     await until("document.getElementById('node-meta').textContent.includes('主机名 local-machine')");
+    assert.equal(await evaluate("document.getElementById('sidebar-agent-version').hidden"),true);
     await evaluate("document.querySelector('#resource-view a[href=\"/node/%40local/monitor\"]').click()");
     await until("!document.getElementById('monitoring').hidden && document.querySelector('#monitor-charts canvas')");
     assert.match(await evaluate("document.getElementById('monitor-last-sample').textContent"), /最近采样：.+/);
@@ -1609,6 +1613,10 @@ try {
     await evaluate(`document.getElementById('resource-node').value='test-worker'; document.getElementById('resource-node').dispatchEvent(new Event('change'))`);
     await until("document.getElementById('node-meta').textContent.includes('主机名 remote-machine')");
     assert.equal(await evaluate("document.getElementById('node-heading').textContent"), 'test-worker');
+    await until("document.getElementById('sidebar-agent-version').getClientRects().length && document.getElementById('sidebar-agent-version').textContent === '远程 Agent 0.3.0'");
+    assert.equal(await evaluate("fetch('/_test/report-version/0.3.1',{method:'POST'}).then(r => r.status)"),204);
+    await evaluate('refreshVisibleNodeViews()');
+    await until("['sidebar-agent-version','node-kind'].every(id => document.getElementById(id).textContent === '远程 Agent 0.3.1')");
     await evaluate("document.querySelector('#node-resource-nav a[data-category=images]').click()");
     await until("document.getElementById('resource-view').textContent.includes('test-app:v1')");
     assert.match(await evaluate(`document.getElementById('resource-view').textContent`), /test-app:v1/);

@@ -9,9 +9,14 @@ import (
 	"unicode/utf8"
 )
 
-// NodeDisplayName returns presentation metadata. Callers must authorize node access.
-func (s *Store) NodeDisplayName(ctx context.Context, id string) (string, error) {
-	return nodeDisplayName(ctx, s.db, id)
+// NodePresentation returns a display name and the active credential's reported build version.
+func (s *Store) NodePresentation(ctx context.Context, id string) (name, version string, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT
+ COALESCE((SELECT display_name FROM node_display_names WHERE agent=?),''),
+ COALESCE((SELECT c.reported_version FROM agent_credentials c JOIN agent_certificates a
+   ON a.agent=c.agent AND a.generation=c.generation AND a.fingerprint=c.token_hash
+   WHERE c.agent=? AND c.revoked=0 AND c.expires_ms>?), '')`, id, id, time.Now().UnixMilli()).Scan(&name, &version)
+	return
 }
 
 func nodeDisplayName(ctx context.Context, q queryRower, id string) (string, error) {

@@ -42,12 +42,16 @@ func (h *handler) monitorNodes(w http.ResponseWriter, r *http.Request) {
 	if !h.monitorAdmin(w, r) {
 		return
 	}
-	type response struct {
-		Enabled bool                   `json:"enabled"`
-		Items   []observability.Health `json:"items"`
-		Next    string                 `json:"next,omitempty"`
+	type nodeHealth struct {
+		observability.Health
+		Version string `json:"version,omitempty"`
 	}
-	result := response{Enabled: h.health != nil, Items: make([]observability.Health, 0)}
+	type response struct {
+		Enabled bool         `json:"enabled"`
+		Items   []nodeHealth `json:"items"`
+		Next    string       `json:"next,omitempty"`
+	}
+	result := response{Enabled: h.health != nil, Items: make([]nodeHealth, 0)}
 	if h.health == nil && h.nodeState == nil {
 		monitorJSON(w, result)
 		return
@@ -77,7 +81,7 @@ func (h *handler) monitorNodes(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
-		result.Items = append(result.Items, item)
+		result.Items = append(result.Items, nodeHealth{Health: item, Version: node.Version})
 	}
 	result.Next = page.Next
 	monitorJSON(w, result)

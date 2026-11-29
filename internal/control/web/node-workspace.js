@@ -212,6 +212,9 @@ export function renderSidebarNode() {
   element('sidebar-node-label').textContent = name;
   show('sidebar-node-label', !canSwitch);
   show('resource-node', canSwitch);
+  const version = select.selectedOptions[0]?.dataset.agentVersion;
+  element('sidebar-agent-version').textContent = id === '@local' ? '' : agentVersionLabel(version);
+  show('sidebar-agent-version', id !== '@local');
   const status = element('sidebar-node-status');
   status.dataset.contact = contact || '';
   status.textContent = nodeContactLabels[contact] || '未采集状态';
@@ -414,7 +417,14 @@ export async function loadDirectoryHealth(after, version) {
   try {
     const result = await request('/api/v1/monitor/nodes' + (after ? '?after=' + enc(after) : ''));
     if (version !== accountEpoch || revision !== nodeDirectoryRevision) return;
-    for (const item of result.items || []) directoryHealth.set(item.agent,item);
+    const options = new Map([...element('resource-node').options].map(option => [option.value,option]));
+    for (const item of result.items || []) {
+      directoryHealth.set(item.agent,item);
+      const option = options.get(item.agent);
+      if (option && Number(option.dataset.generation) === item.generation && nodeRoute?.id !== item.agent) {
+        option.dataset.agentVersion = item.version || '';
+      }
+    }
     renderNodeDirectory();
     renderSidebarNode();
   } catch {

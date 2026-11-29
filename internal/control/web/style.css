@@ -880,6 +880,7 @@ body:has(.login:not([hidden])) #notice:not(:empty) { max-width: 430px; margin-in
   box-shadow: none;
 }
 #resource-node option { background: var(--nav); color: #f4f7ff; }
+#sidebar-agent-version { display: block; margin-top: 2px; color: #c1cde0; font-size: 11px; overflow-wrap: anywhere; }
 #sidebar-node-status { display: flex; align-items: center; gap: 5px; color: #c1cde0; font-size: 11px; line-height: 1.3; }
 #sidebar-node-status::before { content: ''; inline-size: 5px; block-size: 5px; border-radius: 50%; background: currentColor; }
 #sidebar-node-status[data-contact="online"] { color: #a5e9d2; }

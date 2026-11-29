@@ -635,6 +635,11 @@ export async function loadNodeResources(refreshAfterPending = false) {
     }
     const node = element('resource-node').selectedOptions[0];
     if (node && data.generation) node.dataset.generation = data.generation;
+    if (node && id !== '@local' && node.dataset.agentVersion !== (data.version || '')) {
+      node.dataset.agentVersion = data.version || '';
+      renderNodeHeading();
+      renderSidebarNode();
+    }
     const section = nodeRoute.category === 'compose' ? 'containers' : nodeRoute.category;
     const sectionTimes = view?.section_times;
     const sampled = sectionTimes?.[section];

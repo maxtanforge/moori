@@ -195,9 +195,13 @@ func TestBrowserSetup(t *testing.T) {
 	}
 	sampled := time.Now().UTC().Add(-3 * time.Second).Format(time.RFC3339Nano)
 	local := fmt.Appendf(nil, `{"available":true,"generated_at":%q,"container_count":2,"running_count":2,"host":{"sampled_at":%q,"hostname":"local-machine","cpu_model":"Test CPU","cpu_percent":24,"memory_total_bytes":1048576,"memory_available_bytes":262144},"engine":{"version":"28.5.2"},"containers":[{"name":"test-web","full_id":%q,"state":"running","image":"test-app:v1","image_id":"sha256:1111111111111111111111111111111111111111111111111111111111111111","compose_project":"test-stack","compose_service":"web","networks":["test-net"],"mounts":[{"type":"volume","name":"test-data","source":"/docker/volumes/test-data/_data","destination":"/data"}],"stats":{"cpu_percent":15.5,"memory_bytes":1048576}},{"name":"edge-proxy","full_id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","state":"running","image":"nginx:stable","mounts":[{"type":"bind","source":"/srv/site","destination":"/site","read_only":true}]}],"compose_projects":[{"name":"test-stack","services":["web"]}],"network_count":1,"networks":[{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"test-net","driver":"bridge"}],"volume_count":1,"volumes":[{"name":"test-data","driver":"local","mountpoint":"/docker/volumes/test-data/_data","ref_count":1}],"image_count":1,"images":[{"full_id":"sha256:1111111111111111111111111111111111111111111111111111111111111111","id":"test-app","tags":["test-app:v1","registry.example.test/team/app:stable"]}]}`, sampled, sampled, strings.Repeat("a", 64))
-	if err := store.RecordAgentVersion(ctx, "test-worker", gen, "0.2.1"); err != nil {
-		t.Fatal(err)
-	}
+	mux.HandleFunc("POST /_test/report-version/{version}", func(w http.ResponseWriter, r *http.Request) {
+		if err := store.RecordAgentVersion(r.Context(), "test-worker", gen, r.PathValue("version")); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	remote := []byte(`{"available":true,"image_count":1,"host":{"hostname":"remote-machine"},"images":[{"tags":["test-app:v1"],"size":1048576}]}`)
 	if err := health.RecordInventory(ctx, storage.LocalExecutorID, 1, local, time.Now()); err != nil {
 		t.Fatal(err)

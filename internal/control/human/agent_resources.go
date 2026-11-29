@@ -17,6 +17,7 @@ import (
 type agentResourcesView struct {
 	Available   bool               `json:"available"`
 	Agent       string             `json:"agent,omitempty"`
+	Version     string             `json:"version,omitempty"`
 	DisplayName string             `json:"display_name,omitempty"`
 	Contact     string             `json:"contact,omitempty"`
 	LastContact *time.Time         `json:"last_contact,omitempty"`
@@ -44,12 +45,12 @@ func (h *handler) agentResources(w http.ResponseWriter, r *http.Request) {
 		writeError(w, storage.ErrInvalid)
 		return
 	}
-	name, err := h.store.NodeDisplayName(r.Context(), id)
+	name, version, err := h.store.NodePresentation(r.Context(), id)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	view := agentResourcesView{Agent: id, DisplayName: name}
+	view := agentResourcesView{Agent: id, DisplayName: name, Version: version}
 	var inventory json.RawMessage
 	state := h.nodeState
 	if state == nil {
