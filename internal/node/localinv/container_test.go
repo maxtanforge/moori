@@ -95,6 +95,10 @@ func TestListRefreshSkipsHeavySamplesAndPreservesTheirValues(t *testing.T) {
 	d.failed = true
 	inv.disk.at = inv.disk.at.Add(-2 * diskReuseWindow)
 	d.usage.LayersSize++
+	// The assertion below compares wall times. Two refreshes can share a clock tick.
+	for !time.Now().After(before.DockerSampledAt()) {
+		time.Sleep(time.Millisecond)
+	}
 	after := inv.RefreshLists(t.Context())
 	c := after.Containers[0]
 	if after.Warning != "" || c.Name != "renamed" || c.Health != "unhealthy" || c.Stats != before.Containers[0].Stats || c.ConfigSampledAt != before.Containers[0].ConfigSampledAt || c.WritableBytes == nil {

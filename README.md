@@ -2,12 +2,12 @@
 
 Moori 是面向个人和小型团队的 Docker 管理控制台。在浏览器中切换节点，管理容器、Compose 项目、镜像、网络和卷，查看实时日志、容器终端和资源监控。主服务直接管理本机 Docker；其他 Linux 主机通过 Agent 主动接入。
 
-| 部署位置 | v0.2.0 镜像 | 持久化数据 |
+| 部署位置 | v0.2.1 镜像 | 持久化数据 |
 | --- | --- | --- |
-| 控制台所在主机 | `ghcr.io/maxtanforge/moori:0.2.0` | `/data/moori.db` 和本机执行账本 `/data/moori.db.local.db` |
-| 每台远程 Docker 主机 | `ghcr.io/maxtanforge/moori-agent:0.2.0` | `/data/agent.db` |
+| 控制台所在主机 | `ghcr.io/maxtanforge/moori:0.2.1` | `/data/moori.db` 和本机执行账本 `/data/moori.db.local.db` |
+| 每台远程 Docker 主机 | `ghcr.io/maxtanforge/moori-agent:0.2.1` | `/data/agent.db` |
 
-两个镜像均支持 Linux AMD64 和 ARM64。升级时保留各自原有的 `/data` 挂载。[v0.2.0 发行说明](https://github.com/maxtanforge/moori/releases/tag/v0.2.0)
+两个镜像均支持 Linux AMD64 和 ARM64。升级时保留各自原有的 `/data` 挂载。[v0.2.1 发行说明](https://github.com/maxtanforge/moori/releases/tag/v0.2.1)
 
 ## 启动本机控制台
 
@@ -24,6 +24,8 @@ docker compose -f deploy/compose.example.yml up -d
 1. 在控制台「运行环境」创建 Agent Token。
 2. 在远程主机配置 `MOORI_ENDPOINT` 和 `MOORI_AGENT_TOKEN`，使用 Agent 镜像启动，并挂载该机的 Docker socket 和持久化数据目录。
 3. 在「运行环境」确认该节点在线，进入节点即可管理其 Docker 资源。[远程接入步骤](docs/deployment.md#在网页接入远程机器) · [Agent 部署示例](deploy/compose.agent.example.yml)
+
+使用私有镜像时，在控制台「镜像仓库」保存一次凭证。主服务和远程 Agent 均升级至 0.2.1 后，Agent 使用已有 WSS 地址即可按任务领取凭证，支持 Traefik 在另一台机器上通过 HTTP 回源。[共享仓库凭证](docs/docker-management.md#registry)
 
 升级 Agent 时，在远程宿主机更新镜像并重建 Agent 容器，沿用原节点的 Token 和数据卷。[Agent 升级与中断恢复](docs/deployment.md#升级远程-agent) · [删除远程节点](docs/deployment.md#删除远程节点)
 

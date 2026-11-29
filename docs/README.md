@@ -19,4 +19,4 @@
 | [节点监控](observability.md) | 主机和容器历史、部署事件和告警通知 |
 | [验收入口](acceptance.md) | 验证范围和环境要求 |
 | [Linux 验收清单](linux-deployment-acceptance.md) | Docker 与接入链路的现场验证 |
-| [功能路线图](roadmap.md) | 对标 Portainer 的运维动线规划（前瞻规划，非使用指南） |
+| [功能路线图](roadmap.md) | 已交付功能的操作入口和待评估方向 |
