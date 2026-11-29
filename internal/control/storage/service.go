@@ -25,15 +25,23 @@ func (s *Store) IssuePublishingCredential(ctx context.Context, id, project, targ
 }
 
 func (s *Store) issueServiceCredential(ctx context.Context, id, project, target string, expires time.Time, publish bool) (string, error) {
-	return issueServiceCredential(ctx, s.db, id, project, target, expires, publish)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	token, err := createServiceToken(ctx, tx, id, expires)
+	if err != nil {
+		return "", err
+	}
+	if err = grantCITarget(ctx, tx, "local", id, CIPipelineGrant{project, target, publish}); err != nil {
+		return "", err
+	}
+	return token, tx.Commit()
 }
 
-type serviceCredentialWriter interface {
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}
-
-func issueServiceCredential(ctx context.Context, writer serviceCredentialWriter, id, project, target string, expires time.Time, publish bool) (string, error) {
-	if id == "" || project == "" || target == "" || expires.UnixMilli() <= time.Now().UnixMilli() {
+func createServiceToken(ctx context.Context, tx *sql.Tx, id string, expires time.Time) (string, error) {
+	if id == "" || !expires.After(time.Now()) {
 		return "", ErrInvalid
 	}
 	secret := make([]byte, 32)
@@ -42,8 +50,7 @@ func issueServiceCredential(ctx context.Context, writer serviceCredentialWriter,
 	}
 	token := servicePrefix + base64.RawURLEncoding.EncodeToString(secret)
 	hash := sha256.Sum256([]byte(token))
-	res, err := writer.ExecContext(ctx, `INSERT INTO service_credentials(id,project,target,token_hash,expires_ms,can_publish)
- VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING`, id, project, target, hash[:], expires.UnixMilli(), publish)
+	res, err := tx.ExecContext(ctx, `INSERT INTO service_credentials(id,token_hash,expires_ms) VALUES(?,?,?) ON CONFLICT DO NOTHING`, id, hash[:], expires.UnixMilli())
 	if err = expectOne(res, err, ErrConflict); err != nil {
 		return "", err
 	}
@@ -67,32 +74,31 @@ func (s *Store) ReadServiceDeployment(ctx context.Context, token, id string) (Se
 	}
 	var item ServiceDeployment
 	err = s.db.QueryRowContext(ctx, `SELECT d.id,d.state,d.target,d.release_id,coalesce(d.rollback_of,''),coalesce(d.execution_id,'') FROM deployments d
- JOIN service_credentials c ON c.id=d.credential_id
+ JOIN service_credentials c ON c.id=d.credential_id JOIN ci_credential_grants g ON g.credential=c.id AND g.target=d.target
  WHERE d.id=? AND c.token_hash=? AND c.revoked=0 AND c.expires_ms>?`,
 		id, hash[:], time.Now().UnixMilli()).Scan(&item.ID, &item.State, &item.Target, &item.Release, &item.RollbackOf, &item.Execution)
 	return item, err
 }
 
 func (s *Store) RevokeServiceCredential(ctx context.Context, id string) error {
-	return s.revokeServiceCredential(ctx, "", "", id)
+	return s.revokeServiceCredential(ctx, "", id)
 }
 
-func (s *Store) revokeServiceCredential(ctx context.Context, session, scopedTarget, id string) error {
+func (s *Store) revokeServiceCredential(ctx context.Context, session, id string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	actor := "local"
-	if scopedTarget != "" {
+	if session != "" {
 		actor, err = platformActor(ctx, tx, session)
 		if err != nil {
 			return err
 		}
 	}
 	var revoked bool
-	if err := tx.QueryRowContext(ctx, `SELECT revoked FROM service_credentials c WHERE id=? AND (?='' OR EXISTS(
- SELECT 1 FROM ci_credential_scopes g WHERE g.credential=c.id AND g.target=?))`, id, scopedTarget, scopedTarget).Scan(&revoked); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT revoked FROM service_credentials WHERE id=?`, id).Scan(&revoked); err != nil {
 		return err
 	}
 	if revoked {
@@ -106,7 +112,10 @@ func (s *Store) revokeServiceCredential(ctx context.Context, session, scopedTarg
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO project_audit(project,action,actor,subject,detail)
- SELECT project,'ci_credential.revoked',?,?,target FROM ci_credential_scopes WHERE credential=?`, actor, id, id); err != nil {
+ SELECT project,'ci_credential.revoked',?,?,target FROM ci_credential_grants WHERE credential=?`, actor, id, id); err != nil {
+		return err
+	}
+	if err = addProjectAudit(ctx, tx, "", "ci_credential.revoked", actor, id, ""); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -125,7 +134,7 @@ type queryRower interface {
 
 func findCredential(ctx context.Context, q queryRower, hash [32]byte, project, target string) (string, error) {
 	var id string
-	err := q.QueryRowContext(ctx, `SELECT c.id FROM service_credentials c JOIN ci_credential_scopes g ON g.credential=c.id
+	err := q.QueryRowContext(ctx, `SELECT c.id FROM service_credentials c JOIN ci_credential_grants g ON g.credential=c.id
  WHERE c.token_hash=? AND g.project=? AND g.target=? AND c.revoked=0 AND c.expires_ms>?`, hash[:], project, target, time.Now().UnixMilli()).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrForbidden
@@ -243,7 +252,7 @@ func (s *Store) bindReleaseSnapshot(ctx context.Context, a *Admission, artifact 
 // Check current authority on new or unconfirmed offers. Work already running
 // retains its assigned execution identity and can still report its outcome.
 const credentialActive = `((d.credential_id IS NULL OR EXISTS (
- SELECT 1 FROM service_credentials c WHERE c.id=d.credential_id AND c.revoked=0 AND c.expires_ms>?))
+ SELECT 1 FROM service_credentials c JOIN ci_credential_grants g ON g.credential=c.id AND g.target=d.target WHERE c.id=d.credential_id AND c.revoked=0 AND c.expires_ms>?))
  AND (d.human_submitter IS NULL OR EXISTS (SELECT 1 FROM platform_admins WHERE user_id=d.human_submitter)
  OR (d.release_id NOT GLOB 'console-template-*' AND EXISTS (SELECT 1 FROM project_members m WHERE m.project=d.project AND m.user_id=d.human_submitter
   AND m.role IN ('project_admin','operator')))))`

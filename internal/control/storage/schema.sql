@@ -1,4 +1,5 @@
 CREATE TABLE targets (
+    instance_id TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
     id TEXT PRIMARY KEY NOT NULL,
     project TEXT NOT NULL,
     last_success TEXT NOT NULL DEFAULT '',
@@ -87,13 +88,9 @@ CREATE TABLE agent_certificates (
 
 CREATE TABLE service_credentials (
     id TEXT PRIMARY KEY NOT NULL,
-    project TEXT NOT NULL,
-    target TEXT NOT NULL,
     token_hash BLOB UNIQUE NOT NULL CHECK (length(token_hash) = 32),
     expires_ms INTEGER NOT NULL,
-    revoked INTEGER NOT NULL DEFAULT 0,
-    can_publish INTEGER NOT NULL DEFAULT 0 CHECK (can_publish IN (0,1)),
-    FOREIGN KEY (project, target) REFERENCES targets(project, id)
+    revoked INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE human_users (
@@ -456,11 +453,6 @@ SELECT a.id AS source_id, d.project, d.id AS subject, a.created_at,
        CASE WHEN a.reason='' THEN a.state ELSE a.state || ': ' || a.reason END AS detail
 FROM deployment_audit a JOIN deployments d ON d.id=a.deployment_id;
 
-CREATE VIEW ci_credential_scopes AS
-    SELECT id AS credential,project,target,can_publish FROM service_credentials
-    UNION ALL
-    SELECT credential,project,target,can_publish FROM ci_credential_grants;
-
 CREATE TRIGGER audit_deployment_state AFTER INSERT ON deployment_audit BEGIN
     UPDATE deployments SET last_reason=NEW.reason WHERE id=NEW.deployment_id;
     INSERT INTO project_audit(project,action,actor,subject,detail,created_at)
@@ -471,11 +463,6 @@ CREATE TRIGGER audit_deployment_cancellation AFTER INSERT ON deployment_cancella
     INSERT INTO project_audit(project,action,actor,subject,detail)
     SELECT project,'deployment.cancellation_requested',NEW.operator,NEW.deployment_id,NEW.note
     FROM deployments WHERE id=NEW.deployment_id;
-END;
-
-CREATE TRIGGER audit_ci_credential_issue AFTER INSERT ON service_credentials BEGIN
-    INSERT INTO project_audit(project,action,actor,subject,detail)
-    VALUES (NEW.project,'ci_credential.issued','local',NEW.id,NEW.target);
 END;
 
 CREATE TRIGGER audit_target_register AFTER INSERT ON targets BEGIN

@@ -52,6 +52,7 @@ async function readJSON(response, currentAccount = () => true) {
     if (raw.startsWith('{')) {
       try {
         const parsed = JSON.parse(raw);
+        if (parsed.code === 'binding_review') error.impact = parsed.impact;
         if (typeof parsed.code === 'string') error.code = parsed.code;
         if (typeof parsed.message === 'string') error.message = parsed.message;
       } catch {}

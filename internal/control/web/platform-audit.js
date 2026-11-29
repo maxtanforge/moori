@@ -13,6 +13,8 @@ const platformAuditActions = new Map([
   ['alert.settings_updated','更新告警阈值'],
   ['alert.target_created','添加告警通知目标'],
   ['alert.target_deleted','删除告警通知目标'],
+  ['ci_credential.issued','签发流水线令牌'],
+  ['ci_credential.revoked','撤销流水线令牌'],
   ['compose_template.version_created','创建 Compose 模板版本'],
   ['container.terminal','进入容器终端'],
   ['container.terminal.closed','退出容器终端'],

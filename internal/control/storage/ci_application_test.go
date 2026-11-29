@@ -40,10 +40,10 @@ func TestComposeCIEnvironmentPublicationAndHistory(t *testing.T) {
 	if _, err = s.CreateCIPipelineTarget(ctx, admin, b); !errors.Is(err, ErrInvalid) {
 		t.Fatal("unknown deployment type", err)
 	}
-	if _, err := s.IssueCIPipelineToken(ctx, admin, created.Target, "too-long", 26281, true); !errors.Is(err, ErrInvalid) {
+	if _, err := s.IssueCIPipelineToken(ctx, admin, "too-long", 26281, CIPipelineGrant{"app", created.Target, true}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("accepted lifetime above three years: %v", err)
 	}
-	token, err := s.IssueCIPipelineToken(ctx, admin, created.Target, "pipeline", 26280, true)
+	token, err := s.IssueCIPipelineToken(ctx, admin, "pipeline", 26280, CIPipelineGrant{"app", created.Target, true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestContainerDeploymentHistorySourcesAndPaging(t *testing.T) {
 		Node: LocalExecutorID, Generation: 1, Container: "web", Repository: "docker.io/library/nginx"}
 	_, err = s.CreateCIPipelineTarget(ctx, admin, target)
 	must(err)
-	_, err = s.IssueCIPipelineToken(ctx, admin, target.Target, "build", 1, false)
+	_, err = s.IssueCIPipelineToken(ctx, admin, "build", 1, CIPipelineGrant{target.Project, target.Target, false})
 	must(err)
 	now := time.Now()
 	created := now.UnixMilli()
@@ -236,10 +236,10 @@ func TestComposeBindingUpdatesOnlyPlacement(t *testing.T) {
 	next.Node, next.Generation = "edge", g
 	invalid := next
 	invalid.Container = "web"
-	if _, err = s.UpdateCIBinding(ctx, admin, old, invalid); !errors.Is(err, ErrInvalid) {
+	if _, err = s.UpdateCIBinding(ctx, admin, old, invalid, BindingDecision{}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("accepted container fields: %v", err)
 	}
-	if _, err = s.UpdateCIBinding(ctx, admin, old, next); err != nil {
+	if _, err = s.UpdateCIBinding(ctx, admin, old, next, BindingDecision{}); err != nil {
 		t.Fatal(err)
 	}
 	agent, gen, err := s.ReadHumanTargetAgent(ctx, admin, "team", "compose-prod")
@@ -271,7 +271,7 @@ func TestCIBindingMoveKeepsHistoryAndTokenScope(t *testing.T) {
 	next.Generation = g
 	next.Container = "worker"
 	next.Repository = "registry.example/team/worker"
-	token, err := s.IssueCIPipelineToken(ctx, admin, "prod", "ci", 24, false)
+	token, err := s.IssueCIPipelineToken(ctx, admin, "ci", 24, CIPipelineGrant{"team", "prod", false})
 	must(err)
 	suffix := "@sha256:" + strings.Repeat("a", 64)
 	queue := func(key, image string) (nodeops.Operation, error) {
@@ -279,7 +279,7 @@ func TestCIBindingMoveKeepsHistoryAndTokenScope(t *testing.T) {
 	}
 	op, err := queue("first", old.Repository)
 	must(err)
-	_, err = s.UpdateCIBinding(ctx, admin, old, next)
+	_, err = s.UpdateCIBinding(ctx, admin, old, next, BindingDecision{})
 	var busy *BindingBusyError
 	if !errors.As(err, &busy) || len(busy.Jobs) != 1 || busy.Jobs[0] != op.ID {
 		t.Fatal("missing blocker", err)
@@ -289,7 +289,7 @@ func TestCIBindingMoveKeepsHistoryAndTokenScope(t *testing.T) {
 	must(s.CompleteNodeOperation(ctx, old.Node, 1, op.ID, nodeops.Succeeded, "", &nodeops.Result{Image: old.Repository + suffix}, time.Now()))
 	bad := next
 	bad.RegistryID = "missing"
-	if _, err = s.UpdateCIBinding(ctx, admin, old, bad); err == nil {
+	if _, err = s.UpdateCIBinding(ctx, admin, old, bad, BindingDecision{}); err == nil {
 		t.Fatal("accepted unavailable credential")
 	}
 	agent, _, err := s.ReadHumanTargetAgent(ctx, admin, "team", "prod")
@@ -297,13 +297,13 @@ func TestCIBindingMoveKeepsHistoryAndTokenScope(t *testing.T) {
 	if agent != old.Node {
 		t.Fatal("partial move", agent)
 	}
-	_, err = s.UpdateCIBinding(ctx, admin, old, next)
+	_, err = s.UpdateCIBinding(ctx, admin, old, next, BindingDecision{})
 	must(err)
-	_, err = s.UpdateCIBinding(ctx, admin, old, next)
+	_, err = s.UpdateCIBinding(ctx, admin, old, next, BindingDecision{})
 	must(err)
 	stale := old
 	stale.Container = "wrong"
-	if _, err = s.UpdateCIBinding(ctx, admin, old, stale); !errors.Is(err, ErrConflict) {
+	if _, err = s.UpdateCIBinding(ctx, admin, old, stale, BindingDecision{}); !errors.Is(err, ErrConflict) {
 		t.Fatal("stale write", err)
 	}
 	repeat, err := queue("first", old.Repository)

@@ -42,7 +42,7 @@ func (s *Store) enterRecovery(ctx context.Context) error {
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO project_audit(project,action,actor,subject,detail)
  SELECT g.project,'ci_credential.revoked','system',c.id,g.target
- FROM service_credentials c JOIN ci_credential_scopes g ON g.credential=c.id WHERE c.revoked=0;
+ FROM service_credentials c JOIN ci_credential_grants g ON g.credential=c.id WHERE c.revoked=0;
  UPDATE service_credentials SET revoked=1 WHERE revoked=0;
  UPDATE agent_credentials SET revoked=1,recovery_pending=1;
  DELETE FROM human_sessions;

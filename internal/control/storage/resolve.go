@@ -87,6 +87,19 @@ func (s *Store) ReassignTarget(ctx context.Context, project, target, agent strin
 		return err
 	}
 	defer tx.Rollback()
+	var current CIPipelineTarget
+	err = current.scan(tx.QueryRowContext(ctx, ciTargetSelect+" WHERE t.id=? AND t.project=?", target, project))
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if current.Kind == "container" {
+		next := current
+		next.Node, next.Generation = agent, generation
+		if _, err = updateCIBindingTx(ctx, tx, "local", current, next, BindingDecision{}); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
 	if err := reassignTargetTx(ctx, tx, project, target, agent, generation, "local"); err != nil {
 		return err
 	}

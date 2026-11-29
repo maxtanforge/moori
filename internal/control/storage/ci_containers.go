@@ -18,20 +18,25 @@ const nodeOperationPrincipalAllowed = `((substr(q.actor,1,3)<>'ci:' AND EXISTS(S
  SELECT 1 FROM ci_container_deliveries d JOIN service_credentials c ON c.id=d.credential
  JOIN ci_container_targets b ON b.target=d.target JOIN targets t ON t.id=b.target
  JOIN target_assignments a ON a.target=t.id
- JOIN ci_credential_scopes g ON g.credential=c.id AND g.project=t.project AND g.target=t.id
+ JOIN ci_credential_grants g ON g.credential=c.id AND g.project=t.project AND g.target=t.id
  WHERE d.operation=q.id AND q.actor='ci:'||c.id
  AND c.revoked=0 AND c.expires_ms>?
  AND a.agent=b.agent AND a.generation=b.generation AND q.agent=b.agent AND q.generation=b.generation)))`
 
 type CIPipelineTarget struct {
-	Project    string `json:"project"`
-	Target     string `json:"target"`
-	Kind       string `json:"kind"`
-	Node       string `json:"node"`
-	Generation int64  `json:"generation"`
-	Container  string `json:"container,omitempty"`
-	Repository string `json:"repository,omitempty"`
-	RegistryID string `json:"registry_id,omitempty"`
+	InstanceID string `json:"instance_id"`
+	// Drift fields describe an older partial assignment, only when it differs.
+	AssignmentMismatch bool   `json:"assignment_mismatch,omitempty"`
+	AssignedNode       string `json:"assigned_node,omitempty"`
+	AssignedGeneration int64  `json:"assigned_generation,omitempty"`
+	Project            string `json:"project"`
+	Target             string `json:"target"`
+	Kind               string `json:"kind"`
+	Node               string `json:"node"`
+	Generation         int64  `json:"generation"`
+	Container          string `json:"container,omitempty"`
+	Repository         string `json:"repository,omitempty"`
+	RegistryID         string `json:"registry_id,omitempty"`
 }
 
 func (s *Store) RegisterContainerTarget(ctx context.Context, project, target, agent string, generation int64, name, repository, registryID string) error {
@@ -71,8 +76,11 @@ func (s *Store) createPipelineTarget(ctx context.Context, session string, b *CIP
 	if err = requireRecoveryComplete(ctx, tx); err != nil {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO targets(id,project) SELECT ?,? WHERE EXISTS(SELECT 1 FROM agent_certificates WHERE agent=? AND generation=?) ON CONFLICT DO NOTHING`, b.Target, b.Project, b.Node, b.Generation)
-	if err = expectOne(res, err, ErrConflict); err != nil {
+	err = tx.QueryRowContext(ctx, `INSERT INTO targets(id,project) SELECT ?,? WHERE EXISTS(SELECT 1 FROM agent_certificates WHERE agent=? AND generation=?) ON CONFLICT DO NOTHING RETURNING instance_id`, b.Target, b.Project, b.Node, b.Generation).Scan(&b.InstanceID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrConflict
+	}
+	if err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO target_assignments(target,agent,generation) VALUES(?,?,?)`, b.Target, b.Node, b.Generation); err != nil {
@@ -82,7 +90,7 @@ func (s *Store) createPipelineTarget(ctx context.Context, session string, b *CIP
 		if err := authorizeWebhookRegistry(ctx, tx, b.binding(), b.probeImage()); err != nil {
 			return err
 		}
-		res, err = tx.ExecContext(ctx, `INSERT INTO ci_container_targets(target,agent,generation,name,repository,registry_id) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING`, b.Target, b.Node, b.Generation, b.Container, b.Repository, b.RegistryID)
+		res, err := tx.ExecContext(ctx, `INSERT INTO ci_container_targets(target,agent,generation,name,repository,registry_id) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING`, b.Target, b.Node, b.Generation, b.Container, b.Repository, b.RegistryID)
 		if err = expectOne(res, err, ErrConflict); err != nil {
 			return err
 		}
@@ -229,7 +237,7 @@ func (s *Store) ReadCIContainerDeployment(ctx context.Context, token, id string,
 		return op, err
 	}
 	var node string
-	err = tx.QueryRowContext(ctx, `SELECT q.agent FROM ci_container_deliveries d JOIN node_operations q ON q.id=d.operation WHERE d.credential=? AND d.operation=?`, credential, id).Scan(&node)
+	err = tx.QueryRowContext(ctx, `SELECT q.agent FROM ci_container_deliveries d JOIN ci_credential_grants g ON g.credential=d.credential AND g.target=d.target JOIN node_operations q ON q.id=d.operation WHERE d.credential=? AND d.operation=?`, credential, id).Scan(&node)
 	if err != nil {
 		return op, err
 	}

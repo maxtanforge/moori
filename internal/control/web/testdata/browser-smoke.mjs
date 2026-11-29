@@ -1811,11 +1811,10 @@ try {
     await until("document.getElementById('ci-token-form')");
     assert.equal(await evaluate(`fetch('/api/v1/ci/targets',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({project:'second-app',target:'remote-ci',node:'test-worker',generation:1,container:'remote-app',repository:'docker.io/library/nginx'})}).then(r=>r.status)`),201);
-    await evaluate("document.querySelector('#ci-token-grants').open=true");
-    await until("document.querySelector('[data-ci-grant-target=remote-ci]')");
-    await evaluate("document.querySelector('[data-ci-grant-target=remote-ci]').click()");
+    await evaluate("document.getElementById('ci-token-form').closest('details').open=true");
     await evaluate(`var ciTokenForm=document.getElementById('ci-token-form');ciTokenForm.elements.id.value='gitea-edge';ciTokenForm.requestSubmit()`);
     await until("document.querySelector('#ci-token')?.value.startsWith('moori_ci_')");
+    assert.equal(await evaluate(`fetch('/api/v1/ci/tokens/gitea-edge/grants/remote-ci',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({project:'second-app',target:'remote-ci'})}).then(r=>r.status)`),204);
     assert.match(await evaluate("document.getElementById('ci-gitea-setup').value"), /api\/v1\/container-deployments/);
     assert.equal(await evaluate("document.getElementById('ci-gitea-setup').value.includes(document.getElementById('ci-token').value)"),false);
     const ciFlow = await evaluate(`(async () => {
@@ -1858,10 +1857,14 @@ try {
     await evaluate("[...document.querySelectorAll('#settings-list button')].find(b=>b.textContent==='确认保存').click()");
     await until("document.getElementById('settings-list').textContent.includes('绑定已保存') && document.getElementById('ci-runs')?.textContent.includes('成功')");
     assert.match(await evaluate("document.getElementById('settings-list').textContent"),/rebound-app/);
-    await evaluate("[...document.querySelectorAll('#settings-list button')].find(b=>b.textContent==='撤销').click()");
+    await evaluate("[...document.querySelectorAll('#settings-list button')].find(b=>b.textContent==='解除本环境授权').click()");
     await until("document.getElementById('ci-revoke-confirmation')");
-    await evaluate("[...document.querySelectorAll('#ci-revoke-confirmation button')].find(b=>b.textContent==='确认撤销').click()");
-    await until("document.getElementById('settings-list').textContent.includes('已撤销')");
+    await evaluate("[...document.querySelectorAll('#ci-revoke-confirmation button')].find(b=>b.textContent==='确认解除授权').click()");
+    await until("document.getElementById('settings-list').textContent.includes('此环境尚未授权任何令牌')");
+    await evaluate("[...document.querySelectorAll('#settings-list button')].find(b=>b.textContent==='授权已有令牌').click()");
+    await until("document.querySelector('#management-content select[name=id] option[value=gitea-edge]')");
+    await evaluate("var grantForm=document.querySelector('#management-content form');grantForm.elements.id.value='gitea-edge';grantForm.requestSubmit()");
+    await until("!document.getElementById('management-dialog').open && [...document.querySelectorAll('#settings-list tr')].some(r=>r.textContent.includes('gitea-edge') && r.textContent.includes('解除本环境授权'))");
     await evaluate("listCITargets()");
     await until("document.querySelector('#settings-list tbody')?.textContent.includes('my-app')");
     assert.equal(await evaluate("[...document.querySelectorAll('#settings-list tbody tr')].filter(row=>row.firstElementChild.textContent==='my-app').length"),1,'application groups all its environments');
@@ -1892,7 +1895,7 @@ try {
     `);
     assert.match(await evaluate("document.getElementById('ci-gitea-setup').value"),/^# 设置 MOORI_URL/);
     assert.equal(await evaluate("document.getElementById('ci-gitea-setup').value.includes('secrets.MOORI_TOKEN')"),false);
-    await evaluate(`var composeToken=document.getElementById('ci-token-form');composeToken.elements.id.value='compose-pipeline';composeToken.requestSubmit()`);
+    await evaluate(`var composeToken=document.getElementById('ci-token-form');composeToken.closest('details').open=true;composeToken.elements.id.value='compose-pipeline';composeToken.requestSubmit()`);
     await until("document.querySelector('#ci-token')?.value.startsWith('moori_ci_')");
     const composePublication = await evaluate(`(async()=>{
       const Authorization='Bearer '+document.getElementById('ci-token').value;
@@ -1920,14 +1923,20 @@ try {
     await until("document.querySelector('#settings-list tbody')?.textContent.includes('compose-pipeline')");
     assert.equal(await evaluate("[...document.querySelectorAll('#settings-list tbody tr')].filter(r=>r.cells[0].textContent==='gitea-edge').length"),1);
     await evaluate("document.querySelector('#settings-list header button').click()");
-    await until("document.querySelector('#settings-list select[name=target] option[value=compose-ci]')");
-    await evaluate("document.querySelector('#settings-list select').value='compose-ci'; [...document.querySelectorAll('#settings-list button')].find(b=>b.textContent==='下一步').click()");
+    await until("document.getElementById('ci-token-form')");
     await evaluate("var centralForm=document.getElementById('ci-token-form'); centralForm.elements.id.value='central-token'; centralForm.elements.ttl_hours.value='26280'; centralForm.requestSubmit()");
     await until("document.getElementById('ci-token')?.value.startsWith('moori_ci_')");
     await evaluate("document.querySelector('#settings-list header button').click()");
     await until("!document.getElementById('ci-token') && document.querySelector('#settings-list tbody')?.textContent.includes('central-token')");
-    await evaluate("[...document.querySelectorAll('#settings-list tbody tr')].find(r=>r.cells[0].textContent==='central-token').querySelector('button').click(); [...document.querySelectorAll('#ci-revoke-confirmation button')].find(b=>b.textContent==='确认撤销').click()");
+    await evaluate("[...document.querySelectorAll('#settings-list tbody tr')].find(r=>r.cells[0].textContent==='central-token').querySelector('button:last-child').click(); [...document.querySelectorAll('#ci-revoke-confirmation button')].find(b=>b.textContent==='确认撤销').click()");
     await until("[...document.querySelectorAll('#settings-list tbody tr')].some(r=>r.cells[0].textContent==='central-token' && r.textContent.includes('已撤销'))");
+    await evaluate("document.querySelector('#settings-tabs a[href=\"/settings/ci\"]').click()");
+    await until("document.querySelector('#settings-list tbody')?.textContent.includes('second-app')");
+    await evaluate("[...document.querySelectorAll('#settings-list tbody tr')].find(r=>r.cells[0].textContent==='second-app').querySelector('button').click()");
+    await evaluate("[...document.querySelectorAll('#settings-list tbody button')].find(b=>b.textContent==='删除接入').click()");
+    await until("document.getElementById('management-title').textContent.includes('remote-ci')");
+    await evaluate("[...document.querySelectorAll('#management-content button')].find(b=>b.textContent==='确认删除接入').click()");
+    await until("!document.getElementById('management-dialog').open && document.querySelector('#settings-list tbody')?.textContent.includes('my-app') && !document.querySelector('#settings-list tbody').textContent.includes('second-app')");
     // The exact same request must survive a lost response without duplicating it.
     assert.equal(await evaluate(`fetch('/api/v1/targets',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({project:'my-app',target:'my-production',local:true})}).then(r=>r.status)`), 204);
     await openView('environments');

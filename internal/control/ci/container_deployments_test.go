@@ -37,13 +37,14 @@ func TestScopedContainerDeploymentWithoutWebhook(t *testing.T) {
 	must(s.RegisterAssignedTarget(ctx, "team", "other", storage.LocalExecutorID, 1))
 	token, err := s.IssueServiceCredential(ctx, "ci", "team", "production", now.Add(time.Hour))
 	must(err)
-	publisher, err := s.IssuePublishingCredential(ctx, "publisher", "team", "production", now.Add(time.Hour))
-	must(err)
+	if _, err := s.IssuePublishingCredential(ctx, "publisher", "team", "production", now.Add(time.Hour)); !errors.Is(err, storage.ErrInvalid) {
+		t.Fatalf("accepted publication grant on a container: %v", err)
+	}
 	const compose = `services: {app: {image: 'registry.example/team/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}}`
 	artifact, err := release.Compile(ctx, []byte(compose), nil, nil, nil)
 	must(err)
 	must(s.PublishRelease(ctx, "team", "release", artifact))
-	if _, err = s.PublishForService(ctx, publisher, storage.Publication{Project: "team", Target: "production", ID: "forbidden", Compose: compose}); !errors.Is(err, storage.ErrForbidden) {
+	if _, err = s.PublishForService(ctx, token, storage.Publication{Project: "team", Target: "production", ID: "forbidden", Compose: compose}); !errors.Is(err, storage.ErrForbidden) {
 		t.Fatalf("container-scoped credential can publish a Compose release: %v", err)
 	}
 	if _, err = s.AdmitPublishedRelease(ctx, token, storage.Admission{ID: "forbidden", Project: "team", Target: "production", Release: "release", Key: "forbidden"}); !errors.Is(err, storage.ErrInvalid) {
@@ -131,18 +132,18 @@ func TestOneCITokenDeploysLocalAndRemoteTargets(t *testing.T) {
 	must(s.RegisterAssignedTarget(ctx, "release-project", "compose-secondary", "remote", remoteGeneration))
 	must(s.RegisterAssignedTarget(ctx, "release-project", "read-only", storage.LocalExecutorID, 1))
 	must(s.RegisterContainerTarget(ctx, "other", "ungranted", storage.LocalExecutorID, 1, "elsewhere", repo, ""))
-	if _, err = s.IssueCIPipelineToken(ctx, admin, "local", "invalid", 24, false, storage.CIPipelineGrant{Project: "remote-project", Target: "remote", AllowPublish: true}); !errors.Is(err, storage.ErrInvalid) {
+	if _, err = s.IssueCIPipelineToken(ctx, admin, "invalid", 24, storage.CIPipelineGrant{Project: "local-project", Target: "local"}, storage.CIPipelineGrant{Project: "remote-project", Target: "remote", AllowPublish: true}); !errors.Is(err, storage.ErrInvalid) {
 		t.Fatalf("container publish grant accepted: %v", err)
 	}
-	token, err := s.IssueCIPipelineToken(ctx, admin, "local", "gitea", 24, false,
+	token, err := s.IssueCIPipelineToken(ctx, admin, "gitea", 24, storage.CIPipelineGrant{Project: "local-project", Target: "local"},
 		storage.CIPipelineGrant{Project: "remote-project", Target: "remote"},
 		storage.CIPipelineGrant{Project: "release-project", Target: "release", AllowPublish: true},
 		storage.CIPipelineGrant{Project: "release-project", Target: "compose-secondary", AllowPublish: true},
 		storage.CIPipelineGrant{Project: "release-project", Target: "read-only"})
 	must(err)
-	grants, err := s.ListCIPipelineTokens(ctx, admin, "remote")
+	grants, err := s.PageCIPipelineTokens(ctx, admin, "remote", "")
 	must(err)
-	if len(grants) != 1 || len(grants[0].Grants) != 5 || grants[0].ID != "gitea" {
+	if len(grants.Items) != 1 || len(grants.Items[0].Grants) != 5 || grants.Items[0].ID != "gitea" {
 		t.Fatalf("grants not visible from remote target: %+v", grants)
 	}
 	image := repo + "@sha256:" + strings.Repeat("b", 64)
@@ -183,7 +184,7 @@ func TestOneCITokenDeploysLocalAndRemoteTargets(t *testing.T) {
 	}
 	_, err = s.QueueCIContainerDeployment(ctx, token, "remote-project", "remote", "revoke-me", image, time.Now())
 	must(err)
-	must(s.RevokeCIPipelineToken(ctx, admin, "remote", "gitea"))
+	must(s.RevokeCIPipelineToken(ctx, admin, "gitea"))
 	if _, err = s.ReadCIContainerDeployment(ctx, token, local.ID, time.Now()); !errors.Is(err, storage.ErrForbidden) {
 		t.Fatalf("revocation did not invalidate local scope: %v", err)
 	}

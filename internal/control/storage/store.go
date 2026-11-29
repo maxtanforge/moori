@@ -48,7 +48,7 @@ type Store struct {
 }
 
 // The initial schema has its own identity, distinct from the retired migration chain.
-const controlApplicationID = 0x4d4f4f63
+const controlApplicationID = 0x4d4f4f64
 
 // controlSchemaVersion counts the migrations applied after the initial schema.
 const controlSchemaVersion = 4
@@ -134,15 +134,7 @@ func (s *Store) admitSnapshot(ctx context.Context, a Admission, snapshot release
 		if principal != "" {
 			a.Caller = principal
 		} else {
-			var primary string
-			if err := tx.QueryRowContext(ctx, `SELECT target FROM service_credentials WHERE id=?`, credentialID).Scan(&primary); err != nil {
-				return "", err
-			}
-			// Keep the original idempotency namespace for existing primary grants.
-			// HTTP request keys cannot contain '/', so this cannot alias those keys.
-			if primary != a.Target {
-				a.Key = "target/" + a.Target + "/" + a.Key
-			}
+			a.Key = "target/" + a.Target + "/" + a.Key
 		}
 	}
 	if _, err := targetDispatchEpoch(ctx, tx, a.Target); err != nil {

@@ -138,13 +138,19 @@ func (s *Store) RevokeContainerWebhook(ctx context.Context, session, id string) 
 	if err != nil {
 		return err
 	}
+	if err = revokeContainerWebhookTx(ctx, tx, actor, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+func revokeContainerWebhookTx(ctx context.Context, tx *sql.Tx, actor, id string) error {
 	var agent, name string
 	var revoked bool
 	if err := tx.QueryRowContext(ctx, `SELECT agent,name,revoked FROM container_webhooks WHERE id=?`, id).Scan(&agent, &name, &revoked); err != nil {
 		return err
 	}
 	if revoked {
-		return tx.Commit()
+		return nil
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE container_webhooks SET revoked=1 WHERE id=?`, id)
 	if err := expectOne(res, err, sql.ErrNoRows); err != nil {
@@ -157,7 +163,7 @@ func (s *Store) RevokeContainerWebhook(ctx context.Context, session, id string) 
 	if err := addProjectAudit(ctx, tx, "", "webhook.revoked", actor, id, agent+" / "+name); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Store) QueueContainerWebhook(ctx context.Context, id, token, key, image string, now time.Time) (nodeops.Operation, error) {

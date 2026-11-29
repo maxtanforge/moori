@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"time"
 
@@ -15,12 +16,10 @@ type CIPipelineGrant struct {
 }
 
 type CIPipelineToken struct {
-	PrimaryTarget string            `json:"primary_target"`
-	ID            string            `json:"id"`
-	ExpiresAt     time.Time         `json:"expires_at"`
-	Revoked       bool              `json:"revoked"`
-	CanPublish    bool              `json:"can_publish"`
-	Grants        []CIPipelineGrant `json:"grants"`
+	ID        string            `json:"id"`
+	ExpiresAt time.Time         `json:"expires_at"`
+	Revoked   bool              `json:"revoked"`
+	Grants    []CIPipelineGrant `json:"grants"`
 }
 
 type CIPipelineRun struct {
@@ -51,20 +50,28 @@ func (s *Store) FindCIContainerTarget(ctx context.Context, session, node, name s
 	if _, err = platformActor(ctx, tx, session); err != nil {
 		return target, err
 	}
-	err = tx.QueryRowContext(ctx, `SELECT t.project,b.target,b.agent,b.generation,b.name,b.repository,b.registry_id
- FROM ci_container_targets b JOIN targets t ON t.id=b.target WHERE b.agent=? AND b.generation=? AND b.name=?`, node, generation, name).
-		Scan(&target.Project, &target.Target, &target.Node, &target.Generation, &target.Container, &target.Repository, &target.RegistryID)
+	err = target.scan(tx.QueryRowContext(ctx, ciTargetSelect+" WHERE b.agent=? AND b.generation=? AND b.name=?", node, generation, name))
 	if err != nil {
 		return target, err
 	}
-	target.Kind = "container"
 	return target, tx.Commit()
 }
 
-const ciTargetSelect = `SELECT t.project,t.id,CASE WHEN b.target IS NULL THEN 'compose' ELSE 'container' END,
- coalesce(b.agent,a.agent,''),coalesce(b.generation,a.generation,0),coalesce(b.name,''),coalesce(b.repository,''),coalesce(b.registry_id,'')
+const ciTargetSelect = `SELECT t.instance_id,t.project,t.id,CASE WHEN b.target IS NULL THEN 'compose' ELSE 'container' END,
+ coalesce(b.agent,a.agent,''),coalesce(b.generation,a.generation,0),coalesce(b.name,''),coalesce(b.repository,''),coalesce(b.registry_id,''),
+ b.target IS NOT NULL AND (b.agent IS NOT a.agent OR b.generation IS NOT a.generation),
+ coalesce(a.agent,''),coalesce(a.generation,0)
  FROM targets t LEFT JOIN target_assignments a ON a.target=t.id LEFT JOIN ci_container_targets b ON b.target=t.id
 `
+
+func (b *CIPipelineTarget) scan(row interface{ Scan(...any) error }) error {
+	err := row.Scan(&b.InstanceID, &b.Project, &b.Target, &b.Kind, &b.Node, &b.Generation, &b.Container, &b.Repository, &b.RegistryID, &b.AssignmentMismatch, &b.AssignedNode, &b.AssignedGeneration)
+	if !b.AssignmentMismatch {
+		b.AssignedNode = ""
+		b.AssignedGeneration = 0
+	}
+	return err
+}
 
 func (s *Store) ListCIPipelineTargets(ctx context.Context, session, after string) (CatalogPage[CIPipelineTarget], error) {
 	page := CatalogPage[CIPipelineTarget]{Items: []CIPipelineTarget{}}
@@ -91,7 +98,7 @@ func (s *Store) ListCIPipelineTargets(ctx context.Context, session, after string
 			break
 		}
 		var b CIPipelineTarget
-		if err = rows.Scan(&b.Project, &b.Target, &b.Kind, &b.Node, &b.Generation, &b.Container, &b.Repository, &b.RegistryID); err != nil {
+		if err = b.scan(rows); err != nil {
 			return page, err
 		}
 		page.Items = append(page.Items, b)
@@ -102,19 +109,7 @@ func (s *Store) ListCIPipelineTargets(ctx context.Context, session, after string
 	return page, rows.Close()
 }
 
-func (s *Store) ListCIPipelineTokens(ctx context.Context, session, target string) ([]CIPipelineToken, error) {
-	if target == "" {
-		return nil, ErrInvalid
-	}
-	page, err := s.pageCIPipelineTokens(ctx, session, target, "")
-	return page.Items, err
-}
-
-func (s *Store) PageCIPipelineTokens(ctx context.Context, session, after string) (CatalogPage[CIPipelineToken], error) {
-	return s.pageCIPipelineTokens(ctx, session, "", after)
-}
-
-func (s *Store) pageCIPipelineTokens(ctx context.Context, session, target, after string) (CatalogPage[CIPipelineToken], error) {
+func (s *Store) PageCIPipelineTokens(ctx context.Context, session, target, after string) (CatalogPage[CIPipelineToken], error) {
 	page := CatalogPage[CIPipelineToken]{Items: []CIPipelineToken{}}
 	if len(after) > 512 {
 		return page, ErrInvalid
@@ -133,18 +128,18 @@ func (s *Store) pageCIPipelineTokens(ctx context.Context, session, target, after
 			return page, err
 		}
 	}
-	const projection = `SELECT c.id,c.expires_ms,c.revoked,c.target,`
+	const projection = `SELECT c.id,c.expires_ms,c.revoked,`
 	const grants = `
  (SELECT json_group_array(json_object('project',x.project,'target',x.target,'allow_publish',json(CASE WHEN x.can_publish THEN 'true' ELSE 'false' END)))
- FROM ci_credential_scopes x WHERE x.credential=c.id)
+ FROM ci_credential_grants x WHERE x.credential=c.id)
 `
-	query := projection + "c.can_publish," + grants + " FROM service_credentials c WHERE c.id>? ORDER BY c.id LIMIT 101"
-	arg := after
+	query := projection + grants + " FROM service_credentials c WHERE c.id>? ORDER BY c.id LIMIT 101"
+	args := []any{after}
 	if target != "" {
-		query = projection + "g.can_publish," + grants + " FROM ci_credential_scopes g JOIN service_credentials c ON c.id=g.credential WHERE g.target=? ORDER BY c.revoked,c.expires_ms DESC,c.id LIMIT 100"
-		arg = target
+		query = projection + grants + " FROM ci_credential_grants g JOIN service_credentials c ON c.id=g.credential WHERE g.target=? AND c.id>? ORDER BY c.id LIMIT 101"
+		args = []any{target, after}
 	}
-	rows, err := tx.QueryContext(ctx, query, arg)
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return page, err
 	}
@@ -157,7 +152,7 @@ func (s *Store) pageCIPipelineTokens(ctx context.Context, session, target, after
 		var item CIPipelineToken
 		var ms int64
 		var grants string
-		if err = rows.Scan(&item.ID, &ms, &item.Revoked, &item.PrimaryTarget, &item.CanPublish, &grants); err != nil {
+		if err = rows.Scan(&item.ID, &ms, &item.Revoked, &grants); err != nil {
 			return page, err
 		}
 		if err = json.Unmarshal([]byte(grants), &item.Grants); err != nil {
@@ -169,8 +164,8 @@ func (s *Store) pageCIPipelineTokens(ctx context.Context, session, target, after
 	return page, rows.Err()
 }
 
-func (s *Store) IssueCIPipelineToken(ctx context.Context, session, target, id string, ttlHours int, publish bool, additional ...CIPipelineGrant) (string, error) {
-	if !webhookKey.MatchString(id) || ttlHours < 1 || ttlHours > 3*365*24 || len(additional) > 49 {
+func (s *Store) IssueCIPipelineToken(ctx context.Context, session, id string, ttlHours int, grants ...CIPipelineGrant) (string, error) {
+	if !webhookKey.MatchString(id) || ttlHours < 1 || ttlHours > 3*365*24 || len(grants) > 50 {
 		return "", ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -185,46 +180,92 @@ func (s *Store) IssueCIPipelineToken(ctx context.Context, session, target, id st
 	if err = requireRecoveryComplete(ctx, tx); err != nil {
 		return "", err
 	}
-	var project string
-	var container bool
-	if err = tx.QueryRowContext(ctx, `SELECT project,EXISTS(SELECT 1 FROM ci_container_targets b WHERE b.target=targets.id) FROM targets WHERE id=?`, target).Scan(&project, &container); err != nil {
-		return "", err
-	}
-	if container && publish {
-		return "", ErrInvalid
-	}
-	secret, err := issueServiceCredential(ctx, tx, id, project, target, time.Now().Add(time.Duration(ttlHours)*time.Hour), publish)
+	token, err := createServiceToken(ctx, tx, id, time.Now().Add(time.Duration(ttlHours)*time.Hour))
 	if err != nil {
 		return "", err
 	}
-	if err = addProjectAudit(ctx, tx, project, "ci_credential.created", actor, id, target); err != nil {
+	if err = addProjectAudit(ctx, tx, "", "ci_credential.issued", actor, id, ""); err != nil {
 		return "", err
 	}
-	seen := map[string]bool{target: true}
-	for _, scope := range additional {
-		if seen[scope.Target] || !webhookKey.MatchString(scope.Project) || !webhookKey.MatchString(scope.Target) {
-			return "", ErrInvalid
-		}
-		seen[scope.Target] = true
-		res, err := tx.ExecContext(ctx, `INSERT INTO ci_credential_grants(credential,project,target,can_publish)
- SELECT ?,t.project,t.id,? FROM targets t WHERE t.project=? AND t.id=?
- AND (NOT ? OR NOT EXISTS(SELECT 1 FROM ci_container_targets b WHERE b.target=t.id))`, id, scope.AllowPublish, scope.Project, scope.Target, scope.AllowPublish)
-		if err = expectOne(res, err, ErrInvalid); err != nil {
-			return "", err
-		}
-		if err = addProjectAudit(ctx, tx, scope.Project, "ci_credential.created", actor, id, scope.Target); err != nil {
+	for _, grant := range grants {
+		if err = grantCITarget(ctx, tx, actor, id, grant); err != nil {
 			return "", err
 		}
 	}
-	if err = tx.Commit(); err != nil {
-		return "", err
-	}
-	return secret, nil
+	return token, tx.Commit()
 }
 
-func (s *Store) RevokeCIPipelineToken(ctx context.Context, session, target, id string) error {
-	if target == "" || id == "" {
-		return ErrInvalid
+func grantCITarget(ctx context.Context, tx *sql.Tx, actor, id string, g CIPipelineGrant) error {
+	res, err := tx.ExecContext(ctx, `INSERT INTO ci_credential_grants(credential,project,target,can_publish)
+ SELECT ?,t.project,t.id,? FROM targets t WHERE t.project=? AND t.id=?
+ AND (NOT ? OR NOT EXISTS(SELECT 1 FROM ci_container_targets b WHERE b.target=t.id))
+ ON CONFLICT DO NOTHING`, id, g.AllowPublish, g.Project, g.Target, g.AllowPublish)
+	if err = expectOne(res, err, ErrInvalid); err != nil {
+		return err
 	}
-	return s.revokeServiceCredential(ctx, session, target, id)
+	return addProjectAudit(ctx, tx, g.Project, "ci_credential.granted", actor, id, g.Target)
+}
+
+func (s *Store) SetCIGrant(ctx context.Context, session, id string, g CIPipelineGrant, remove bool) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	actor, err := platformActor(ctx, tx, session)
+	if err != nil {
+		return err
+	}
+	if err = requireRecoveryComplete(ctx, tx); err != nil {
+		return err
+	}
+	var active bool
+	if err = tx.QueryRowContext(ctx, "SELECT revoked=0 AND expires_ms>? FROM service_credentials WHERE id=?", time.Now().UnixMilli(), id).Scan(&active); err != nil {
+		return err
+	}
+	if !active && !remove {
+		return ErrConflict
+	}
+	res, err := tx.ExecContext(ctx, "DELETE FROM ci_credential_grants WHERE credential=? AND target=? AND project=?", id, g.Target, g.Project)
+	if err != nil {
+		return err
+	}
+	if remove {
+		count, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if count == 0 {
+			return tx.Commit()
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE node_operations SET state='failed',error='Environment access was removed.' WHERE state='queued' AND id IN (SELECT operation FROM ci_container_deliveries WHERE credential=? AND target=?)`, id, g.Target); err != nil {
+			return err
+		}
+		// Remove queued Compose work now so regranting cannot revive it.
+		queued, err := bindingIDs(ctx, tx, "SELECT id FROM deployments WHERE state='queued' AND credential_id=? AND target=?", id, g.Target)
+		if err != nil {
+			return err
+		}
+		for _, job := range queued {
+			if err = changeState(ctx, tx, job, "queued", "canceled"); err != nil {
+				return err
+			}
+		}
+		if err = addProjectAudit(ctx, tx, g.Project, "ci_credential.ungranted", actor, id, g.Target); err != nil {
+			return err
+		}
+	} else {
+		err = grantCITarget(ctx, tx, actor, id, g)
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) RevokeCIPipelineToken(ctx context.Context, session, id string) error {
+	if session == "" {
+		return ErrForbidden
+	}
+	return s.revokeServiceCredential(ctx, session, id)
 }

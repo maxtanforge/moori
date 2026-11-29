@@ -6,7 +6,7 @@ import (
 	"github.com/maxtanforge/moori/internal/platform/sqlite"
 )
 
-const controlBackupID = 0x4d4f4f62
+const controlBackupID = 0x4d4f4f65
 
 func BackupDatabase(ctx context.Context, source, destination string) error {
 	return sqlite.Backup(ctx, source, destination, controlApplicationID, controlBackupID, controlSchemaVersion)

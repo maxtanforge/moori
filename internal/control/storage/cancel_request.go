@@ -55,7 +55,7 @@ func (s *Store) requestCancel(ctx context.Context, id, operator, note string, cr
 	defer tx.Rollback()
 	if credential != nil {
 		var owner string
-		err := tx.QueryRowContext(ctx, `SELECT c.id FROM service_credentials c JOIN deployments d ON d.credential_id=c.id
+		err := tx.QueryRowContext(ctx, `SELECT c.id FROM service_credentials c JOIN deployments d ON d.credential_id=c.id JOIN ci_credential_grants g ON g.credential=c.id AND g.target=d.target
  WHERE d.id=? AND c.token_hash=? AND c.revoked=0 AND c.expires_ms>?`, id, credential[:], time.Now().UnixMilli()).Scan(&owner)
 		if err != nil {
 			return Cancellation{}, err

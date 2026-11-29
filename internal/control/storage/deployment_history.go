@@ -169,8 +169,8 @@ func pageContainerDeploymentRuns(ctx context.Context, tx *sql.Tx, agent string, 
 		args = []any{agent, generation, containerID, cursorTime, cursorTime, cursorID, limit + 1}
 	}
 	if target != "" {
-		scope = "(c.target=? OR (c.operation IS NULL AND " + scope + "))"
-		args = append([]any{target}, args...)
+		scope = "c.target=?"
+		args = []any{target, cursorTime, cursorTime, cursorID, limit + 1}
 	}
 	rows, err := tx.QueryContext(ctx, fmt.Sprintf(containerRunsQuery, scope), args...)
 	if err != nil {

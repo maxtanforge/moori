@@ -66,8 +66,11 @@ moori revoke-platform-admin -username former-admin
 | 请求 | 权限与输入 |
 | --- | --- |
 | `GET /api/v1/ci/targets`、`POST /api/v1/ci/targets` | 平台管理员。查询已配置目标，或创建绑定到指定节点代次、容器名及镜像仓库的独立容器目标 |
-| `GET /api/v1/ci/targets/{target}/tokens`、`POST /api/v1/ci/targets/{target}/tokens` | 平台管理员。查看或签发令牌。签发请求包含 `id`、`ttl_hours`、`allow_publish`，以及可选的其他目标 `grants`，每项包含 `project`、`target` 和 `allow_publish` |
-| `DELETE /api/v1/ci/targets/{target}/tokens/{id}` | 平台管理员。从任一已授权目标撤销整枚令牌，影响它的所有目标 |
+| `GET /api/v1/ci/targets/{target}/tokens` | 平台管理员。列出已授权此环境的令牌 |
+| `GET /api/v1/ci/tokens`、`POST /api/v1/ci/tokens` | 平台管理员。管理独立令牌，签发字段为 `id`、`ttl_hours` 和可选的 `grants` |
+| `PUT /api/v1/ci/tokens/{id}/grants/{target}`、`DELETE /api/v1/ci/tokens/{id}/grants/{target}` | 平台管理员。设置或解除单个环境授权，提交 `project`、`target` 和可选的 `allow_publish` |
+| `DELETE /api/v1/ci/tokens/{id}` | 平台管理员。撤销整枚令牌 |
+| `DELETE /api/v1/ci/targets/{target}` | 平台管理员。确认后清理环境及其发布记录，保留独立令牌和 Docker 资源 |
 | `GET /api/v1/ci/targets/{target}/runs` | 平台管理员。查看该独立容器目标的最近运行记录 |
 | `POST /api/v1/container-deployments`、`GET /api/v1/container-deployments/{id}` | CI Bearer 接口。仅可向令牌允许的目标提交镜像摘要；查询仅返回由同一枚令牌提交的任务 |
 

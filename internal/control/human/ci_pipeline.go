@@ -17,13 +17,13 @@ func (h *handler) mountCIPipeline(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+targets, h.guard(h.ciTargets))
 	mux.HandleFunc("PUT "+targets+"/{target}", h.guard(h.ciUpdateBinding))
 	mux.HandleFunc("POST "+targets, h.guard(h.ciCreateTarget))
-	mux.HandleFunc("GET /api/v1/ci/tokens", h.guard(func(w http.ResponseWriter, r *http.Request) {
-		page, err := h.store.PageCIPipelineTokens(r.Context(), h.getSession(r), r.URL.Query().Get("after"))
-		writeCIJSON(w, http.StatusOK, page, err)
-	}))
+	mux.HandleFunc("GET /api/v1/ci/tokens", h.guard(h.ciTokens))
 	mux.HandleFunc("GET "+tokens, h.guard(h.ciTokens))
-	mux.HandleFunc("POST "+tokens, h.guard(h.ciIssueToken))
-	mux.HandleFunc("DELETE "+tokens+"/{id}", h.guard(h.ciRevokeToken))
+	mux.HandleFunc("POST /api/v1/ci/tokens", h.guard(h.ciIssueToken))
+	mux.HandleFunc("DELETE /api/v1/ci/tokens/{id}", h.guard(h.ciRevokeToken))
+	mux.HandleFunc("DELETE "+targets+"/{target}", h.guard(h.ciDeleteTarget))
+	mux.HandleFunc("PUT /api/v1/ci/tokens/{id}/grants/{target}", h.guard(h.ciGrant))
+	mux.HandleFunc("DELETE /api/v1/ci/tokens/{id}/grants/{target}", h.guard(h.ciGrant))
 	mux.HandleFunc("GET "+targets+"/{target}/runs", h.guard(h.ciRuns))
 }
 
@@ -70,8 +70,9 @@ func (h *handler) ciCreateTarget(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) ciUpdateBinding(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Before storage.CIPipelineTarget
-		Next   storage.CIPipelineTarget
+		Decision storage.BindingDecision
+		Before   storage.CIPipelineTarget
+		Next     storage.CIPipelineTarget
 	}
 	if !decodeTemplate(w, r, &input) {
 		return
@@ -80,42 +81,51 @@ func (h *handler) ciUpdateBinding(w http.ResponseWriter, r *http.Request) {
 		writeError(w, storage.ErrInvalid)
 		return
 	}
-	item, err := h.store.UpdateCIBinding(r.Context(), h.getSession(r), input.Before, input.Next)
+	item, err := h.store.UpdateCIBinding(r.Context(), h.getSession(r), input.Before, input.Next, input.Decision)
+	writeBindingResult(w, item, err)
+}
+
+func writeBindingResult(w http.ResponseWriter, item any, err error) {
 	var invalid storage.CITargetInputError
+	var impact *storage.BindingImpact
 	var busy *storage.BindingBusyError
 	switch {
 	case errors.As(err, &invalid):
 		writeErrorEnvelope(w, 400, "invalid", invalid.Error())
+	case errors.As(err, &impact):
+		writeCIJSON(w, http.StatusConflict, map[string]any{"code": "binding_review", "message": impact.Error(), "impact": impact}, nil)
 	case errors.As(err, &busy):
 		writeErrorEnvelope(w, 409, "target_busy", busy.Error())
 	case errors.Is(err, storage.ErrConflict):
 		writeErrorEnvelope(w, 409, "conflict", "绑定已变化或所选容器已绑定其他环境，请刷新后核对。")
+	case err == nil && item == nil:
+		w.WriteHeader(http.StatusNoContent)
 	default:
 		writeCIJSON(w, http.StatusOK, item, err)
 	}
 }
 
 func (h *handler) ciTokens(w http.ResponseWriter, r *http.Request) {
-	items, err := h.store.ListCIPipelineTokens(r.Context(), h.getSession(r), r.PathValue("target"))
-	writeCIJSON(w, http.StatusOK, map[string]any{"items": items}, err)
+	page, err := h.store.PageCIPipelineTokens(r.Context(), h.getSession(r), r.PathValue("target"), r.URL.Query().Get("after"))
+	writeCIJSON(w, http.StatusOK, page, err)
 }
 
 func (h *handler) ciIssueToken(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		ID           string                    `json:"id"`
-		TTLHours     int                       `json:"ttl_hours"`
-		AllowPublish bool                      `json:"allow_publish"`
-		Grants       []storage.CIPipelineGrant `json:"grants"`
+		ID       string `json:"id"`
+		TTLHours int    `json:"ttl_hours"`
+
+		Grants []storage.CIPipelineGrant `json:"grants"`
 	}
 	if !decodeTemplate(w, r, &body) {
 		return
 	}
-	token, err := h.store.IssueCIPipelineToken(r.Context(), h.getSession(r), r.PathValue("target"), body.ID, body.TTLHours, body.AllowPublish, body.Grants...)
+	token, err := h.store.IssueCIPipelineToken(r.Context(), h.getSession(r), body.ID, body.TTLHours, body.Grants...)
 	writeCIJSON(w, http.StatusCreated, map[string]string{"id": body.ID, "token": token}, err)
 }
 
 func (h *handler) ciRevokeToken(w http.ResponseWriter, r *http.Request) {
-	if err := h.store.RevokeCIPipelineToken(r.Context(), h.getSession(r), r.PathValue("target"), r.PathValue("id")); err != nil {
+	if err := h.store.RevokeCIPipelineToken(r.Context(), h.getSession(r), r.PathValue("id")); err != nil {
 		writeNodeOperationError(w, err)
 		return
 	}
@@ -154,4 +164,32 @@ func deploymentRunLimit(value string) (int, error) {
 		return 0, storage.ErrInvalid
 	}
 	return limit, nil
+}
+
+func (h *handler) ciGrant(w http.ResponseWriter, r *http.Request) {
+	var grant storage.CIPipelineGrant
+	if !decodeTemplate(w, r, &grant) {
+		return
+	}
+	if grant.Target != r.PathValue("target") || grant.Project == "" {
+		writeError(w, storage.ErrInvalid)
+		return
+	}
+	err := h.store.SetCIGrant(r.Context(), h.getSession(r), r.PathValue("id"), grant, r.Method == http.MethodDelete)
+	writeBindingResult(w, nil, err)
+}
+
+func (h *handler) ciDeleteTarget(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Before   storage.CIPipelineTarget
+		Decision storage.BindingDecision
+	}
+	if !decodeTemplate(w, r, &input) {
+		return
+	}
+	if input.Before.Target != r.PathValue("target") {
+		writeError(w, storage.ErrInvalid)
+		return
+	}
+	writeBindingResult(w, nil, h.store.DeleteCITarget(r.Context(), h.getSession(r), input.Before, input.Decision))
 }
