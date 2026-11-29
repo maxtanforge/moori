@@ -148,6 +148,8 @@ try {
     assert.ok(await evaluate("document.querySelector('.site-header').getBoundingClientRect().height <= 58"), 'compact desktop header');
     assert.ok(await evaluate("document.querySelector('.environment-row').getBoundingClientRect().height <= 64"), 'compact node rows');
     assert.equal(await evaluate("document.querySelector('#console-nav [data-view=environments] svg')?.getAttribute('aria-hidden')"), 'true');
+    assert.match(await evaluate("document.getElementById('brand-caption').textContent"), /^主服务 .+/);
+    assert.ok(await evaluate("document.getElementById('node-list').textContent.includes('远程 Agent 0.2.1')"));
     await screenshot('environment-directory');
     await evaluate(`const contactFilter = document.getElementById('node-contact-filter');
       contactFilter.value = 'offline'; contactFilter.dispatchEvent(new Event('change'));`);

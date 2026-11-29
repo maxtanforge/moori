@@ -48,6 +48,9 @@ func Endpoint(lifecycle context.Context, store *storage.Store, options EndpointO
 				return
 			}
 			defer cancel()
+			if err := store.RecordAgentVersion(serveCtx, peer.ID, peer.Generation, ch.ReportedVersion()); err != nil && serveCtx.Err() == nil {
+				log.Warn("could not record Agent version", "agent", peer.ID, "err", err)
+			}
 			stop := context.AfterFunc(lifecycle, cancel)
 			defer stop()
 			if err := service.Serve(serveCtx, peer, ch); err != nil && serveCtx.Err() == nil {

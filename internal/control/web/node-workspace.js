@@ -101,11 +101,16 @@ export function rememberNodeDisplayName(id, name) {
   else nodeDisplayNames.delete(id);
 }
 
+function agentVersionLabel(value) {
+  return value ? '远程 Agent ' + value : '远程 Agent · 版本未上报';
+}
+
 export function renderNodeHeading() {
   if (!nodeRoute) return;
   const {id} = nodeRoute;
   const name = workspaceNodeName(id);
-  const kind = id === '@local' ? '本机 Docker' : '远程 Agent';
+  const option = [...element('resource-node').options].find(item => item.value === id);
+  const kind = id === '@local' ? '本机 Docker' : agentVersionLabel(option?.dataset.agentVersion);
   element('workspace-node').textContent = name;
   if (nodeRoute.monitor) updateMonitorIdentity(id,snapshotNode === id ? nodeSnapshot?.overview : undefined);
   element('node-heading').textContent = name;
@@ -526,7 +531,7 @@ export function renderNodeDirectory() {
     const identity = workspaceText('div','','environment-identity');
     const name = workspaceText('div','','environment-name');
     const labelName = workspaceNodeName(id);
-    const kind = local ? '本机 Docker' : labelName === id ? '远程 Agent' : '远程 Agent · ' + id;
+    const kind = local ? '本机 Docker' : agentVersionLabel(option.dataset.agentVersion) + (labelName === id ? '' : ' · ' + id);
     name.append(workspaceLink(nodePath(id),labelName,'workspace-link environment-link'));
     if (labelName !== kind) name.append(workspaceText('small',kind));
     identity.append(workspaceGlyph(local ? 'server' : 'remote'),name);

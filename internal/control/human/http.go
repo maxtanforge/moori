@@ -18,6 +18,7 @@ import (
 	"github.com/maxtanforge/moori/internal/control/storage"
 	"github.com/maxtanforge/moori/internal/platform/execlog"
 	"github.com/maxtanforge/moori/internal/transport/httpproxy"
+	"github.com/maxtanforge/moori/internal/version"
 )
 
 const cookieName = "__Host-moori-session"
@@ -178,7 +179,8 @@ func (h *handler) me(w http.ResponseWriter, r *http.Request) {
 		PlatformAdmin  bool   `json:"platform_admin"`
 		LocalExecution bool   `json:"local_execution"`
 		LocalMessage   string `json:"local_message,omitempty"`
-	}{ID: id, Username: username, PlatformAdmin: admin, LocalExecution: h.localExecution, LocalMessage: h.localMessage})
+		ServerVersion  string `json:"server_version"`
+	}{ID: id, Username: username, PlatformAdmin: admin, LocalExecution: h.localExecution, LocalMessage: h.localMessage, ServerVersion: version.Version})
 }
 
 func (h *handler) logout(w http.ResponseWriter, r *http.Request) {

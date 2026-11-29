@@ -227,6 +227,7 @@ export function signedOut() {
   show('console-sidebar', false);
   show('sidebar-toggle', false);
   show('workspace-header',false);
+  element('brand-caption').textContent = 'Docker 管理控制台';
   document.body.classList.remove('workspace-active');
   element('workspace-username').textContent = '';
   element('workspace-avatar').textContent = '';
@@ -432,6 +433,7 @@ async function boot() {
   }
   show('setup-panel', false);
   const account = await request('/api/v1/auth/me');
+  element('brand-caption').textContent = account.server_version ? '主服务 ' + account.server_version : 'Docker 管理控制台';
   platformAdmin = !!account.platform_admin;
   localExecution = !!account.local_execution;
   show('environments', platformAdmin);
@@ -528,6 +530,7 @@ async function loadNodeList(more = false) {
       [...select.querySelectorAll('option[data-direct]')].find(item => item.value === agent.id)?.remove();
       option(select, agent.id, workspaceNodeName(agent.id));
       select.lastElementChild.dataset.generation = agent.generation;
+      select.lastElementChild.dataset.agentVersion = agent.version || '';
     }
     if (nodeRoute) {
       selectWorkspaceNode(nodeRoute.id);

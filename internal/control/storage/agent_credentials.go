@@ -161,7 +161,7 @@ func (s *Store) IssueAgentCredential(ctx context.Context, agent string, lifetime
 	if err != nil {
 		return "", 0, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO agent_credentials(agent,generation,token_hash,expires_ms) VALUES (?,?,?,?) ON CONFLICT(agent) DO UPDATE SET generation=excluded.generation,token_hash=excluded.token_hash,expires_ms=excluded.expires_ms,revoked=0,recovery_pending=0`, agent, generation, hash[:], time.Now().Add(lifetime).UnixMilli())
+	_, err = tx.ExecContext(ctx, `INSERT INTO agent_credentials(agent,generation,token_hash,expires_ms) VALUES (?,?,?,?) ON CONFLICT(agent) DO UPDATE SET generation=excluded.generation,token_hash=excluded.token_hash,expires_ms=excluded.expires_ms,revoked=0,recovery_pending=0,reported_version=''`, agent, generation, hash[:], time.Now().Add(lifetime).UnixMilli())
 	if err != nil {
 		return "", 0, err
 	}
@@ -171,6 +171,13 @@ func (s *Store) IssueAgentCredential(ctx context.Context, agent string, lifetime
 	s.cancelAgentSessions(agent, generation-1)
 	return token, generation, nil
 }
+
+// RecordAgentVersion keeps the last report for this authenticated generation.
+func (s *Store) RecordAgentVersion(ctx context.Context, agent string, generation int64, value string) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE agent_credentials SET reported_version=? WHERE agent=? AND generation=? AND revoked=0 AND reported_version<>?", value, agent, generation, value)
+	return err
+}
+
 func (s *Store) RevokeAgentCredential(ctx context.Context, agent string) error {
 	var generation int64
 	err := s.db.QueryRowContext(ctx, `UPDATE agent_credentials SET revoked=1 WHERE agent=? RETURNING generation`, agent).Scan(&generation)

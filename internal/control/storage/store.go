@@ -51,10 +51,12 @@ type Store struct {
 const controlApplicationID = 0x4d4f4f63
 
 // controlSchemaVersion counts the migrations applied after the initial schema.
-const controlSchemaVersion = 3
+const controlSchemaVersion = 4
+
+const agentVersionSchema = "ALTER TABLE agent_credentials ADD COLUMN reported_version TEXT NOT NULL DEFAULT ''"
 
 func Open(ctx context.Context, path string) (*Store, error) {
-	db, err := sqlite.Open(ctx, path, controlApplicationID, schema, indexes, agentIdentityHistory)
+	db, err := sqlite.Open(ctx, path, controlApplicationID, schema, indexes, agentIdentityHistory, agentVersionSchema)
 	if err != nil {
 		return nil, err
 	}

@@ -118,7 +118,7 @@ body {
   letter-spacing: -.04em;
 }
 .brand small { display: block; margin-top: 4px; color: var(--muted); font-size: 10px; letter-spacing: .035em; }
-.workspace-active .brand small { color: var(--nav-text); }
+.workspace-active .brand small { display: block; color: var(--nav-text); }
 .brand-mark {
   width: 32px;
   height: 32px;

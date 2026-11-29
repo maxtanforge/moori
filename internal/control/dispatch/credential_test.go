@@ -7,6 +7,7 @@ import (
 	"github.com/maxtanforge/moori/internal/control/dispatch"
 	"github.com/maxtanforge/moori/internal/control/storage"
 	"github.com/maxtanforge/moori/internal/transport/agentwire"
+	"github.com/maxtanforge/moori/internal/version"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -25,6 +26,10 @@ func TestCredentialRotationAndRevocationFenceLiveGatewaySession(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer s.Close()
+	admin, e := s.InitializeAdmin(ctx, "admin", "initial password", time.Hour)
+	if e != nil {
+		t.Fatal(e)
+	}
 	token, _, e := s.IssueAgentCredential(ctx, "node", time.Hour)
 	if e != nil {
 		t.Fatal(e)
@@ -49,6 +54,10 @@ func TestCredentialRotationAndRevocationFenceLiveGatewaySession(t *testing.T) {
 		}
 		if _, e = c.Receive(); e != nil {
 			t.Fatal(e)
+		}
+		nodes, err := s.ListHumanAgents(ctx, admin, "")
+		if err != nil || len(nodes.Items) != 1 || nodes.Items[0].Version != version.Version {
+			t.Fatalf("reported Agent version: %+v, %v", nodes, err)
 		}
 		old := token
 		if rotate {

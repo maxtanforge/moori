@@ -35,6 +35,7 @@ func (s *Store) HumanPlatformAdmin(ctx context.Context, token string) (bool, err
 }
 
 type AgentChoice struct {
+	Version     string `json:"version,omitempty"`
 	ID          string `json:"id"`
 	Generation  int64  `json:"generation"`
 	DisplayName string `json:"display_name,omitempty"`
@@ -62,7 +63,7 @@ func (s *Store) ListHumanAgents(ctx context.Context, token, after string) (Agent
 	if err != nil {
 		return page, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT c.agent,c.generation,COALESCE(n.display_name,'')
+	rows, err := tx.QueryContext(ctx, `SELECT c.agent,c.generation,COALESCE(n.display_name,''),c.reported_version
  FROM agent_credentials c JOIN agent_certificates a ON a.agent=c.agent AND a.generation=c.generation AND a.fingerprint=c.token_hash
  LEFT JOIN node_display_names n ON n.agent=c.agent
  WHERE c.revoked=0 AND c.expires_ms>? AND c.agent>? ORDER BY c.agent LIMIT 51`, time.Now().UnixMilli(), after)
@@ -72,7 +73,7 @@ func (s *Store) ListHumanAgents(ctx context.Context, token, after string) (Agent
 	defer rows.Close()
 	for rows.Next() {
 		var a AgentChoice
-		if err := rows.Scan(&a.ID, &a.Generation, &a.DisplayName); err != nil {
+		if err := rows.Scan(&a.ID, &a.Generation, &a.DisplayName, &a.Version); err != nil {
 			return page, err
 		}
 		if len(page.Items) == 50 {

@@ -10,12 +10,14 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/maxtanforge/moori/internal/version"
 )
 
 const (
@@ -24,6 +26,8 @@ const (
 	readTimeout  = 45 * time.Second
 	writeTimeout = 10 * time.Second
 )
+
+var buildVersion = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,95}$`)
 
 type Peer struct {
 	ID         string
@@ -36,14 +40,17 @@ type Message struct {
 }
 
 type Channel struct {
-	conn   *websocket.Conn
-	writer sync.Mutex
+	reportedVersion string
+	conn            *websocket.Conn
+	writer          sync.Mutex
 }
 
 func channel(c *websocket.Conn) *Channel {
 	c.SetReadLimit(maxFrame)
 	return &Channel{conn: c}
 }
+
+func (c *Channel) ReportedVersion() string { return c.reportedVersion }
 
 func (c *Channel) Close() error { return c.conn.Close() }
 
@@ -125,7 +132,11 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer c.Close()
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer stop()
-	h.Serve(ctx, peer, channel(c))
+	ch := channel(c)
+	if value := r.Header.Get("X-Moori-Agent-Version"); buildVersion.MatchString(value) {
+		ch.reportedVersion = value
+	}
+	h.Serve(ctx, peer, ch)
 }
 
 // DialCredential connects using a bearer credential. WS is for trusted private networks;
@@ -143,6 +154,9 @@ func DialCredential(ctx context.Context, target string, cfg *tls.Config, token s
 	cfg.MinVersion = max(cfg.MinVersion, tls.VersionTLS12)
 	d := websocket.Dialer{TLSClientConfig: cfg, HandshakeTimeout: writeTimeout, Subprotocols: []string{protocol}}
 	header := http.Header{}
+	if buildVersion.MatchString(version.Version) {
+		header.Set("X-Moori-Agent-Version", version.Version)
+	}
 	header.Set("Authorization", "Bearer "+token)
 	c, resp, err := d.DialContext(ctx, target, header)
 	if err != nil {
