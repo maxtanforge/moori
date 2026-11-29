@@ -213,3 +213,123 @@ func TestCIContainerTargetSelectsSharedRegistry(t *testing.T) {
 		t.Fatal(target, err)
 	}
 }
+
+func TestComposeBindingUpdatesOnlyPlacement(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, filepath.Join(t.TempDir(), "db"))
+	admin, err := s.InitializeAdmin(ctx, "admin", "initial password", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.EnsureLocalExecutor(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, g, err := s.IssueAgentCredential(ctx, "edge", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := s.CreateCIPipelineTarget(ctx, admin, CIPipelineTarget{Kind: "compose", Project: "team", Target: "compose-prod", Node: LocalExecutorID, Generation: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := old
+	next.Node, next.Generation = "edge", g
+	invalid := next
+	invalid.Container = "web"
+	if _, err = s.UpdateCIBinding(ctx, admin, old, invalid); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("accepted container fields: %v", err)
+	}
+	if _, err = s.UpdateCIBinding(ctx, admin, old, next); err != nil {
+		t.Fatal(err)
+	}
+	agent, gen, err := s.ReadHumanTargetAgent(ctx, admin, "team", "compose-prod")
+	if err != nil || agent != "edge" || gen != g {
+		t.Fatal(agent, gen, err)
+	}
+}
+
+func TestCIBindingMoveKeepsHistoryAndTokenScope(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, filepath.Join(t.TempDir(), "db"))
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	admin, err := s.InitializeAdmin(ctx, "admin", "initial password", time.Hour)
+	must(err)
+	must(s.EnsureLocalExecutor(ctx))
+	_, g, err := s.IssueAgentCredential(ctx, "edge", time.Hour)
+	must(err)
+	must(s.RecordNodeOperationCapability(ctx, LocalExecutorID, 1, time.Now()))
+	must(s.RecordNodeOperationCapability(ctx, "edge", g, time.Now()))
+	old, err := s.CreateCIPipelineTarget(ctx, admin, CIPipelineTarget{Target: "prod", Project: "team", Node: LocalExecutorID, Generation: 1, Container: "web", Repository: "registry.example/team/web"})
+	must(err)
+	next := old
+	next.Node = "edge"
+	next.Generation = g
+	next.Container = "worker"
+	next.Repository = "registry.example/team/worker"
+	token, err := s.IssueCIPipelineToken(ctx, admin, "prod", "ci", 24, false)
+	must(err)
+	suffix := "@sha256:" + strings.Repeat("a", 64)
+	queue := func(key, image string) (nodeops.Operation, error) {
+		return s.QueueCIContainerDeployment(ctx, token, "team", "prod", key, image+suffix, time.Now())
+	}
+	op, err := queue("first", old.Repository)
+	must(err)
+	_, err = s.UpdateCIBinding(ctx, admin, old, next)
+	var busy *BindingBusyError
+	if !errors.As(err, &busy) || len(busy.Jobs) != 1 || busy.Jobs[0] != op.ID {
+		t.Fatal("missing blocker", err)
+	}
+	_, _, err = s.NextNodeOperation(ctx, old.Node, 1, time.Now())
+	must(err)
+	must(s.CompleteNodeOperation(ctx, old.Node, 1, op.ID, nodeops.Succeeded, "", &nodeops.Result{Image: old.Repository + suffix}, time.Now()))
+	bad := next
+	bad.RegistryID = "missing"
+	if _, err = s.UpdateCIBinding(ctx, admin, old, bad); err == nil {
+		t.Fatal("accepted unavailable credential")
+	}
+	agent, _, err := s.ReadHumanTargetAgent(ctx, admin, "team", "prod")
+	must(err)
+	if agent != old.Node {
+		t.Fatal("partial move", agent)
+	}
+	_, err = s.UpdateCIBinding(ctx, admin, old, next)
+	must(err)
+	_, err = s.UpdateCIBinding(ctx, admin, old, next)
+	must(err)
+	stale := old
+	stale.Container = "wrong"
+	if _, err = s.UpdateCIBinding(ctx, admin, old, stale); !errors.Is(err, ErrConflict) {
+		t.Fatal("stale write", err)
+	}
+	repeat, err := queue("first", old.Repository)
+	must(err)
+	if repeat.ID != op.ID {
+		t.Fatal("new operation for retry")
+	}
+	second, err := queue("second", next.Repository)
+	must(err)
+	if second.Agent != "edge" {
+		t.Fatal(second)
+	}
+	req, _, err := s.NextNodeOperation(ctx, "edge", g, time.Now())
+	must(err)
+	if req.Name != next.Container {
+		t.Fatal(req.Name)
+	}
+	page, err := s.PageCIPipelineRuns(ctx, admin, "prod", "", 20)
+	must(err)
+	found := false
+	for _, row := range page.Items {
+		if row.ID == op.ID && row.Node == old.Node && row.Container == old.Container && row.Image == old.Repository+suffix {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("missing original deployment", page)
+	}
+}

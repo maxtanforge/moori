@@ -1846,6 +1846,18 @@ try {
     await evaluate("document.querySelector('#configure-container-ci').click()");
     await until("document.getElementById('ci-token-form') && document.getElementById('ci-runs')?.textContent.includes('成功')");
     assert.equal(await evaluate("document.querySelector('#ci-target-form,#ci-token')"),null,'opening the bound container shows its existing target without revealing the token');
+    await evaluate("[...document.querySelectorAll('#settings-list button')].find(b=>b.textContent==='编辑部署环境').click()");
+    await until("document.querySelector('#ci-target-form select[name=node] option[value=test-worker]') && !document.querySelector('#ci-target-form button[type=submit]').disabled");
+    await evaluate(`var editBindingForm = document.getElementById('ci-target-form');
+      editBindingForm.elements.node.value='test-worker';
+      editBindingForm.elements.node.dispatchEvent(new Event('change'));
+    `);
+    assert.equal(await evaluate("editBindingForm.elements.container.value"),'');
+    await evaluate("editBindingForm.elements.container.value='rebound-app';editBindingForm.requestSubmit()");
+    await until("document.getElementById('settings-list').textContent.includes('核对绑定变更')");
+    await evaluate("[...document.querySelectorAll('#settings-list button')].find(b=>b.textContent==='确认保存').click()");
+    await until("document.getElementById('settings-list').textContent.includes('绑定已保存') && document.getElementById('ci-runs')?.textContent.includes('成功')");
+    assert.match(await evaluate("document.getElementById('settings-list').textContent"),/rebound-app/);
     await evaluate("[...document.querySelectorAll('#settings-list button')].find(b=>b.textContent==='撤销').click()");
     await until("document.getElementById('ci-revoke-confirmation')");
     await evaluate("[...document.querySelectorAll('#ci-revoke-confirmation button')].find(b=>b.textContent==='确认撤销').click()");

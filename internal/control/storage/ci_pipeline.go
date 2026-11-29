@@ -24,6 +24,8 @@ type CIPipelineToken struct {
 }
 
 type CIPipelineRun struct {
+	Node         string        `json:"node,omitempty"`
+	Container    string        `json:"container,omitempty"`
 	Source       string        `json:"source"`
 	Kind         string        `json:"kind"`
 	Release      string        `json:"release,omitempty"`
@@ -59,6 +61,11 @@ func (s *Store) FindCIContainerTarget(ctx context.Context, session, node, name s
 	return target, tx.Commit()
 }
 
+const ciTargetSelect = `SELECT t.project,t.id,CASE WHEN b.target IS NULL THEN 'compose' ELSE 'container' END,
+ coalesce(b.agent,a.agent,''),coalesce(b.generation,a.generation,0),coalesce(b.name,''),coalesce(b.repository,''),coalesce(b.registry_id,'')
+ FROM targets t LEFT JOIN target_assignments a ON a.target=t.id LEFT JOIN ci_container_targets b ON b.target=t.id
+`
+
 func (s *Store) ListCIPipelineTargets(ctx context.Context, session, after string) (CatalogPage[CIPipelineTarget], error) {
 	page := CatalogPage[CIPipelineTarget]{Items: []CIPipelineTarget{}}
 	if after != "" && !webhookKey.MatchString(after) {
@@ -73,10 +80,7 @@ func (s *Store) ListCIPipelineTargets(ctx context.Context, session, after string
 		return page, err
 	}
 	const limit = 50
-	rows, err := tx.QueryContext(ctx, `SELECT t.project,t.id,CASE WHEN b.target IS NULL THEN 'compose' ELSE 'container' END,
- coalesce(b.agent,a.agent,''),coalesce(b.generation,a.generation,0),coalesce(b.name,''),coalesce(b.repository,''),coalesce(b.registry_id,'')
- FROM targets t LEFT JOIN target_assignments a ON a.target=t.id LEFT JOIN ci_container_targets b ON b.target=t.id
- WHERE t.id>? ORDER BY t.id LIMIT ?`, after, limit+1)
+	rows, err := tx.QueryContext(ctx, ciTargetSelect+` WHERE t.id>? ORDER BY t.id LIMIT ?`, after, limit+1)
 	if err != nil {
 		return page, err
 	}

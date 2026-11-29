@@ -15,6 +15,7 @@ func (h *handler) mountCIPipeline(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/ci/container-target", h.guard(h.ciContainerTarget))
 	mux.HandleFunc("GET /api/v1/nodes/{agent}/container-deployment-runs/{name}", h.guard(h.containerDeploymentRuns))
 	mux.HandleFunc("GET "+targets, h.guard(h.ciTargets))
+	mux.HandleFunc("PUT "+targets+"/{target}", h.guard(h.ciUpdateBinding))
 	mux.HandleFunc("POST "+targets, h.guard(h.ciCreateTarget))
 	mux.HandleFunc("GET /api/v1/ci/tokens", h.guard(func(w http.ResponseWriter, r *http.Request) {
 		page, err := h.store.PageCIPipelineTokens(r.Context(), h.getSession(r), r.URL.Query().Get("after"))
@@ -65,6 +66,33 @@ func (h *handler) ciCreateTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeCIJSON(w, http.StatusCreated, item, err)
+}
+
+func (h *handler) ciUpdateBinding(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Before storage.CIPipelineTarget
+		Next   storage.CIPipelineTarget
+	}
+	if !decodeTemplate(w, r, &input) {
+		return
+	}
+	if r.PathValue("target") != input.Next.Target {
+		writeError(w, storage.ErrInvalid)
+		return
+	}
+	item, err := h.store.UpdateCIBinding(r.Context(), h.getSession(r), input.Before, input.Next)
+	var invalid storage.CITargetInputError
+	var busy *storage.BindingBusyError
+	switch {
+	case errors.As(err, &invalid):
+		writeErrorEnvelope(w, 400, "invalid", invalid.Error())
+	case errors.As(err, &busy):
+		writeErrorEnvelope(w, 409, "target_busy", busy.Error())
+	case errors.Is(err, storage.ErrConflict):
+		writeErrorEnvelope(w, 409, "conflict", "绑定已变化或所选容器已绑定其他环境，请刷新后核对。")
+	default:
+		writeCIJSON(w, http.StatusOK, item, err)
+	}
 }
 
 func (h *handler) ciTokens(w http.ResponseWriter, r *http.Request) {

@@ -87,8 +87,14 @@ func (s *Store) ReassignTarget(ctx context.Context, project, target, agent strin
 		return err
 	}
 	defer tx.Rollback()
+	if err := reassignTargetTx(ctx, tx, project, target, agent, generation, "local"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+func reassignTargetTx(ctx context.Context, tx *sql.Tx, project, target, agent string, generation int64, actor string) error {
 	var current string
-	err = tx.QueryRowContext(ctx, `SELECT id FROM targets WHERE id=? AND project=? AND EXISTS(SELECT 1 FROM agent_certificates WHERE agent=? AND generation=?)`, target, project, agent, generation).Scan(&current)
+	err := tx.QueryRowContext(ctx, `SELECT id FROM targets WHERE id=? AND project=? AND EXISTS(SELECT 1 FROM agent_certificates WHERE agent=? AND generation=?)`, target, project, agent, generation).Scan(&current)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrForbidden
 	}
@@ -122,8 +128,8 @@ func (s *Store) ReassignTarget(ctx context.Context, project, target, agent strin
 			return err
 		}
 	}
-	if err := addProjectAudit(ctx, tx, project, "target.reassigned", "local", target, agent); err != nil {
+	if err := addProjectAudit(ctx, tx, project, "target.reassigned", actor, target, agent); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }

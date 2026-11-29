@@ -53,45 +53,8 @@ func (e CITargetInputError) Error() string { return string(e) }
 func (e CITargetInputError) Unwrap() error { return ErrInvalid }
 
 func (s *Store) createPipelineTarget(ctx context.Context, session string, b *CIPipelineTarget) error {
-	if b.Kind == "" {
-		b.Kind = "container"
-	}
-	if b.Kind != "container" && b.Kind != "compose" {
-		return CITargetInputError("请选择独立容器或 Compose 部署方式。")
-	}
-	if !webhookKey.MatchString(b.Project) {
-		return CITargetInputError("应用标识须为 1 至 128 位，可使用英文字母、数字、点、下划线、冒号和短横线。")
-	}
-	if !webhookKey.MatchString(b.Target) {
-		return CITargetInputError("部署环境标识须为 1 至 128 位，可使用英文字母、数字、点、下划线、冒号和短横线。")
-	}
-	if b.Node == "" || len(b.Node) > 128 || b.Generation <= 0 {
-		return CITargetInputError("请重新选择执行节点，再保存部署环境。")
-	}
-	var probe string
-	if b.Kind == "container" {
-		image, err := registry.ParseImage(b.Repository)
-		if err != nil || strings.HasPrefix(b.Repository, "sha256:") {
-			return CITargetInputError("镜像仓库需要填写镜像名称，例如 nginx:latest 或 ghcr.io/team/app。")
-		}
-		if image.Host == "docker.io" && !strings.Contains(image.Repository, "/") {
-			image.Repository = "library/" + image.Repository
-		}
-		b.Repository = image.Host + "/" + image.Repository
-		if !nodeops.ContainerRepository(b.Repository) {
-			return CITargetInputError("镜像仓库路径无效或过长，请检查仓库地址和镜像名称。")
-		}
-		probe = b.Repository + "@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-		op := b.binding().operation(probe)
-		op.RegistryID = ""
-		if op.Validate() != nil {
-			return CITargetInputError("容器名称须以英文字母或数字开头，最多 128 位，可包含点、下划线和短横线。")
-		}
-		if b.binding().operation(probe).Validate() != nil {
-			return CITargetInputError("共享仓库凭证标识无效，请重新选择凭证。")
-		}
-	} else if b.Container != "" || b.Repository != "" || b.RegistryID != "" {
-		return CITargetInputError("Compose 部署环境不能绑定单个容器、镜像仓库或仓库凭证。")
+	if err := b.validate(); err != nil {
+		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -116,7 +79,7 @@ func (s *Store) createPipelineTarget(ctx context.Context, session string, b *CIP
 		return err
 	}
 	if b.Kind == "container" {
-		if err := authorizeWebhookRegistry(ctx, tx, b.binding(), probe); err != nil {
+		if err := authorizeWebhookRegistry(ctx, tx, b.binding(), b.probeImage()); err != nil {
 			return err
 		}
 		res, err = tx.ExecContext(ctx, `INSERT INTO ci_container_targets(target,agent,generation,name,repository,registry_id) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING`, b.Target, b.Node, b.Generation, b.Container, b.Repository, b.RegistryID)
@@ -128,6 +91,53 @@ func (s *Store) createPipelineTarget(ctx context.Context, session string, b *CIP
 		return err
 	}
 	return tx.Commit()
+}
+
+func (b CIPipelineTarget) probeImage() string {
+	return b.Repository + "@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+}
+func (b *CIPipelineTarget) validate() error {
+	if b.Kind == "" {
+		b.Kind = "container"
+	}
+	if b.Kind != "container" && b.Kind != "compose" {
+		return CITargetInputError("请选择独立容器或 Compose 部署方式。")
+	}
+	if !webhookKey.MatchString(b.Project) {
+		return CITargetInputError("应用标识须为 1 至 128 位，可使用英文字母、数字、点、下划线、冒号和短横线。")
+	}
+	if !webhookKey.MatchString(b.Target) {
+		return CITargetInputError("部署环境标识须为 1 至 128 位，可使用英文字母、数字、点、下划线、冒号和短横线。")
+	}
+	if b.Node == "" || len(b.Node) > 128 || b.Generation <= 0 {
+		return CITargetInputError("请重新选择执行节点，再保存部署环境。")
+	}
+
+	if b.Kind == "container" {
+		image, err := registry.ParseImage(b.Repository)
+		if err != nil || strings.HasPrefix(b.Repository, "sha256:") {
+			return CITargetInputError("镜像仓库需要填写镜像名称，例如 nginx:latest 或 ghcr.io/team/app。")
+		}
+		if image.Host == "docker.io" && !strings.Contains(image.Repository, "/") {
+			image.Repository = "library/" + image.Repository
+		}
+		b.Repository = image.Host + "/" + image.Repository
+		if !nodeops.ContainerRepository(b.Repository) {
+			return CITargetInputError("镜像仓库路径无效或过长，请检查仓库地址和镜像名称。")
+		}
+		probe := b.probeImage()
+		op := b.binding().operation(probe)
+		op.RegistryID = ""
+		if op.Validate() != nil {
+			return CITargetInputError("容器名称须以英文字母或数字开头，最多 128 位，可包含点、下划线和短横线。")
+		}
+		if b.binding().operation(probe).Validate() != nil {
+			return CITargetInputError("共享仓库凭证标识无效，请重新选择凭证。")
+		}
+	} else if b.Container != "" || b.Repository != "" || b.RegistryID != "" {
+		return CITargetInputError("Compose 部署环境不能绑定单个容器、镜像仓库或仓库凭证。")
+	}
+	return nil
 }
 
 func (b CIPipelineTarget) binding() ContainerWebhookBinding {
@@ -162,9 +172,7 @@ func (s *Store) QueueCIContainerDeployment(ctx context.Context, token, project, 
 	if err != nil {
 		return op, err
 	}
-	if parsed.Host+"/"+parsed.Repository != b.Repository {
-		return op, ErrAccessDenied
-	}
+
 	if err = retireExpiredNodeOperations(ctx, tx, b.Node, now); err != nil {
 		return op, err
 	}
@@ -180,6 +188,9 @@ func (s *Store) QueueCIContainerDeployment(ctx context.Context, token, project, 
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return op, err
+	}
+	if parsed.Host+"/"+parsed.Repository != b.Repository {
+		return op, ErrAccessDenied
 	}
 	if !placementOK {
 		return op, ErrConflict
