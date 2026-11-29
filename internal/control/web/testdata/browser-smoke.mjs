@@ -1904,6 +1904,18 @@ try {
     await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
     await evaluate("listCITargets()");
     await until("document.querySelector('#settings-list tbody')?.textContent.includes('my-app') && !document.getElementById('ci-token')");
+    await evaluate("document.querySelector('#settings-tabs a[href=\"/settings/ci-tokens\"]').click()");
+    await until("document.querySelector('#settings-list tbody')?.textContent.includes('compose-pipeline')");
+    assert.equal(await evaluate("[...document.querySelectorAll('#settings-list tbody tr')].filter(r=>r.cells[0].textContent==='gitea-edge').length"),1);
+    await evaluate("document.querySelector('#settings-list header button').click()");
+    await until("document.querySelector('#settings-list select[name=target] option[value=compose-ci]')");
+    await evaluate("document.querySelector('#settings-list select').value='compose-ci'; [...document.querySelectorAll('#settings-list button')].find(b=>b.textContent==='下一步').click()");
+    await evaluate("var centralForm=document.getElementById('ci-token-form'); centralForm.elements.id.value='central-token'; centralForm.elements.ttl_hours.value='26280'; centralForm.requestSubmit()");
+    await until("document.getElementById('ci-token')?.value.startsWith('moori_ci_')");
+    await evaluate("document.querySelector('#settings-list header button').click()");
+    await until("!document.getElementById('ci-token') && document.querySelector('#settings-list tbody')?.textContent.includes('central-token')");
+    await evaluate("[...document.querySelectorAll('#settings-list tbody tr')].find(r=>r.cells[0].textContent==='central-token').querySelector('button').click(); [...document.querySelectorAll('#ci-revoke-confirmation button')].find(b=>b.textContent==='确认撤销').click()");
+    await until("[...document.querySelectorAll('#settings-list tbody tr')].some(r=>r.cells[0].textContent==='central-token' && r.textContent.includes('已撤销'))");
     // The exact same request must survive a lost response without duplicating it.
     assert.equal(await evaluate(`fetch('/api/v1/targets',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({project:'my-app',target:'my-production',local:true})}).then(r=>r.status)`), 204);
     await openView('environments');

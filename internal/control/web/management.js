@@ -2,7 +2,7 @@ import {linkRoute,workspaceText,managementActions,actionIcon,resourceTable,optio
 import {listUsers} from './user-management.js';
 import {listContainerWebhooks} from './webhook-management.js';
 import {listAlertSettings} from './alert-settings.js';
-import {clearCICredential,listCITargets} from './ci-management.js';
+import {clearCICredential,listCITargets,listCITokens} from './ci-management.js';
 import {listPlatformAudit} from './platform-audit.js';
 import {discoveredRegistryHosts,imageRegistryChoices,imageRegistryParts,imageRegistryScopes,registryScopeOptions} from './image-management.js';
 import {nodePath,nodeCategories,nodeRoute,assertNodeManagementReady,rememberNodeResourceChange,rememberContainerLifecycle,renderWorkspaceBody,resourceLink,workspaceNodeName} from './node-workspace.js';
@@ -16,6 +16,7 @@ let containerLogs;
 export const registrySettingsPath = 'settings/registries';
 const templateSettingsPath = 'settings/compose-templates';
 export const userSettingsPath = 'settings/users';
+export const ciTokensPath = 'settings/ci-tokens';
 export const ciSettingsPath = 'settings/ci';
 export const webhookSettingsPath = 'settings/webhooks';
 export const alertSettingsPath = 'settings/alerts';
@@ -101,12 +102,12 @@ export function managementText(text) {
 export function resolveSystemSettingsPath(path) {
   if (!platformAdmin) return '';
   if (path === 'settings' || path === 'management') return registrySettingsPath;
-  return [registrySettingsPath,templateSettingsPath,userSettingsPath,ciSettingsPath,webhookSettingsPath,alertSettingsPath,auditSettingsPath].includes(path) ? path : '';
+  return [registrySettingsPath,templateSettingsPath,userSettingsPath,ciSettingsPath,ciTokensPath,webhookSettingsPath,alertSettingsPath,auditSettingsPath].includes(path) ? path : '';
 }
 
 export function renderSystemSettings(path) {
   if (currentSettingsPath === path) return;
-  if (currentSettingsPath === ciSettingsPath) clearCICredential();
+  if ([ciSettingsPath,ciTokensPath].includes(currentSettingsPath)) clearCICredential();
   cancelRegistryDiscovery?.();
   currentSettingsPath = path;
   settingsRevision++;
@@ -129,6 +130,7 @@ export async function loadSystemSettings() {
     else if (currentSettingsPath === templateSettingsPath) await listTemplates();
     else if (currentSettingsPath === userSettingsPath) await listUsers();
     else if (currentSettingsPath === ciSettingsPath) await listCITargets();
+    else if (currentSettingsPath === ciTokensPath) listCITokens();
     else if (currentSettingsPath === webhookSettingsPath) await listContainerWebhooks();
     else if (currentSettingsPath === alertSettingsPath) await listAlertSettings();
     else if (currentSettingsPath === auditSettingsPath) await listPlatformAudit();

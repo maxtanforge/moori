@@ -15,11 +15,12 @@ type CIPipelineGrant struct {
 }
 
 type CIPipelineToken struct {
-	ID         string            `json:"id"`
-	ExpiresAt  time.Time         `json:"expires_at"`
-	Revoked    bool              `json:"revoked"`
-	CanPublish bool              `json:"can_publish"`
-	Grants     []CIPipelineGrant `json:"grants"`
+	PrimaryTarget string            `json:"primary_target"`
+	ID            string            `json:"id"`
+	ExpiresAt     time.Time         `json:"expires_at"`
+	Revoked       bool              `json:"revoked"`
+	CanPublish    bool              `json:"can_publish"`
+	Grants        []CIPipelineGrant `json:"grants"`
 }
 
 type CIPipelineRun struct {
@@ -98,46 +99,74 @@ func (s *Store) ListCIPipelineTargets(ctx context.Context, session, after string
 }
 
 func (s *Store) ListCIPipelineTokens(ctx context.Context, session, target string) ([]CIPipelineToken, error) {
-	items := []CIPipelineToken{}
+	if target == "" {
+		return nil, ErrInvalid
+	}
+	page, err := s.pageCIPipelineTokens(ctx, session, target, "")
+	return page.Items, err
+}
+
+func (s *Store) PageCIPipelineTokens(ctx context.Context, session, after string) (CatalogPage[CIPipelineToken], error) {
+	return s.pageCIPipelineTokens(ctx, session, "", after)
+}
+
+func (s *Store) pageCIPipelineTokens(ctx context.Context, session, target, after string) (CatalogPage[CIPipelineToken], error) {
+	page := CatalogPage[CIPipelineToken]{Items: []CIPipelineToken{}}
+	if len(after) > 512 {
+		return page, ErrInvalid
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return page, err
 	}
 	defer tx.Rollback()
 	if _, err = platformActor(ctx, tx, session); err != nil {
-		return nil, err
+		return page, err
 	}
-	var exists int
-	if err = tx.QueryRowContext(ctx, `SELECT 1 FROM targets WHERE id=?`, target).Scan(&exists); err != nil {
-		return nil, err
+	if target != "" {
+		var exists int
+		if err = tx.QueryRowContext(ctx, `SELECT 1 FROM targets WHERE id=?`, target).Scan(&exists); err != nil {
+			return page, err
+		}
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT c.id,c.expires_ms,c.revoked,g.can_publish,
+	const projection = `SELECT c.id,c.expires_ms,c.revoked,c.target,`
+	const grants = `
  (SELECT json_group_array(json_object('project',x.project,'target',x.target,'allow_publish',json(CASE WHEN x.can_publish THEN 'true' ELSE 'false' END)))
  FROM ci_credential_scopes x WHERE x.credential=c.id)
- FROM ci_credential_scopes g JOIN service_credentials c ON c.id=g.credential
- WHERE g.target=? ORDER BY c.revoked,c.expires_ms DESC,c.id LIMIT 100`, target)
+`
+	query := projection + "c.can_publish," + grants + " FROM service_credentials c WHERE c.id>? ORDER BY c.id LIMIT 101"
+	arg := after
+	if target != "" {
+		query = projection + "g.can_publish," + grants + " FROM ci_credential_scopes g JOIN service_credentials c ON c.id=g.credential WHERE g.target=? ORDER BY c.revoked,c.expires_ms DESC,c.id LIMIT 100"
+		arg = target
+	}
+	rows, err := tx.QueryContext(ctx, query, arg)
 	if err != nil {
-		return nil, err
+		return page, err
 	}
 	defer rows.Close()
 	for rows.Next() {
+		if len(page.Items) == 100 {
+			page.Next = page.Items[99].ID
+			break
+		}
 		var item CIPipelineToken
 		var ms int64
 		var grants string
-		if err = rows.Scan(&item.ID, &ms, &item.Revoked, &item.CanPublish, &grants); err != nil {
-			return nil, err
+		if err = rows.Scan(&item.ID, &ms, &item.Revoked, &item.PrimaryTarget, &item.CanPublish, &grants); err != nil {
+			return page, err
 		}
 		if err = json.Unmarshal([]byte(grants), &item.Grants); err != nil {
-			return nil, err
+			return page, err
 		}
 		item.ExpiresAt = time.UnixMilli(ms).UTC()
-		items = append(items, item)
+		page.Items = append(page.Items, item)
 	}
-	return items, rows.Err()
+	return page, rows.Err()
 }
 
 func (s *Store) IssueCIPipelineToken(ctx context.Context, session, target, id string, ttlHours int, publish bool, additional ...CIPipelineGrant) (string, error) {
-	if !webhookKey.MatchString(id) || ttlHours < 1 || ttlHours > 8760 || len(additional) > 49 {
+	if !webhookKey.MatchString(id) || ttlHours < 1 || ttlHours > 3*365*24 || len(additional) > 49 {
 		return "", ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)

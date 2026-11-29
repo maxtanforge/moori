@@ -16,6 +16,10 @@ func (h *handler) mountCIPipeline(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/nodes/{agent}/container-deployment-runs/{name}", h.guard(h.containerDeploymentRuns))
 	mux.HandleFunc("GET "+targets, h.guard(h.ciTargets))
 	mux.HandleFunc("POST "+targets, h.guard(h.ciCreateTarget))
+	mux.HandleFunc("GET /api/v1/ci/tokens", h.guard(func(w http.ResponseWriter, r *http.Request) {
+		page, err := h.store.PageCIPipelineTokens(r.Context(), h.getSession(r), r.URL.Query().Get("after"))
+		writeCIJSON(w, http.StatusOK, page, err)
+	}))
 	mux.HandleFunc("GET "+tokens, h.guard(h.ciTokens))
 	mux.HandleFunc("POST "+tokens, h.guard(h.ciIssueToken))
 	mux.HandleFunc("DELETE "+tokens+"/{id}", h.guard(h.ciRevokeToken))

@@ -40,7 +40,10 @@ func TestComposeCIEnvironmentPublicationAndHistory(t *testing.T) {
 	if _, err = s.CreateCIPipelineTarget(ctx, admin, b); !errors.Is(err, ErrInvalid) {
 		t.Fatal("unknown deployment type", err)
 	}
-	token, err := s.IssueCIPipelineToken(ctx, admin, created.Target, "pipeline", 1, true)
+	if _, err := s.IssueCIPipelineToken(ctx, admin, created.Target, "too-long", 26281, true); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("accepted lifetime above three years: %v", err)
+	}
+	token, err := s.IssueCIPipelineToken(ctx, admin, created.Target, "pipeline", 26280, true)
 	if err != nil {
 		t.Fatal(err)
 	}
