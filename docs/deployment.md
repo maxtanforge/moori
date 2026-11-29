@@ -152,12 +152,12 @@ Agent 容器默认以 root 访问宿主 Docker socket。示例通过独立命名
 以容器名 `moori-agent` 为例，提前备好原来的 `docker run` 命令，保留其中的环境变量、挂载、网络和启动参数。若旧命令带 `--rm`，停止容器会自动删除它，需保留旧镜像标签和原启动参数以便回退。
 
 ```bash
-docker pull ghcr.io/maxtanforge/moori-agent:0.2.1
+docker pull ghcr.io/maxtanforge/moori-agent:0.2.2
 docker rename moori-agent moori-agent-old
 docker stop moori-agent-old
 ```
 
-随后执行原 `docker run` 命令，沿用原容器名，仅把镜像换为 `ghcr.io/maxtanforge/moori-agent:0.2.1`。在控制台确认**原节点恢复在线**后，用 `docker rm moori-agent-old` 清理保留的旧容器。若新 Agent 未能接入，先停止新容器，再用 `docker start moori-agent-old` 启动保留的旧实例。
+随后执行原 `docker run` 命令，沿用原容器名，仅把镜像换为 `ghcr.io/maxtanforge/moori-agent:0.2.2`。在控制台确认**原节点恢复在线**后，用 `docker rm moori-agent-old` 清理保留的旧容器。若新 Agent 未能接入，先停止新容器，再用 `docker start moori-agent-old` 启动保留的旧实例。
 
 ### 使用 Compose 的节点
 
