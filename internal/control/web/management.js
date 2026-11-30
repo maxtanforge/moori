@@ -1,4 +1,4 @@
-import {uiIcon,linkRoute,workspaceText,managementActions,actionIcon,resourceTable,option,workspaceLink,statusPill,routeHref,optionField,field,dateTime,download,row} from './ui-components.js';
+import {documentPreview,uiIcon,linkRoute,workspaceText,managementActions,actionIcon,resourceTable,option,workspaceLink,statusPill,routeHref,optionField,field,dateTime,download,row} from './ui-components.js';
 import {listUsers} from './user-management.js';
 import {listContainerWebhooks,editContainerWebhook} from './webhook-management.js';
 import {listAlertSettings} from './alert-settings.js';
@@ -57,11 +57,12 @@ export function managementDialog(title, ...content) {
   element('management-status').textContent = '';
   element('management-output').textContent = '';
   show('management-output', false);
+  dialog.querySelector('.dialog-body').scrollTop = 0;
   if (!dialog.open) {
     dialog.showModal();
     // showModal would otherwise land focus on the header close button; start
     // from the first field instead, falling back to the dialog itself.
-    const focusable = element('management-content').querySelector('input, select, textarea, button');
+    const focusable = element('management-content').querySelector('.batch-operation-body, input, select, textarea, button');
     (focusable || dialog).focus();
   }
 }
@@ -1573,7 +1574,7 @@ async function renderTemplateDeployment(item, version) {
   const status = document.createElement('p');
   status.setAttribute('role','status');
   const output = document.createElement('pre');
-  output.hidden = true;
+  const documentPanel = documentPreview('查看部署配置',output);
   const form = managedForm([...fields,hint],'申请部署',async data => {
     const body = payload(data);
     if (validated?.body !== JSON.stringify(body)) throw new Error('请先校验当前配置。');
@@ -1614,7 +1615,8 @@ async function renderTemplateDeployment(item, version) {
     submit.disabled = true;
     validated = null;
     output.textContent = '';
-    output.hidden = true;
+    documentPanel.open = false;
+    documentPanel.hidden = true;
     status.textContent = '';
   }
   function refreshOnConflict(error) {
@@ -1646,13 +1648,13 @@ async function renderTemplateDeployment(item, version) {
       try { compose = JSON.parse(compose); } catch { /* YAML is shown as text. */ }
     }
     output.textContent = typeof compose === 'string' ? compose : JSON.stringify(compose,null,2);
-    output.hidden = false;
+    documentPanel.hidden = false;
     status.textContent = '校验通过 · ' + draft.snapshot_digest;
     submit.disabled = false;
   },false,status);
   preview.id = 'template-preview';
   form.className = 'template-editor-form template-deploy-form';
-  form.append(managementActions(preview),status,output,submit);
+  form.append(managementActions(preview),status,documentPanel,submit);
   form.addEventListener('input',invalidate);
   panel.replaceChildren(heading,form);
   invalidate();

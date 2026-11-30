@@ -21,9 +21,6 @@ const addReportedVersion = "ALTER TABLE agent_credentials ADD COLUMN reported_ve
 func MigrateDatabase(ctx context.Context, source, destination string) error {
 	return withControlFormat(false, func(f controlFormat) error {
 		return sqlite.MigrateCopy(ctx, source, destination, false, f.live, f.maxVersion, controlApplicationID, controlSchemaVersion, func(tx *sql.Tx, version int) error {
-			if f.live == controlApplicationID && version == controlSchemaVersion {
-				return errors.New("control database is already current")
-			}
 			return upgradeControlSchema(ctx, tx, f.live, version, false)
 		})
 	})

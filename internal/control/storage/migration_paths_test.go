@@ -45,9 +45,9 @@ FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'`).Scan(&names)
 	}
 }
 
-func TestMigratePriorCurrentVolume(t *testing.T) {
+func TestMigrateCurrentLineageVolume(t *testing.T) {
 	ctx := t.Context()
-	for v := 1; v < controlSchemaVersion; v++ {
+	for v := 1; v <= controlSchemaVersion; v++ {
 		t.Run(fmt.Sprintf("v%d", v), func(t *testing.T) {
 			src := filepath.Join(t.TempDir(), "source.db")
 			db, err := sqlite.Open(ctx, src, controlApplicationID, controlMigrations[:v]...)

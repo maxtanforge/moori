@@ -1,4 +1,4 @@
-import {managementActions,statusPill,resourceTable,workspaceText,field,option,optionField,snapshotFacts,joined,dateTime,row,deploymentStates,workspaceLink} from './ui-components.js';
+import {documentPreview,managementActions,statusPill,resourceTable,workspaceText,field,option,optionField,snapshotFacts,joined,dateTime,row,deploymentStates,workspaceLink} from './ui-components.js';
 import {registrySettingsPath,performOperation,managementDialog,ciTokensPath,ciSettingsPath,settingsRevision,managementButton,showSettingsList,settingsCreateButton,managementText,managedForm,registriesPath,nodeById,settingsTableEntry} from './management.js';
 import {containerWebhookRepository} from './webhook-management.js';
 import {directoryHealth,workspaceNodeName} from './node-workspace.js';
@@ -810,11 +810,11 @@ function ciIntegrationPanel(target,status) {
     '将 Compose 定义保存在应用仓库中，默认读取 compose.yaml。构建并推送后设置 MOORI_IMAGE 和 MOORI_SERVICE（默认 web）；多服务使用 MOORI_IMAGES JSON 映射。其余服务的镜像也必须固定到摘要。Moori 校验配置、记录版本并执行部署；回滚可重新提交原版本内容与摘要。' :
     `外部 CI 构建并推送镜像后，将完整摘要引用 ${target.repository}@sha256:<摘要> 写入 MOORI_IMAGE。Moori 沿用容器配置执行更新；回滚可重新提交旧摘要。`);
   const instructions = managementText(`在 CI 中配置 MOORI_URL（可访问的 Moori 地址，例如 ${location.origin}）和 MOORI_TOKEN 两个 Secret。将生成的步骤放在镜像推送之后。Runner 需要 curl 和 jq；Moori 节点需具备镜像拉取权限。`);
-  const snippet = ciCopyField('ci-gitea-setup','部署步骤',giteaDeployStep(target),status,'textarea');
-  const input = snippet.querySelector('textarea');
+  const snippet = ciCopyField('ci-gitea-setup','部署步骤',giteaDeployStep(target),status,'pre');
+  const script = snippet.querySelector('pre');
   provider.lastElementChild.addEventListener('change',() => {
     const value = giteaDeployStep(target);
-    input.value = provider.lastElementChild.value === 'shell' ?
+    script.textContent = provider.lastElementChild.value === 'shell' ?
       '# 设置 MOORI_URL、MOORI_TOKEN、MOORI_DELIVERY_KEY；构建后设置 MOORI_IMAGE 或 MOORI_IMAGES。\n' +
       value.split('  run: |\n')[1].split('\n').map(line => line.slice(4)).join('\n') : value;
   });
@@ -889,24 +889,36 @@ function ciTokenGrantPicker() {
 }
 
 function ciCopyField(id,label,value,status,tag = 'input') {
-  const fieldLabel = field('',label,{id,readOnly:true,autocomplete:'off'},tag);
-  const input = fieldLabel.lastElementChild;
-  input.value = value;
-  if (tag === 'textarea') input.rows = 10;
+  const multiline = tag === 'pre';
+  const container = multiline ? documentPreview(label,workspaceText('pre',value)) :
+    field('',label,{value,readOnly:true,autocomplete:'off'});
+  const control = container.lastElementChild;
+  control.id = id;
+  if (multiline) control.tabIndex = -1;
   const copy = managementButton('复制 ' + label,async () => {
     try {
-      await navigator.clipboard.writeText(input.value);
+      await navigator.clipboard.writeText(multiline ? control.textContent : control.value);
       status.textContent = '已复制 ' + label + '。';
       return;
     } catch {}
-    if (!input.isConnected) return;
-    input.focus();
-    input.select();
+    if (!control.isConnected) return;
+    if (multiline) {
+      container.open = true;
+      control.focus();
+      const range = document.createRange();
+      range.selectNodeContents(control);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    } else {
+      control.focus();
+      control.select();
+    }
     status.textContent = '已选中 ' + label + '，请使用复制快捷键。';
   },false,status);
   copy.id = 'copy-' + id;
   const row = workspaceText('div','','webhook-credential-row');
-  row.append(fieldLabel,copy);
+  row.append(container,copy);
   return row;
 }
 

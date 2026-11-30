@@ -1264,11 +1264,16 @@ function confirmBulkContainerLifecycle(id,verb,selectable,barStatus) {
       if (rows.some(row => row.job)) void refreshAfterNodeMutation(id,['containers']);
     }
   },verb === 'stop');
-  managementDialog('批量' + label + ' ' + targets.length + ' 个容器',
+  const body = workspaceText('div','','batch-operation-body');
+  body.tabIndex = 0;
+  body.setAttribute('role','region');
+  body.setAttribute('aria-label','所选容器与执行状态');
+  body.append(
     workspaceText('p',verb === 'stop' ? '将向所选运行中的容器提交停止操作，可能暂时中断它们提供的服务。' : '将向所选容器提交启动操作。'),
     workspaceText('p',(selected.length - targets.length ? '另有 ' + (selected.length - targets.length) + ' 个所选容器状态不符将跳过。' : '') +
       '提交后由节点逐个执行，单个失败不影响其余。','work-note'),
-    list,managementActions(confirmButton));
+    list);
+  managementDialog('批量' + label + ' ' + targets.length + ' 个容器',body,managementActions(confirmButton));
 }
 
 function buildContainerDetails(id,target,view) {

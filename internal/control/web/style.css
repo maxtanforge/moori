@@ -605,6 +605,12 @@ body:has(.login:not([hidden])) #notice:not(:empty) { max-width: 430px; margin-in
   box-shadow: 0 20px 60px #04152253;
 }
 
+html:has(#management-dialog[open]) { overflow: hidden; }
+#management-dialog[open] {
+  display: flex; flex-direction: column; max-block-size: calc(100dvh - 24px); overflow: hidden;
+}
+.dialog-body { min-block-size: 0; overflow: auto; overscroll-behavior: contain; }
+#management-dialog .dialog-heading { flex: none; }
 #management-dialog::backdrop { background: #0d262ab3; }
 .dialog-heading { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: start; gap: 12px; }
 .dialog-heading h2 { align-self: center; margin: 0; }
@@ -612,7 +618,7 @@ body:has(.login:not([hidden])) #notice:not(:empty) { max-width: 430px; margin-in
 .dialog-heading .dialog-close:enabled:hover { border-color: transparent; background: var(--raised); color: var(--ink); }
 #management-dialog form:not([method="dialog"]) { margin-top: 12px; }
 #management-dialog textarea { width: 100%; min-height: 160px; font: 13px/1.5 Consolas, monospace; }
-#management-output { max-height: 45vh; }
+#management-output { max-height: none; white-space: pre-wrap; overflow-wrap: anywhere; }
 .image-operation-status:empty { display: none; }
 .image-transfer-progress { margin-top: 10px; }
 .image-transfer-progress progress { width: min(100%,20rem); margin-inline-end: 8px; accent-color: var(--accent); }
@@ -1169,8 +1175,14 @@ button.primary:enabled:hover, .editor-link.primary:hover { border-color: var(--a
 .resource-list-page:has(.container-bulk-bar) { padding-block-end: 76px; }
 .container-bulk-count { color: var(--muted); font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .container-bulk-status { margin: 0; font-size: 12px; }
+.dialog-body:has(.batch-operation-body) { display: flex; flex-direction: column; overflow: hidden; }
+#management-dialog:has(.batch-operation-body) #management-content {
+  display: flex; flex-direction: column; min-block-size: 0; gap: 8px;
+}
+.batch-operation-body { min-block-size: 0; overflow: auto; overscroll-behavior: contain; }
+#management-dialog:has(.batch-operation-body) :is(.resource-actions, #management-status) { flex: none; }
 .batch-operation-list {
-  display: grid; gap: 1px; max-block-size: 242px; overflow: auto;
+  display: grid; gap: 1px;
   margin: 10px 0; padding: 0; border-radius: var(--radius); background: var(--line); list-style: none;
 }
 .batch-operation-list li { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; gap: 12px; background: var(--well); padding: 8px 12px; overflow-wrap: anywhere; }
@@ -1616,7 +1628,7 @@ tbody tr:has(.workspace-link[data-list-key]:focus-visible) { background: var(--a
   color: var(--warn); background: var(--warn-soft);
 }
 .maintenance-impact.destructive { border-inline-start-color: var(--bad); color: var(--bad); background: var(--bad-soft); }
-.removal-items { margin: 4px 0; padding-inline-start: 22px; max-height: 130px; overflow: auto; overflow-wrap: anywhere; }
+.removal-items { margin: 4px 0; padding-inline-start: 22px; overflow-wrap: anywhere; }
 .removal-blocked { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 9px; }
 .adopt-issues { margin: 8px 0; padding-inline-start: 22px; max-height: 260px; overflow: auto; overflow-wrap: anywhere; }
 .adopt-issues li { margin-block: 4px; }
@@ -1658,12 +1670,32 @@ tbody tr:has(.workspace-link[data-list-key]:focus-visible) { background: var(--a
 .compose-maintenance-fields label:first-child { grid-column: 1 / -1; }
 #management-dialog .compose-maintenance-form textarea { min-height: 0; font: 13px/1.45 ui-monospace, Consolas, monospace; resize: vertical; }
 .compose-maintenance-form > button, .compose-preview > button { margin-top: 12px; }
-.compose-definitions, .compose-preview-document {
+.compose-definitions, .document-preview {
   padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--well);
 }
 .compose-preview:not(:empty) { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 .compose-preview-grid:has(> :only-child) { grid-template-columns: 1fr; }
-.compose-preview-document pre { max-height: 15em; }
+.document-preview { min-inline-size: 0; }
+.document-preview pre {
+  max-block-size: none;
+  overflow: visible;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.webhook-credential-row:has(.document-preview) { align-items: start; }
+@supports (field-sizing: content) {
+  :is(#template-source-form, .compose-maintenance-form) textarea,
+  #maintenance-page textarea:is([name="compose"],[name="saved-compose"],[name="adopt-compose"]) {
+    field-sizing: content;
+    inline-size: 100%;
+    min-inline-size: 0;
+    min-block-size: 2lh;
+    resize: none;
+  }
+  :is(#template-source-form,#maintenance-page) textarea:is([name="compose"],[name="saved-compose"],[name="adopt-compose"]) {
+    min-block-size: 8lh;
+  }
+}
 @media (max-width: 600px) {
   .compose-maintenance-fields, .compose-preview-grid { grid-template-columns: minmax(0,1fr); }
 }
@@ -1819,7 +1851,7 @@ button.editor-remove-row:enabled:hover { border-color: #e6a9b5; background: var(
   margin: 0; padding: 15px 17px; border: 1px solid var(--line); border-inline-start: 3px solid var(--accent);
   border-radius: var(--radius); background: var(--surface); box-shadow: var(--panel-shadow);
 }
-#maintenance-page .compose-preview-document:last-child { background: var(--accent-soft); border-color: var(--control-line); }
+#maintenance-page .document-preview:last-child { background: var(--accent-soft); border-color: var(--control-line); }
 #maintenance-page .compose-preview h2 { scroll-margin-top: calc(var(--header-height) + 18px); }
 .editor-status:not(:empty) {
   margin: 12px 0; padding: 9px 12px; border: 1px solid var(--line);

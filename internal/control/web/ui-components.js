@@ -119,6 +119,12 @@ export function managementActions(...buttons) {
   return wrap;
 }
 
+export function documentPreview(title, content) {
+  const panel = workspaceText('details','','document-preview');
+  panel.append(workspaceText('summary',title),content);
+  return panel;
+}
+
 export function field(name, label, settings = {}, tag = 'input') {
   const wrapper = document.createElement('label');
   wrapper.textContent = label;

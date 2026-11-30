@@ -1,4 +1,4 @@
-import {workspaceText,workspaceLink,field,optionField,managementActions,snapshotFacts,row,joined,dateTime} from './ui-components.js';
+import {documentPreview,workspaceText,workspaceLink,field,optionField,managementActions,snapshotFacts,row,joined,dateTime} from './ui-components.js';
 import {managementButton,managedForm,performOperation,nodeOperationPath,composeRemoveButton,containerOperationMessage,templatesPath,templateDeployment} from './management.js';
 import {workspaceNodeName,maintenanceTable,nodePath,assertNodeManagementReady} from './node-workspace.js';
 import {lockEditorForm,showEditorPreview,showEditorForm,editorCard} from './maintenance-page.js';
@@ -32,9 +32,11 @@ export function editComposeDeployment(page,project,item,recreate,node) {
   const saved = field('saved-compose','当前完整 Compose 配置',{
     value:JSON.stringify(current,null,2),readOnly:true,rows:8,spellcheck:false
   },'textarea');
+  const definition = documentPreview('查看完整 Compose 配置',saved);
   const toggle = managementButton('按完整定义编辑',() => {
     if (page.pending) return;
     editDefinition = !editDefinition;
+    definition.open = editDefinition;
     saved.lastElementChild.readOnly = !editDefinition;
     saved.firstChild.textContent = editDefinition ? '编辑完整 Compose 定义' : '当前完整 Compose 配置';
     toggle.textContent = editDefinition ? '返回分组编辑' : '按完整定义编辑';
@@ -129,7 +131,7 @@ export function editComposeDeployment(page,project,item,recreate,node) {
   }
   page.status.textContent = '';
   showEditorForm(page,editorCard('部署目标',scope,
-    ...(!recreate ? [saved,toggle] : []),
+    ...(!recreate ? [definition,toggle] : []),
     ...(recreate ? [workspaceText('p','在同一节点按当前 Compose 配置重建服务。重建期间服务可能短暂中断。','maintenance-impact')] : [])),
     form,preview);
 
@@ -295,10 +297,7 @@ function composeKeyValueEditor(key,title,addLabel) {
 }
 
 function composePreviewPanel(title,compose) {
-  const panel = workspaceText('details','','compose-preview-document');
-  panel.open = true;
-  panel.append(workspaceText('summary',title),workspaceText('pre',JSON.stringify(compose,null,2)));
-  return panel;
+  return documentPreview(title,workspaceText('pre',JSON.stringify(compose,null,2)));
 }
 
 export async function openMaintainedDeployment(project,id,version,stillHere = () => true) {
