@@ -1855,13 +1855,22 @@ try {
     await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
     await evaluate("var logViewport=document.getElementById('container-logs-output'); logViewport.scrollTop=logViewport.scrollHeight");
     const scrollTheme = "getComputedStyle(document.documentElement).getPropertyValue('--scroll-thumb').trim()";
-    assert.ok(await evaluate(scrollTheme),'desktop Chrome enables the scrollbar theme');
+    const mouseThemeMedia = '(hover: hover) and (pointer: fine) and (forced-colors: none)';
+    const mouseThemeMatches = await evaluate('matchMedia(' + JSON.stringify(mouseThemeMedia) + ').matches');
+    assert.equal(Boolean(await evaluate(scrollTheme)),mouseThemeMatches,'scrollbar styling follows the reported input device');
+    // A headless Linux runner can report no pointing device. Exercise the
+    // desktop declarations there too, then restore the real media condition.
+    await evaluate(`window.mouseThemeRule = [...document.styleSheets].flatMap(sheet=>[...sheet.cssRules])
+      .find(rule=>rule instanceof CSSMediaRule && rule.conditionText===${JSON.stringify(mouseThemeMedia)});
+      mouseThemeRule.media.mediaText = 'all'`);
+    assert.ok(await evaluate(scrollTheme),'the fine-pointer theme defines a thumb color');
     assert.ok(await evaluate(`(() => {
       const log = document.getElementById('container-logs-output');
       const bar = getComputedStyle(log,'::-webkit-scrollbar');
       const thumb = el => getComputedStyle(el,'::-webkit-scrollbar-thumb').backgroundColor;
       return bar.width === '12px' && bar.height === '12px' && thumb(log) !== thumb(document.documentElement);
     })()`),'horizontal and vertical scrollbars share a hit area with a distinct dark thumb');
+    await evaluate('mouseThemeRule.media.mediaText=' + JSON.stringify(mouseThemeMedia));
     await screenshot('container-logs');
     await send('Emulation.setEmulatedMedia',{features:[{name:'forced-colors',value:'active'}]},sessionId);
     assert.equal(await evaluate(scrollTheme),'','high-contrast mode uses native scrollbars');
