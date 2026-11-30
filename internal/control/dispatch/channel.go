@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/maxtanforge/moori/internal/control/storage"
 	"github.com/maxtanforge/moori/internal/transport/agentwire"
 )
 
@@ -13,7 +14,7 @@ import (
 // response, so the Agent can correlate acknowledgements without multiplexing.
 func (s Session) Reply(ctx context.Context, peer agentwire.Peer, m agentwire.Message) (agentwire.Message, error) {
 	if s.ValidatePeer != nil {
-		if err := s.ValidatePeer(ctx, peer); err != nil {
+		if err := s.waitForVerifiedPeer(ctx, peer); err != nil {
 			return agentwire.Message{}, err
 		}
 	}
@@ -75,6 +76,26 @@ func (s Session) Reply(ctx context.Context, peer agentwire.Peer, m agentwire.Mes
 		return agentwire.Encode(agentwire.KindInventoryAck, agentwire.Ack{ID: page.Epoch})
 	default:
 		return agentwire.Message{}, errors.New("unexpected request from Agent")
+	}
+}
+
+// Retry only the credential read. The request handler can perform mutations.
+func (s Session) waitForVerifiedPeer(ctx context.Context, peer agentwire.Peer) error {
+	check, cancel := context.WithTimeout(ctx, storage.AgentVerificationWindow)
+	defer cancel()
+	for {
+		err := s.ValidatePeer(check, peer)
+		if check.Err() != nil {
+			return check.Err()
+		}
+		if !errors.Is(err, storage.ErrAgentVerificationUnavailable) {
+			return err
+		}
+		select {
+		case <-check.Done():
+			return check.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
 	}
 }
 

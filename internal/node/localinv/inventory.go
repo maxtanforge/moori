@@ -74,6 +74,7 @@ type Container struct {
 
 // Image is one entry of the image list.
 type Image struct {
+	Version        string   `json:"version,omitempty"`
 	ContainerCount *int     `json:"container_count,omitempty"`
 	FullID         string   `json:"full_id,omitempty"`
 	Created        int64    `json:"created,omitempty"`

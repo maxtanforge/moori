@@ -23,7 +23,7 @@ make release-agent VERSION=0.4.0
 # dist/release/SHA256SUMS、sizes.txt
 ```
 
-构建需要 Go 1.27.1 或更新的兼容版本，不需要 Node.js/pnpm。Agent 运行环境是 Linux；跨平台构建可设置 `GOOS=linux GOARCH=amd64` 或 `arm64`。
+构建需要 Go 1.27.4 或更新的兼容版本，不需要 Node.js/pnpm。Agent 运行环境是 Linux；跨平台构建可设置 `GOOS=linux GOARCH=amd64` 或 `arm64`。
 
 ## 镜像
 

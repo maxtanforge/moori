@@ -2,6 +2,8 @@ package dispatch_test
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -166,6 +168,63 @@ func TestAgentCredentialGatewaySecretDelivery(t *testing.T) {
 				t.Fatal("completed deployment did not stage a mount")
 			}
 			return
+		}
+	}
+}
+
+func TestPairedCertificateLookupFailures(t *testing.T) {
+	ctx := t.Context()
+	db, err := storage.Open(ctx, filepath.Join(t.TempDir(), "control.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := dispatch.RequirePairedNode(db, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("failed lookup reached handler") }))
+	check := func(want int) {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/agent/v1/connect", nil)
+		req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{{Raw: []byte("unbound")}}}
+		res := httptest.NewRecorder()
+		h.ServeHTTP(res, req)
+		if res.Code != want {
+			t.Errorf("lookup returned HTTP %d, want %d", res.Code, want)
+		}
+	}
+	check(http.StatusUnauthorized)
+	db.Close()
+	check(http.StatusServiceUnavailable)
+}
+
+func TestPairedTunnelRejectsClassChange(t *testing.T) {
+	ctx := t.Context()
+	db, err := storage.Open(ctx, filepath.Join(t.TempDir(), "control.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	token, _, err := db.IssueAgentCredential(ctx, "edge", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := dispatchtest.New(t, db, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	dial := srv.Pair(t, token)
+	origin := dial.Endpoint()
+	client := dial.HTTP(5*time.Second, 5*time.Second)
+	defer client.CloseIdleConnections()
+	for _, tc := range []struct {
+		path string
+		want int
+	}{
+		{"/data", http.StatusNoContent}, {"/agent/v1/connect", http.StatusForbidden},
+	} {
+		res, err := client.Get(origin.String() + tc.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != tc.want {
+			t.Fatalf("%s returned %d, want %d", tc.path, res.StatusCode, tc.want)
 		}
 	}
 }

@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/maxtanforge/moori/internal/core/registry"
 	"github.com/distribution/reference"
 	"github.com/docker/go-connections/nat"
+	"github.com/maxtanforge/moori/internal/core/registry"
 )
 
 type ContainerResources struct {

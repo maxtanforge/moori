@@ -43,7 +43,7 @@ docker compose -f deploy/compose.example.yml up -d
 
 ## 从源码构建
 
-在 Linux 上使用 Go 1.27.1 或更新的兼容版本。Web 控制台已嵌入主服务。
+在 Linux 上使用 Go 1.27.4 或更新的兼容版本。Web 控制台已嵌入主服务。
 
 ```bash
 make build

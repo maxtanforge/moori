@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -115,4 +116,64 @@ func TestDeleteAgentHonorsRecoveryAndAllowsReassignment(t *testing.T) {
 	if err != nil || agent != "node" || generation != 2 {
 		t.Fatal(agent, generation, err)
 	}
+}
+
+func TestEstablishedAgentContextBoundsVerificationOutage(t *testing.T) {
+	s := openTestStore(t, filepath.Join(t.TempDir(), "db"))
+	if err := s.BindAgent(t.Context(), "node", 1, [32]byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		live, release, err := s.AgentContext(t.Context(), "node", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		if err := s.db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.AgentContext(t.Context(), "node", 1); err == nil {
+			t.Fatal("new connection admitted without verification")
+		}
+		time.Sleep(3 * time.Second)
+		if live.Err() != nil {
+			t.Fatal("short database outage closed established connection")
+		}
+		time.Sleep(7 * time.Second)
+		synctest.Wait()
+		if live.Err() == nil {
+			t.Fatal("connection outlived verification deadline")
+		}
+	})
+}
+
+func TestPendingAgentContextCanBeRevokedDuringValidation(t *testing.T) {
+	s := openTestStore(t, filepath.Join(t.TempDir(), "db"))
+	if err := s.BindAgent(t.Context(), "node", 1, [32]byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	s.db.SetMaxOpenConns(1)
+	conn, err := s.db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	synctest.Test(t, func(t *testing.T) {
+		done := make(chan error, 1)
+		go func() {
+			_, release, err := s.AgentContext(t.Context(), "node", 1)
+			if release != nil {
+				release()
+			}
+			done <- err
+		}()
+		synctest.Wait()
+		if s.db.Stats().WaitCount == 0 {
+			t.Fatal("handshake did not reach database validation")
+		}
+		s.cancelAgentSessions("node", 1)
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatal("pending handshake survived revocation", err)
+		}
+	})
 }

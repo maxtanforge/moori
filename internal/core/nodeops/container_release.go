@@ -1,8 +1,8 @@
 package nodeops
 
 import (
-	"github.com/maxtanforge/moori/internal/core/registry"
 	"github.com/distribution/reference"
+	"github.com/maxtanforge/moori/internal/core/registry"
 )
 
 // ContainerRepository accepts an explicit, normalized registry repository.

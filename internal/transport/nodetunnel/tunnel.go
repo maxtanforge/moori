@@ -19,11 +19,12 @@ import (
 )
 
 const (
-	Path             = "/agent/v1/tunnel"
-	protocol         = "moori.tunnel.v1"
-	maxMessage       = 64 << 10
-	handshakeTimeout = 10 * time.Second
-	writeTimeout     = 30 * time.Second
+	Path               = "/agent/v1/tunnel"
+	protocol           = "moori.tunnel.v1"
+	maxMessage         = 64 << 10
+	clientHelloTimeout = 3 * time.Second
+	handshakeTimeout   = 10 * time.Second
+	writeTimeout       = 30 * time.Second
 )
 
 func tls13(cfg *tls.Config) *tls.Config {
@@ -114,6 +115,7 @@ func Handler(ctx context.Context, innerTLS *tls.Config, next http.Handler) http.
 		select {
 		case slots <- struct{}{}:
 		default:
+			limits.pressure.record(handshakeFull)
 			http.Error(w, "tunnel capacity reached", 503)
 			return
 		}
@@ -124,19 +126,52 @@ func Handler(ctx context.Context, innerTLS *tls.Config, next http.Handler) http.
 			return
 		}
 		stream := newStream(ws)
-		stop := context.AfterFunc(ctx, func() { ws.Close(); stream.Close() })
+		closeStream := func() { ws.Close(); stream.Close() }
+		defer closeStream()
+		stop := context.AfterFunc(ctx, closeStream)
 		defer stop()
+		start := time.Now()
+		secure, err := serverHandshake(ctx, stream, innerTLS, start)
+		if err != nil {
+			var timeout net.Error
+			if errors.As(err, &timeout) && timeout.Timeout() {
+				limits.pressure.record(tlsTimeout)
+			}
+			return
+		}
 		admission := &connectionAdmission{limits: &limits, releaseHandshake: releaseHandshake}
 		// Bound the whole bootstrap exchange, including rejected requests with unfinished bodies.
-		admission.timer = time.AfterFunc(2*handshakeTimeout, func() { ws.Close(); stream.Close() })
+		admission.timer = time.AfterFunc(time.Until(start.Add(2*handshakeTimeout)), func() { admission.expire(closeStream) })
 		defer admission.close()
 		tunnelCtx := context.WithValue(ctx, admissionKey{}, admission)
-		secure := tls.Server(stream, tls13(innerTLS))
 		listener := &singleListener{conn: secure, done: stream.done, addr: stream.LocalAddr()}
 		server := &http.Server{Handler: next, ReadHeaderTimeout: handshakeTimeout, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 64 << 10, BaseContext: func(net.Listener) context.Context { return tunnelCtx }}
 		// Serve recognizes *tls.Conn, populates Request.TLS and supports HTTP/1.1 hijacking.
 		_ = server.Serve(listener)
 	})
+}
+
+// A complete ClientHello earns the remainder of the TLS handshake budget.
+func serverHandshake(ctx context.Context, stream net.Conn, cfg *tls.Config, start time.Time) (*tls.Conn, error) {
+	cfg = tls13(cfg)
+	getConfig := cfg.GetConfigForClient
+	cfg.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		if err := stream.SetDeadline(start.Add(handshakeTimeout)); err != nil {
+			return nil, err
+		}
+		if getConfig != nil {
+			return getConfig(hello)
+		}
+		return nil, nil
+	}
+	if err := stream.SetDeadline(start.Add(clientHelloTimeout)); err != nil {
+		return nil, err
+	}
+	secure := tls.Server(stream, cfg)
+	if err := secure.HandshakeContext(ctx); err != nil {
+		return nil, err
+	}
+	return secure, stream.SetDeadline(time.Time{})
 }
 
 // A pipe supplies interruptible deadlines, including net/http's temporary

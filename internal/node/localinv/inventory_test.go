@@ -118,6 +118,13 @@ func TestCollectAggregatesCountsAndDiskUsage(t *testing.T) {
 	}
 }
 
+func TestImageRowsReportReleaseVersionWithoutRepoTags(t *testing.T) {
+	rows := imageRows([]image.Summary{{Labels: map[string]string{"org.opencontainers.image.version": "0.1.2"}}})
+	if len(rows) != 1 || rows[0].Version != "0.1.2" {
+		t.Fatal(rows)
+	}
+}
+
 func TestVolumeReferencesRefreshIndependentlyOfCachedDiskUsage(t *testing.T) {
 	docker := fixture()
 	docker.volumes.Volumes[1].Mountpoint = "/volumes/pg-data"

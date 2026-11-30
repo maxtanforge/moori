@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/maxtanforge/moori/internal/core/registry"
 	"github.com/docker/docker/client"
+	"github.com/maxtanforge/moori/internal/core/registry"
 )
 
 func TestPushValidatesLocalTagAndRegistryBeforeTransfer(t *testing.T) {

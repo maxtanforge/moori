@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -41,6 +42,9 @@ func readEngine(ctx context.Context, d engineAPI, at time.Time) (*Engine, error)
 	return &Engine{SampledAt: at, Name: info.Name, Version: version.Version, APIVersion: version.APIVersion, RootDir: info.DockerRootDir, StorageDriver: info.Driver, LoggingDriver: info.LoggingDriver, CgroupDriver: info.CgroupDriver, CgroupVersion: info.CgroupVersion, DefaultRuntime: info.DefaultRuntime}, nil
 }
 
+// Only tag-compatible OCI versions are useful as image display labels.
+var imageVersionTag = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+
 func imageRows(rows []image.Summary) []Image {
 	out := make([]Image, 0, len(rows))
 	for _, row := range rows {
@@ -51,7 +55,11 @@ func imageRows(rows []image.Summary) []Image {
 			}
 		}
 		sort.Strings(tags)
-		out = append(out, Image{ID: shortID(row.ID), FullID: row.ID, Tags: tags, Digests: row.RepoDigests, Created: row.Created, Size: row.Size})
+		version := row.Labels["org.opencontainers.image.version"]
+		if !imageVersionTag.MatchString(version) {
+			version = ""
+		}
+		out = append(out, Image{ID: shortID(row.ID), FullID: row.ID, Version: version, Tags: tags, Digests: row.RepoDigests, Created: row.Created, Size: row.Size})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Size == out[j].Size {

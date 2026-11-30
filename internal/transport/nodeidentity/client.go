@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 )
 
@@ -26,6 +27,7 @@ type clientFile struct {
 }
 
 type Client struct {
+	mu    sync.Mutex // protects the enrollment state and current TLS certificate
 	dir   string
 	token string
 	state clientFile
@@ -46,6 +48,8 @@ func LoadClient(dir, invitation string) (*Client, error) {
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
+	} else if invitation == "" {
+		return nil, errors.New("first-time node enrollment requires an invitation in MOORI_AGENT_TOKEN or -credential-file")
 	}
 	if invitation != "" {
 		ca, token, err := parseInvitation(invitation)
@@ -97,17 +101,28 @@ func LoadClient(dir, invitation string) (*Client, error) {
 	if c.token == "" {
 		return nil, errIdentity
 	}
+	if err := c.renewBootstrap(); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+func (c *Client) renewBootstrap() error {
 	t, err := template(bootstrapName, 24*time.Hour)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	t.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
 	der, err := x509.CreateCertificate(rand.Reader, t, t, c.key.Public(), c.key)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	c.cert = tls.Certificate{Certificate: [][]byte{der}, PrivateKey: c.key}
-	return c, nil
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		return err
+	}
+	c.cert = tls.Certificate{Certificate: [][]byte{der}, PrivateKey: c.key, Leaf: leaf}
+	return nil
 }
 
 func (c *Client) validate(der []byte) error {
@@ -119,9 +134,34 @@ func (c *Client) validate(der []byte) error {
 	return err
 }
 
-func (c *Client) NeedsEnrollment() bool { return c.token != "" }
+func (c *Client) NeedsEnrollment() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.token != ""
+}
+
 func (c *Client) TLSConfig() *tls.Config {
-	return &tls.Config{MinVersion: tls.VersionTLS13, ServerName: serverName, RootCAs: roots(c.ca), Certificates: []tls.Certificate{c.cert}}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cfg := &tls.Config{MinVersion: tls.VersionTLS13, ServerName: serverName, RootCAs: roots(c.ca)}
+	if c.token == "" {
+		cfg.Certificates = []tls.Certificate{c.cert}
+	} else {
+		cfg.GetClientCertificate = c.enrollmentCertificate
+	}
+	return cfg
+}
+
+func (c *Client) enrollmentCertificate(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.token != "" && time.Until(c.cert.Leaf.NotAfter) <= 5*time.Minute {
+		if err := c.renewBootstrap(); err != nil {
+			return nil, err
+		}
+	}
+	cert := c.cert
+	return &cert, nil
 }
 
 type enrollmentStatus int
@@ -168,14 +208,17 @@ func (c *Client) EnrollWithRetry(ctx context.Context, client *http.Client) error
 
 // Enroll uses an HTTP transport configured with this client's TLSConfig.
 func (c *Client) Enroll(ctx context.Context, client *http.Client) error {
-	if !c.NeedsEnrollment() {
+	c.mu.Lock()
+	token := c.token
+	c.mu.Unlock()
+	if token == "" {
 		return nil
 	}
 	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{}, c.key)
 	if err != nil {
 		return err
 	}
-	body, err := json.Marshal(enrollmentRequest{c.token, csr})
+	body, err := json.Marshal(enrollmentRequest{token, csr})
 	if err != nil {
 		return err
 	}
@@ -204,6 +247,8 @@ func (c *Client) Enroll(ctx context.Context, client *http.Client) error {
 	if err = c.validate(der); err != nil {
 		return err
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	state := c.state
 	state.Certificate = der
 	data, err := json.Marshal(state)

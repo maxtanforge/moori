@@ -8,10 +8,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/maxtanforge/moori/internal/core/nodeops"
-	"github.com/maxtanforge/moori/internal/core/registry"
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/client"
+	"github.com/maxtanforge/moori/internal/core/nodeops"
+	"github.com/maxtanforge/moori/internal/core/registry"
 )
 
 func (e *Engine) Push(ctx context.Context, value, imageID string, credential registry.Credential) error {

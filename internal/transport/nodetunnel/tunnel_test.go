@@ -181,3 +181,26 @@ func TestInvalidMessages(t *testing.T) {
 		}
 	}
 }
+
+func TestIdleUpgradeReleasesHandshake(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	inner, _ := innerIdentity(t)
+	returned := make(chan struct{})
+	h := Handler(ctx, inner, http.NotFoundHandler())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(returned)
+		h.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	ws, _, err := (&websocket.Dialer{Subprotocols: []string{protocol}}).Dial("ws"+strings.TrimPrefix(srv.URL, "http")+Path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	select {
+	case <-returned:
+	case <-time.After(6 * time.Second):
+		t.Fatal("idle upgrade retained its handshake slot")
+	}
+}

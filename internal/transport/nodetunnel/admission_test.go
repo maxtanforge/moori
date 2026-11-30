@@ -2,11 +2,13 @@ package nodetunnel
 
 import (
 	"bufio"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"testing"
+	"time"
 )
 
 func TestExplicitGatewayPath(t *testing.T) {
@@ -33,7 +35,10 @@ func TestExplicitGatewayPath(t *testing.T) {
 func TestPairedStreamsLeaveRoomForControl(t *testing.T) {
 	server, client := innerIdentity(t)
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !AdmitPaired(r.Context(), "edge", r.URL.Path == "/control") {
+		if err := AdmitPaired(r.Context(), "edge", r.URL.Path == "/control"); err != nil {
+			if err != ErrCapacity {
+				t.Errorf("unexpected admission error: %v", err)
+			}
 			http.Error(w, "capacity", 503)
 			return
 		}
@@ -126,5 +131,37 @@ func TestLimitsReserveControlAndRelease(t *testing.T) {
 	}
 	if len(q.peers) != 0 || q.data != 0 || q.controls != 0 {
 		t.Fatal("slots retained")
+	}
+}
+
+func TestExpiredBootstrapCannotAdmit(t *testing.T) {
+	q := new(peerLimits)
+	fired := make(chan struct{})
+	a := &connectionAdmission{limits: q, timer: time.AfterFunc(0, func() { close(fired) }), releaseHandshake: func() {}}
+	<-fired
+	ctx := context.WithValue(t.Context(), admissionKey{}, a)
+	if err := AdmitPaired(ctx, "edge", true); err != ErrInvalidTunnel {
+		t.Fatalf("admission after timer fired: %v", err)
+	}
+	if q.controls != 0 || len(q.peers) != 0 {
+		t.Error("expired admission retained a slot")
+	}
+}
+
+func TestPairedTunnelBindsNodeAndClass(t *testing.T) {
+	a := &connectionAdmission{limits: new(peerLimits), timer: time.NewTimer(time.Hour), releaseHandshake: func() {}}
+	defer a.close()
+	ctx := context.WithValue(t.Context(), admissionKey{}, a)
+	for _, tc := range []struct {
+		node    string
+		control bool
+		want    error
+	}{
+		{"edge", true, nil}, {"edge", true, nil}, {"other", true, ErrInvalidTunnel},
+		{"edge", false, ErrInvalidTunnel}, {"edge", true, nil},
+	} {
+		if err := AdmitPaired(ctx, tc.node, tc.control); err != tc.want {
+			t.Errorf("node %s control %t: got %v, want %v", tc.node, tc.control, err, tc.want)
+		}
 	}
 }

@@ -4,7 +4,7 @@
 
 | 部分 | 要求 |
 | --- | --- |
-| Go 构建 | `go.mod` 声明 Go 1.27.1；默认二进制构建不依赖 Node.js |
+| Go 构建 | `go.mod` 声明 Go 1.27.4；默认二进制构建不依赖 Node.js |
 | 主服务 | 单实例，私有且可持久化的本地 SQLite 数据目录 |
 | Agent | Linux，发布脚本提供 amd64 / arm64 产物 |
 | Docker | 启用 local 的主服务与远程 Agent 均须能访问各自节点的 `/var/run/docker.sock` |

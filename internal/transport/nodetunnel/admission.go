@@ -2,6 +2,8 @@ package nodetunnel
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -15,10 +17,49 @@ const (
 	maxHandshakes = 128
 )
 
+var (
+	ErrCapacity      = errors.New("paired tunnel capacity reached")
+	ErrInvalidTunnel = errors.New("invalid paired tunnel")
+)
+
+// One summary per active minute, regardless of the number or source of events.
+type admissionPressure struct {
+	mu     sync.Mutex
+	counts [4]uint64
+}
+type pressureEvent int
+
+const (
+	handshakeFull pressureEvent = iota
+	pairedFull
+	tlsTimeout
+	bootstrapTimeout
+)
+
+func (p *admissionPressure) record(event pressureEvent) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.counts == [4]uint64{} {
+		time.AfterFunc(time.Minute, p.report)
+	}
+	p.counts[event]++
+}
+
+func (p *admissionPressure) report() {
+	p.mu.Lock()
+	counts := p.counts
+	p.counts = [4]uint64{}
+	p.mu.Unlock()
+	slog.Warn("node tunnel admission", "handshake_capacity_rejections", counts[handshakeFull],
+		"paired_capacity_rejections", counts[pairedFull], "tls_timeouts", counts[tlsTimeout],
+		"bootstrap_timeouts", counts[bootstrapTimeout])
+}
+
 type peerCount struct{ control, data int }
 type peerLimits struct {
 	mu             sync.Mutex
 	peers          map[string]peerCount
+	pressure       admissionPressure
 	controls, data int
 }
 
@@ -80,28 +121,47 @@ type connectionAdmission struct {
 
 // AdmitPaired moves an authenticated tunnel out of the handshake budget.
 // Subsequent requests on this TLS connection must use the same node and class.
-func AdmitPaired(ctx context.Context, node string, control bool) bool {
+func AdmitPaired(ctx context.Context, node string, control bool) error {
 	a, ok := ctx.Value(admissionKey{}).(*connectionAdmission)
 	if !ok || node == "" {
-		return false
+		return ErrInvalidTunnel
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.closed {
-		return false
+		return ErrInvalidTunnel
 	}
 	if a.releasePeer != nil {
-		return a.node == node && a.control == control
+		if a.node != node || a.control != control {
+			return ErrInvalidTunnel
+		}
+		return nil
 	}
 	release := a.limits.take(node, control)
 	if release == nil {
-		return false
+		a.limits.pressure.record(pairedFull)
+		return ErrCapacity
+	}
+	// A fired callback may still be waiting for this lock.
+	if !a.timer.Stop() {
+		release()
+		return ErrInvalidTunnel
 	}
 	a.releasePeer = release
 	a.node, a.control = node, control
-	a.timer.Stop()
 	a.releaseHandshake()
-	return true
+	return nil
+}
+
+func (a *connectionAdmission) expire(closeStream func()) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closed || a.releasePeer != nil {
+		return
+	}
+	a.closed = true
+	a.limits.pressure.record(bootstrapTimeout)
+	closeStream()
 }
 
 func (a *connectionAdmission) close() {

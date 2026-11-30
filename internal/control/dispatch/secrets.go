@@ -60,13 +60,21 @@ func RequirePairedNode(s *storage.Store, next http.Handler) http.Handler {
 			return
 		}
 		id, generation, err := s.AuthenticateAgentCertificate(r.Context(), r.TLS.PeerCertificates[0].Raw)
-		if err != nil {
+		if errors.Is(err, storage.ErrForbidden) {
 			http.Error(w, "node identity rejected", http.StatusUnauthorized)
 			return
 		}
-		if !nodetunnel.AdmitPaired(r.Context(), id, r.URL.Path == "/agent/v1/connect") {
+		if err != nil {
+			http.Error(w, "node identity lookup unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if err := nodetunnel.AdmitPaired(r.Context(), id, r.URL.Path == "/agent/v1/connect"); err != nil {
 			w.Header().Set("Connection", "close")
-			http.Error(w, "node tunnel capacity reached", http.StatusServiceUnavailable)
+			if errors.Is(err, nodetunnel.ErrCapacity) {
+				http.Error(w, "node tunnel capacity reached", http.StatusServiceUnavailable)
+			} else {
+				http.Error(w, "node tunnel access rejected", http.StatusForbidden)
+			}
 			return
 		}
 		live, cancel := context.WithDeadline(r.Context(), r.TLS.PeerCertificates[0].NotAfter)

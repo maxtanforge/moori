@@ -110,14 +110,16 @@ func TestEnrollmentReplayAndMutualAuthentication(t *testing.T) {
 	}
 	c = load(nodeDir, ticket)
 	dropReplay.Store(true)
-	if err = c.EnrollWithRetry(ctx, tunnelClient(t, c, addr)); err != nil {
+	httpClient := tunnelClient(t, c, addr)
+	if err = c.EnrollWithRetry(ctx, httpClient); err != nil {
 		t.Fatal(err)
 	}
+	// The next handshake on the original transport must use the enrolled identity.
+	httpClient.CloseIdleConnections()
 	c = load(nodeDir, "")
 	if c.NeedsEnrollment() || !bytes.Equal(c.TLSConfig().Certificates[0].Certificate[0], <-issued) {
 		t.Fatal("saved certificate differs from initial registration")
 	}
-	httpClient := tunnelClient(t, c, addr)
 	probe := func(want int) {
 		res, err := httpClient.Get("https://moori.internal/probe")
 		if err != nil {
@@ -128,6 +130,8 @@ func TestEnrollmentReplayAndMutualAuthentication(t *testing.T) {
 			t.Fatalf("authenticated probe status %d want %d", res.StatusCode, want)
 		}
 	}
+	probe(204)
+	httpClient = tunnelClient(t, c, addr)
 	probe(204)
 	if _, err = s.BindAgentCertificate(ctx, token, []byte("different key"), []byte("different certificate")); err == nil {
 		t.Fatal("spent registration secret bound another key")

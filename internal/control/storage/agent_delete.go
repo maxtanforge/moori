@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"time"
 )
@@ -15,44 +16,65 @@ type agentSession struct {
 	cancel     context.CancelFunc
 }
 
-// AgentContext tracks a live relay or channel for this credential generation.
-// Register and validate under the same lock as post-commit cancellation, so
-// connections authenticated just before deletion cannot miss the notification.
+// AgentVerificationWindow bounds how long an established stream can survive
+// without a successful credential lookup.
+const AgentVerificationWindow = 10 * time.Second
+
+// AgentContext registers before validating so post-commit cancellation covers
+// both pending handshakes and live streams without waiting on database reads.
 func (s *Store) AgentContext(ctx context.Context, agent string, generation int64) (context.Context, context.CancelFunc, error) {
-	s.agentSessionsMu.Lock()
-	defer s.agentSessionsMu.Unlock()
-	if err := s.ValidateAgent(ctx, agent, generation); err != nil {
-		return nil, nil, err
-	}
 	live, cancel := context.WithCancel(ctx)
 	session := &agentSession{agent, generation, cancel}
+	s.agentSessionsMu.Lock()
 	s.agentSessions[session] = struct{}{}
-	// A CLI process uses its own Store. Also observe database revocation and
-	// expiry while an idle channel has no new traffic to authenticate.
-	go func() {
-		ticker := time.NewTicker(2 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-live.Done():
-				return
-			case <-ticker.C:
-				check, release := context.WithTimeout(live, 2*time.Second)
-				err := s.ValidateAgent(check, agent, generation)
-				release()
-				if err != nil {
-					cancel()
-					return
-				}
-			}
-		}
-	}()
-	return live, func() {
+	s.agentSessionsMu.Unlock()
+	release := func() {
 		cancel()
 		s.agentSessionsMu.Lock()
 		delete(s.agentSessions, session)
 		s.agentSessionsMu.Unlock()
-	}, nil
+	}
+
+	check, stop := context.WithTimeout(live, AgentVerificationWindow)
+	err := s.ValidateAgent(check, agent, generation)
+	if err == nil {
+		err = check.Err()
+	}
+	stop()
+	if err != nil {
+		release()
+		return nil, nil, err
+	}
+	go s.watchAgent(live, session, time.Now().Add(AgentVerificationWindow))
+	return live, release, nil
+}
+
+func (s *Store) watchAgent(ctx context.Context, session *agentSession, deadline time.Time) {
+	// Cancel even if a database driver is still unwinding a slow read.
+	expiry := time.AfterFunc(time.Until(deadline), session.cancel)
+	defer expiry.Stop()
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			check, stop := context.WithDeadline(ctx, deadline)
+			err := s.ValidateAgent(check, session.agent, session.generation)
+			stop()
+			if errors.Is(err, ErrAgentVerificationUnavailable) {
+				continue
+			}
+			now := time.Now()
+			if err != nil || !now.Before(deadline) || !expiry.Stop() {
+				session.cancel()
+				return
+			}
+			deadline = now.Add(AgentVerificationWindow)
+			expiry.Reset(time.Until(deadline))
+		}
+	}
 }
 
 func (s *Store) cancelAgentSessions(agent string, through int64) {

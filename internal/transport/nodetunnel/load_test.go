@@ -71,8 +71,8 @@ func measureLoad(t *testing.T, upload int64, terminals int) {
 			return agentwire.Peer{}, errors.New("missing client certificate")
 		}
 		id, gen, err := db.AuthenticateAgentCertificate(r.Context(), r.TLS.PeerCertificates[0].Raw)
-		if err == nil && !AdmitPaired(r.Context(), id, r.URL.Path == "/agent/v1/connect") {
-			err = errors.New("paired tunnel capacity reached")
+		if err == nil {
+			err = AdmitPaired(r.Context(), id, r.URL.Path == "/agent/v1/connect")
 		}
 		return agentwire.Peer{ID: id, Generation: gen}, err
 	}
