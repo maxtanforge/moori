@@ -17,6 +17,7 @@ export function maintenanceDeploymentPath(project,id) {
 }
 
 export function editComposeDeployment(page,project,item,recreate,node) {
+  page.privateConfig = true;
   const version = accountEpoch;
   const current = item.snapshot?.compose;
   if (!current?.services || item.state !== 'succeeded') throw new Error('没有可用的成功部署快照。');
@@ -83,6 +84,7 @@ export function editComposeDeployment(page,project,item,recreate,node) {
         const result = await submitDeployment(path + '/compose-apply',{...body,node:previewed.node,snapshot_digest:previewed.snapshot_digest});
         if (!page.visible()) return;
         const view = managementButton('查看部署记录',() => openMaintainedDeployment(project,result.id,version),false,page.status);
+        page.hasUnsavedChanges = undefined;
         form.replaceChildren();
         form.hidden = true;
         toggle.hidden = true;
@@ -115,7 +117,16 @@ export function editComposeDeployment(page,project,item,recreate,node) {
   form.addEventListener('change',invalidate);
   saved.lastElementChild.addEventListener('input',invalidate);
   let activeService = Object.keys(draft.services)[0];
-  if (!recreate) fillService();
+  const serviceBaselines = new Map();
+  const changedServices = new Set();
+  if (!recreate) {
+    fillService();
+    page.hasUnsavedChanges = () => {
+      trackServiceChanges();
+      return changedServices.size > 0 || saved.lastElementChild.value !== JSON.stringify(current,null,2) ||
+        ['volumes','networks'].some(kind => form.elements['declared-' + kind].value !== JSON.stringify(current[kind] || {},null,2));
+    };
+  }
   page.status.textContent = '';
   showEditorForm(page,editorCard('部署目标',scope,
     ...(!recreate ? [saved,toggle] : []),
@@ -127,6 +138,7 @@ export function editComposeDeployment(page,project,item,recreate,node) {
     service.lastElementChild.addEventListener('change',event => {
       try {
         saveService();
+        trackServiceChanges();
         activeService = event.target.value;
         fillService();
         page.status.textContent = '';
@@ -185,6 +197,17 @@ export function editComposeDeployment(page,project,item,recreate,node) {
 
   }
 
+  function serviceFields() {
+    return JSON.stringify([...form.querySelectorAll('input,textarea,select')]
+      .filter(control => control.name !== 'service' && !control.name.startsWith('declared-'))
+      .map(control => [control.name || control.dataset.field,control.value]));
+  }
+
+  function trackServiceChanges() {
+    if (serviceFields() === serviceBaselines.get(activeService)) changedServices.delete(activeService);
+    else changedServices.add(activeService);
+  }
+
   function fillService() {
     const values = draft.services[activeService];
     for (const [key,,kind] of maintainedFields) {
@@ -207,6 +230,7 @@ export function editComposeDeployment(page,project,item,recreate,node) {
     for (const key of ['environment','labels']) {
       serviceGroups[key].setRows(Object.entries(values[key] || {}).map(([key,value]) => ({key,value})));
     }
+    if (!serviceBaselines.has(activeService)) serviceBaselines.set(activeService,serviceFields());
   }
 
   function saveService() {
@@ -277,11 +301,11 @@ function composePreviewPanel(title,compose) {
   return panel;
 }
 
-export async function openMaintainedDeployment(project,id,version) {
-  while (accountEpoch === version && !projects.some(item => item.id === project) && cursors.projects) await loadProjects(true);
-  if (accountEpoch !== version) return;
+export async function openMaintainedDeployment(project,id,version,stillHere = () => true) {
+  while (accountEpoch === version && stillHere() && !projects.some(item => item.id === project) && cursors.projects) await loadProjects(true);
+  if (accountEpoch !== version || !stillHere()) return;
   if (!projects.some(item => item.id === project)) throw new Error('项目未出现在当前目录中，请刷新项目列表。');
-  goToConsoleView('console');
+  if (!goToConsoleView('console')) return;
   if (selected?.id !== project) {
     element('project').value = project;
     await selectProject();
@@ -319,6 +343,7 @@ export function createComposeProject(page,node) {
   const name = field('name','项目名称',{required:true,maxLength:128,autocomplete:'off',placeholder:'my-web'});
   const source = field('compose','Compose YAML',{required:true,rows:18,spellcheck:false,
     placeholder:'services:\n  web:\n    image: nginx:alpine\n'},'textarea');
+  page.hasUnsavedChanges = () => !page.completed && !!(name.lastElementChild.value || source.lastElementChild.value);
   const context = editorCard('部署到 ' + node.label,workspaceText('p',
     '粘贴 compose.yaml 的内容。节点将校验配置、保存源文件并启动服务。','maintenance-scope'));
   const form = managedForm([editorCard('项目配置',name,source)],'创建并部署',async data => {
@@ -399,6 +424,8 @@ function editRegisteredCompose(page,node,name,recreate,sources,view) {
   const select = selection.lastElementChild;
   const source = field('compose','Compose YAML',{required:true,rows:18,spellcheck:false,value:files.get(select.value)},'textarea');
   const input = source.lastElementChild;
+  const sourceChanged = () => input.value !== files.get(select.value).replace(/\r\n?/g,'\n');
+  page.hasUnsavedChanges = sourceChanged;
   const preview = workspaceText('section','','compose-preview');
   let revision = 0;
   const invalidate = () => { revision++; preview.replaceChildren(); };
@@ -409,7 +436,7 @@ function editRegisteredCompose(page,node,name,recreate,sources,view) {
   },false,page.status);
   const reload = managementButton('重新读取源文件',async () => {
     if (page.pending || !page.visible()) return;
-    if (input.value !== files.get(select.value) && !window.confirm('丢弃当前编辑并重新读取源文件？')) return;
+    if (sourceChanged() && !window.confirm('丢弃当前编辑并重新读取源文件？')) return;
     page.pending = true;
     invalidate();
     const unlock = lockEditorForm(form);
@@ -426,7 +453,7 @@ function editRegisteredCompose(page,node,name,recreate,sources,view) {
     invalidate();
   });
   input.addEventListener('input',() => {
-    select.disabled = input.value !== files.get(select.value);
+    select.disabled = sourceChanged();
     invalidate();
   });
   const context = editorCard(name,workspaceText('p','来源为 ' + node.label + ' 上已授权的当前文件。','maintenance-scope'),
@@ -434,7 +461,7 @@ function editRegisteredCompose(page,node,name,recreate,sources,view) {
     managementActions(composeRemoveButton(node,name,view.containers || [],view),
       sources.files.length === 1 ?
         managementButton('评估纳管',() => {
-          if (input.value !== files.get(select.value)) throw new Error('请先保存当前修改，再评估纳管。');
+          if (sourceChanged()) throw new Error('请先保存当前修改，再评估纳管。');
           return adoptExistingCompose(page,node,name,sources,view);
         },false,page.status) : null));
   const form = managedForm([editorCard('Compose 源文件',selection,source,managementActions(reset,reload))],'校验并预览',async () => {
@@ -464,7 +491,7 @@ function editRegisteredCompose(page,node,name,recreate,sources,view) {
         page.pending = false;
         if (page.visible()) {
           unlock();
-          select.disabled = input.value !== files.get(select.value);
+          select.disabled = sourceChanged();
           buttons.forEach(button => { button.disabled = false; });
         }
       }

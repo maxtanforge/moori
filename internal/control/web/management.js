@@ -1,14 +1,15 @@
-import {linkRoute,workspaceText,managementActions,actionIcon,resourceTable,option,workspaceLink,statusPill,routeHref,optionField,field,dateTime,download,row} from './ui-components.js';
+import {uiIcon,linkRoute,workspaceText,managementActions,actionIcon,resourceTable,option,workspaceLink,statusPill,routeHref,optionField,field,dateTime,download,row} from './ui-components.js';
 import {listUsers} from './user-management.js';
 import {listContainerWebhooks} from './webhook-management.js';
 import {listAlertSettings} from './alert-settings.js';
-import {clearCICredential,listCITargets,listCITokens} from './ci-management.js';
+import {clearCICredential,parseCISettingsRoute,listCITargets,listCITokens} from './ci-management.js';
 import {listPlatformAudit} from './platform-audit.js';
 import {discoveredRegistryHosts,imageRegistryChoices,imageRegistryParts,imageRegistryScopes,registryScopeOptions} from './image-management.js';
-import {nodePath,nodeCategories,nodeRoute,assertNodeManagementReady,rememberNodeResourceChange,rememberContainerLifecycle,renderWorkspaceBody,resourceLink,workspaceNodeName} from './node-workspace.js';
+import {nodePath,nodeCategories,nodeRoute,assertNodeManagementReady,rememberNodeResourceChange,rememberContainerLifecycle,captureInventoryPosition,restoreInventoryPosition,renderWorkspaceBody,resourceLink,workspaceNodeName} from './node-workspace.js';
+import {openMaintainedDeployment} from './compose-maintenance.js';
 import {resourceChoiceOptions} from './container-maintenance.js';
 import {element,notice,show,enc,request} from './api.js';
-import {platformAdmin,detail,action,accountEpoch,goToConsoleView,refreshAfterNodeMutation,signedOut,selected,projects,submitDeployment,loadDeployments,openDeployment} from './app.js';
+import {platformAdmin,detail,action,accountEpoch,currentRoute,goToConsoleView,refreshAfterNodeMutation,signedOut,selected,submitDeployment} from './app.js';
 
 let managementVersion = 0;
 let activeOperationDialog;
@@ -64,13 +65,6 @@ export function managementDialog(title, ...content) {
   }
 }
 
-function managementResult(value, message = '') {
-  const output = element('management-output');
-  output.textContent = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
-  show('management-output', !!output.textContent);
-  element('management-status').textContent = message;
-}
-
 export function managedForm(fields, label, submit, canSubmit = () => true, status = element('management-status')) {
   const form = document.createElement('form');
   const button = document.createElement('button');
@@ -102,17 +96,47 @@ export function managementText(text) {
 export function resolveSystemSettingsPath(path) {
   if (!platformAdmin) return '';
   if (path === 'settings' || path === 'management') return registrySettingsPath;
+  if (parseTemplateEditor(path) || parseCISettingsRoute(path)) return path;
   return [registrySettingsPath,templateSettingsPath,userSettingsPath,ciSettingsPath,ciTokensPath,webhookSettingsPath,alertSettingsPath,auditSettingsPath].includes(path) ? path : '';
 }
 
+const settingsToggle = element('settings-menu-toggle');
+function closeSettingsMenu() {
+  settingsToggle.setAttribute('aria-expanded','false');
+}
+settingsToggle.addEventListener('click',() => {
+  settingsToggle.setAttribute('aria-expanded',String(settingsToggle.getAttribute('aria-expanded') !== 'true'));
+});
+element('settings-tabs').addEventListener('click',event => {
+  if (event.target.closest('a') && settingsToggle.getAttribute('aria-expanded') === 'true') {
+    closeSettingsMenu();
+    if (settingsToggle.getClientRects().length) settingsToggle.focus({preventScroll:true});
+  }
+});
+element('settings-tabs').addEventListener('keydown',event => {
+  if (event.key === 'Escape' && settingsToggle.getAttribute('aria-expanded') === 'true') {
+    closeSettingsMenu();
+    settingsToggle.focus();
+    event.stopPropagation();
+  }
+});
+
 export function renderSystemSettings(path) {
   if (currentSettingsPath === path) return;
-  if ([ciSettingsPath,ciTokensPath].includes(currentSettingsPath)) clearCICredential();
+  if (currentSettingsPath === ciTokensPath || parseCISettingsRoute(currentSettingsPath)) clearCICredential();
+  clearTemplateAdoption(path);
   cancelRegistryDiscovery?.();
+  closeSettingsMenu();
   currentSettingsPath = path;
   settingsRevision++;
+  const section = parseTemplateEditor(path) ? templateSettingsPath : parseCISettingsRoute(path) ? ciSettingsPath : path;
   for (const link of element('settings-tabs').querySelectorAll('a')) {
-    if (path && linkRoute(link) === path) link.setAttribute('aria-current','page');
+    if (section && linkRoute(link) === section) {
+      link.setAttribute('aria-current','page');
+      element('settings-current').textContent = link.textContent;
+      settingsToggle.querySelector('svg')?.remove();
+      settingsToggle.prepend(uiIcon(link.dataset.navIcon));
+    }
     else link.removeAttribute('aria-current');
   }
   if (path) void loadSystemSettings();
@@ -126,10 +150,28 @@ export async function loadSystemSettings() {
   status.setAttribute('role','status');
   panel.replaceChildren(status);
   try {
-    if (currentSettingsPath === registrySettingsPath) await listRegistries();
+    const editor = parseTemplateEditor(currentSettingsPath);
+    if (editor) {
+      let item;
+      if (editor.id) {
+        const page = await request(templatesPath);
+        if (version !== settingsRevision) return;
+        item = page.items?.find(entry => entry.id === editor.id);
+        if (!item) {
+          panel.replaceChildren(workspaceText('p','此模板已不存在。','work-empty'),templateListLink());
+          return;
+        }
+      }
+      if (editor.deployVersion) {
+        const version = item.versions?.find(entry => String(entry.version) === editor.deployVersion);
+        if (version) await renderTemplateDeployment(item,version);
+        else panel.replaceChildren(workspaceText('p','此模板版本已不存在。','work-empty'),templateListLink());
+      } else renderTemplateEditor(item,editor.source);
+    }
+    else if (currentSettingsPath === registrySettingsPath) await listRegistries();
     else if (currentSettingsPath === templateSettingsPath) await listTemplates();
     else if (currentSettingsPath === userSettingsPath) await listUsers();
-    else if (currentSettingsPath === ciSettingsPath) await listCITargets();
+    else if (parseCISettingsRoute(currentSettingsPath)) await listCITargets();
     else if (currentSettingsPath === ciTokensPath) listCITokens();
     else if (currentSettingsPath === webhookSettingsPath) await listContainerWebhooks();
     else if (currentSettingsPath === alertSettingsPath) await listAlertSettings();
@@ -154,12 +196,20 @@ export function settingsTableEntry(name, detail, detailClass = '') {
   return entry;
 }
 
+export function settingsSaved(path,message) {
+  const status = element('settings-save-status');
+  if (currentSettingsPath === path && status) status.textContent = message;
+}
+
 export function showSettingsList(title, create, headers, rows, empty, ...pagination) {
   const bar = workspaceText('header','','work-panel-header settings-table-heading');
   const heading = workspaceText('h2',title);
   heading.id = 'settings-table-title';
   heading.tabIndex = -1;
-  bar.append(heading);
+  const saved = workspaceText('span','','settings-save-status');
+  saved.id = 'settings-save-status';
+  saved.setAttribute('role','status');
+  bar.append(heading,saved);
   if (create) bar.append(create);
   const panel = element('settings-list');
   const restoreFocus = panel.contains(document.activeElement);
@@ -325,7 +375,11 @@ export function renderNodeOperationHistory(route, body) {
   footer.append(pageLabel,managementActions(previousPage,nextPage));
   footer.hidden = true;
   let nextCursor = '';
-  const context = {route,panel};
+  const prior = operationHistoryView;
+  const sameNode = prior?.paging === paging && body.contains(prior.panel);
+  const origin = sameNode && route.operation && !prior.route.operation ? captureInventoryPosition(route.operation) : null;
+  let returning = sameNode && !route.operation && prior.route.operation ? prior.origin : null;
+  const context = {route,panel,paging,origin};
   operationHistoryView = context;
   const visible = () => nodeRoute === route && operationHistoryView === context && panel.isConnected;
   let pending = false, timer, previous;
@@ -353,6 +407,8 @@ export function renderNodeOperationHistory(route, body) {
       status.textContent = '';
       if (signature !== previous) {
         previous = signature;
+        const focusedKey = content.contains(document.activeElement) && document.activeElement.dataset.listKey;
+        const focusedRow = focusedKey && captureInventoryPosition(focusedKey);
         if (!jobs.length) {
           content.replaceChildren(workspaceText('p',route.operation ? '未找到这条操作记录，记录可能已过期。' : '暂无变更操作记录。','work-empty'));
         } else if (route.operation) {
@@ -368,9 +424,18 @@ export function renderNodeOperationHistory(route, body) {
           }
           content.append(links);
         } else {
-          content.replaceChildren(resourceTable(['提交时间','操作','目标','状态'],jobs.map(job => [dateTime(job.created_at),
-            workspaceLink(nodePath(route.id,'operations',job.id),operationLabels[job.action] || job.action,'workspace-link'),job.target,operationStatusPill(job)])));
+          const rows = jobs.map(job => {
+            const link = workspaceLink(nodePath(route.id,'operations',job.id),operationLabels[job.action] || job.action,'workspace-link');
+            link.dataset.listKey = job.id;
+            return [dateTime(job.created_at),link,job.target,operationStatusPill(job)];
+          });
+          const table = resourceTable(['提交时间','操作','目标','状态'],rows);
+          table.dataset.operationList = '';
+          content.replaceChildren(table);
         }
+        const mayRestore = document.activeElement === document.body || document.activeElement === element('environments-title');
+        if (focusedRow || returning && mayRestore) restoreInventoryPosition(focusedRow || returning,'operations');
+        returning = null;
       }
       if (jobs.some(operationPending)) timer = setTimeout(reload,2500);
     } catch (error) {
@@ -383,9 +448,11 @@ export function renderNodeOperationHistory(route, body) {
     }
   };
   const toolbar = workspaceText('header','','operation-history-toolbar');
+  const refresh = actionIcon(managementButton('刷新操作记录',() => reload(),false,status),'refresh');
+  refresh.id = 'refresh-operation-history';
   toolbar.append(route.operation ? workspaceLink(nodePath(route.id,'operations'),'返回操作记录','workspace-link') :
     workspaceText('p','当前账号的变更记录 · 保留 30 天','work-note'),
-    actionIcon(managementButton('刷新操作记录',() => reload(),false,status),'refresh'));
+    refresh);
   panel.append(toolbar,status,content,footer);
   body.replaceChildren(panel);
   void reload();
@@ -416,6 +483,9 @@ export async function performOperation(node, command, submitPath = nodeOperation
   activeOperationDialog = token;
   try {
     surface.command = command;
+    if (command.action === 'image.delete' && nodeRoute?.id === node.id && nodeRoute.category === 'images' && !nodeRoute.resource) {
+      surface.inventoryPosition = captureInventoryPosition(command.image_id);
+    }
     surface.status.textContent = '正在提交操作…';
     let job;
     try {
@@ -553,6 +623,10 @@ export async function reportOperation(node, initial, surface) {
       const feedback = element('resource-action-feedback');
       feedback.textContent = '镜像已删除。';
       feedback.hidden = false;
+    } else if (!nodeRoute.resource && surface.inventoryPosition) {
+      surface.leave?.();
+      renderWorkspaceBody();
+      restoreInventoryPosition(surface.inventoryPosition,'images');
     } else {
       renderWorkspaceBody();
     }
@@ -591,12 +665,12 @@ export function containerOperationMessage(message) {
 
 export function containerLogsLink(id,target,iconOnly = false) {
   const link = workspaceLink(nodePath(id,'containers',target,'logs'),'查看日志','editor-link');
-  return iconOnly ? actionIcon(link,'logs') : link;
+  return actionIcon(link,'logs',undefined,iconOnly);
 }
 
 export function containerTerminalLink(id,target,iconOnly = false) {
   const link = workspaceLink(nodePath(id,'containers',target,'term'),'进入终端','editor-link');
-  return iconOnly ? actionIcon(link,'terminal') : link;
+  return actionIcon(link,'terminal',undefined,iconOnly);
 }
 
 export function stopContainerLogs() {
@@ -1219,7 +1293,7 @@ function registryEditor(item,credentialsAvailable,discoveredHost = '') {
     await request(url,body);
     element('management-dialog').close();
     await listRegistries();
-    notice(item ? '仓库凭证已更新。' : '已添加共享仓库。');
+    settingsSaved(registrySettingsPath,item ? '仓库凭证已更新。' : '已添加共享仓库。');
   }));
 }
 
@@ -1234,7 +1308,7 @@ function registryInfoEditor(item) {
     await request(registriesPath + '/' + enc(item.id) + '/details',Object.fromEntries(data));
     element('management-dialog').close();
     await listRegistries();
-    notice('仓库信息已更新。');
+    settingsSaved(registrySettingsPath,'仓库信息已更新。');
   }));
 }
 
@@ -1294,7 +1368,36 @@ function templateDetails(item) {
     resourceTable(['版本','摘要','创建时间','操作'],rows));
 }
 
-export function templateEditor(item, source) {
+function parseTemplateEditor(path) {
+  if (!path?.startsWith(templateSettingsPath + '/')) return;
+  const parts = path.slice(templateSettingsPath.length + 1).split('/');
+  if (parts.length === 1 && parts[0] === 'new') return {};
+  try {
+    if (parts.length === 3 && parts[0] === 'from' && parts[1] && parts[2])
+      return {source:{project:decodeURIComponent(parts[1]),deployment:decodeURIComponent(parts[2])}};
+    if (parts.length === 4 && parts[0] && parts[1] === 'versions' && /^[1-9]\d*$/.test(parts[2]) &&
+        ['deploy','deploy-adopted'].includes(parts[3])) return {id:decodeURIComponent(parts[0]),deployVersion:parts[2]};
+    if (parts.length === 3 && parts[0] && parts[1] === 'versions' && parts[2] === 'new')
+      return {id:decodeURIComponent(parts[0])};
+  } catch { return; }
+}
+
+function templateListLink() {
+  const back = workspaceLink(templateSettingsPath,'返回模板列表','workspace-link resource-back');
+  return actionIcon(back,'back',undefined,false);
+}
+
+export function templateEditor(item,source) {
+  const path = source ? 'from/' + enc(source.project) + '/' + enc(source.deployment) :
+    item ? enc(item.id) + '/versions/new' : 'new';
+  if (element('management-dialog').open) element('management-dialog').close();
+  goToConsoleView(templateSettingsPath + '/' + path);
+}
+
+function renderTemplateEditor(item, source) {
+  const revision = settingsRevision;
+  const status = workspaceText('p','','user-settings-status');
+  status.setAttribute('role','status');
   const fields = [];
   if (!item) fields.push(
     field('name','模板名称',{required:true,maxLength:128}),
@@ -1303,19 +1406,25 @@ export function templateEditor(item, source) {
   if (source) {
     fields.push(managementText('从部署记录「' + source.deployment + '」读取 Compose。'));
   } else {
-    const compose = field('compose','Compose YAML（镜像需使用摘要）',{required:true,maxLength:262144},'textarea');
+    const compose = field('compose','Compose YAML（镜像需使用摘要）',{required:true,maxLength:262144,rows:12},'textarea');
     const upload = field('upload','或上传 Compose 文件',{type:'file',accept:'.yml,.yaml,.json'});
     upload.lastElementChild.addEventListener('change', async () => {
       const file = upload.lastElementChild.files[0];
       if (!file) return;
       if (file.size > 262144) {
-        element('management-status').textContent = 'Compose 文件超过 256 KiB。';
+        status.textContent = 'Compose 文件超过 256 KiB。';
         upload.lastElementChild.value = '';
         return;
       }
-      compose.lastElementChild.value = await file.text();
+      const previous = compose.lastElementChild.value;
+      try {
+        const text = await file.text();
+        if (upload.lastElementChild.files[0] !== file || compose.lastElementChild.value !== previous) return;
+        compose.lastElementChild.value = text;
+        status.textContent = '';
+      } catch { status.textContent = '读取 Compose 文件失败。'; }
     });
-    fields.push(upload,compose);
+    fields.push(compose,upload);
   }
   const parameters = document.createElement('details');
   const summary = document.createElement('summary');
@@ -1326,7 +1435,9 @@ export function templateEditor(item, source) {
     field('volumes','可绑定的卷，每行填写一个 Compose 卷键',{placeholder:'data',rows:2},'textarea'),
     field('networks','可绑定的网络，每行填写一个 Compose 网络键',{placeholder:'frontend',rows:2},'textarea'));
   fields.push(parameters);
-  managementDialog(item ? '上传新版本 · ' + item.name : '创建 Compose 模板', managedForm(fields,'保存',async data => {
+  const heading = workspaceText('header','','work-panel-header');
+  heading.append(workspaceText('h2',item ? '上传新版本 · ' + item.name : '创建 Compose 模板'),templateListLink());
+  const form = managedForm(fields,'保存',async data => {
     const lines = key => String(data.get(key) || '').split(/\r?\n/).map(text => text.trim()).filter(Boolean);
     const pairs = key => lines(key).map(text => {
       const pair = text.split(':').map(part => part.trim());
@@ -1351,20 +1462,57 @@ export function templateEditor(item, source) {
     if (source) body.source = source;
     else body.compose = data.get('compose');
     await request(item ? templatesPath + '/' + enc(item.id) + '/versions' : templatesPath,body);
-    element('management-dialog').close();
-    await listTemplates();
-    notice('模板版本已保存。');
-  }));
+    if (revision === settingsRevision) goToConsoleView(templateSettingsPath);
+  },() => true,status);
+  form.className = 'template-editor-form';
+  form.append(status);
+  element('settings-list').replaceChildren(heading,form);
+}
+
+let templateAdoption;
+
+function clearTemplateAdoption(path) {
+  if (templateAdoption?.path !== path) templateAdoption = undefined;
 }
 
 export function templateDeployment(item, version, adoption) {
+  const path = templateSettingsPath + '/' + enc(item.id) + '/versions/' + enc(version.version) +
+    (adoption ? '/deploy-adopted' : '/deploy');
+  templateAdoption = adoption && {path,adoption};
+  if (element('management-dialog').open) element('management-dialog').close();
+  goToConsoleView(path);
+}
+
+async function renderTemplateDeployment(item, version) {
+  const pageRevision = settingsRevision;
+  const panel = element('settings-list');
+  const heading = workspaceText('header','','work-panel-header');
+  heading.append(workspaceText('h2','部署 ' + item.name + ' / ' + version.version),templateListLink());
+  const adoption = templateAdoption?.adoption;
+  if (currentSettingsPath.endsWith('/deploy-adopted') && !adoption) {
+    panel.replaceChildren(heading,workspaceText('p','纳管上下文已结束。请重新核对原节点的资源，或从模板列表选择版本并手动绑定。','work-empty'));
+    return;
+  }
   const adoptionNode = adoption?.node;
-  if (!projects.length) throw new Error('请先创建项目和部署目标。');
-  const projectField = optionField('project','项目',projects.map(project => [project.id,project.id]),selected?.id);
+  const choices = [];
+  let projectCursor = '';
+  do {
+    const page = await request('/api/v1/projects?after=' + enc(projectCursor));
+    if (pageRevision !== settingsRevision) return;
+    choices.push(...(page.items || []));
+    projectCursor = page.next || '';
+  } while (projectCursor);
+  if (!choices.length) {
+    panel.replaceChildren(heading,workspaceText('p','请先创建项目和部署目标。','work-empty'),workspaceLink('console','前往项目部署','workspace-link'));
+    return;
+  }
+  const projectField = optionField('project','项目',choices.map(project => [project.id,project.id]),selected?.id);
   const targetField = optionField('target','部署目标与节点',[]);
   const targetSelect = targetField.lastElementChild;
   const projectSelect = projectField.lastElementChild;
-  const fields = [projectField,targetField];
+  const destination = workspaceText('div','','template-deploy-destination');
+  destination.append(projectField,targetField);
+  const fields = [destination];
   const params = version.parameters || {};
   const ports = params.ports || [];
   const environment = params.environment || [];
@@ -1404,33 +1552,53 @@ export function templateDeployment(item, version, adoption) {
   }
   let validated = null;
   let revision = 0;
+  let submitting = false;
+  const status = document.createElement('p');
+  status.setAttribute('role','status');
+  const output = document.createElement('pre');
+  output.hidden = true;
   const form = managedForm([...fields,hint],'申请部署',async data => {
     const body = payload(data);
     if (validated?.body !== JSON.stringify(body)) throw new Error('请先校验当前配置。');
+    submitting = true;
+    preview.disabled = true;
     let response;
     try {
       response = await submitDeployment(deploymentEndpoint + '/deploy',{...body,snapshot_digest:validated.digest});
     } catch (error) {
+      submitting = false;
+      preview.disabled = false;
       refreshOnConflict(error);
       throw error;
     }
-    element('management-dialog').close();
-    if (selected?.id === body.project) {
-      await loadDeployments();
-      if (response?.id) {
-        await openDeployment(response.id);
-        if (currentSettingsPath === templateSettingsPath) goToConsoleView('console');
+    if (!isCurrent()) return;
+    invalidate();
+    const accepted = response?.id ? '部署申请已受理：' + response.id : '部署申请已受理。';
+    status.textContent = accepted;
+    if (response?.id) {
+      const account = accountEpoch;
+      try {
+        await openMaintainedDeployment(body.project,response.id,account,isCurrent);
+      } catch (error) {
+        if (account !== accountEpoch) return;
+        const message = accepted + ' 读取部署详情失败：' + error.message;
+        if (isCurrent()) status.textContent = message;
+        else if (currentRoute() === 'console') notice(message,'error');
+        return;
       }
-    }
-    notice(response?.id ? '部署申请已受理：' + response.id : '部署申请已受理。');
-  },() => !!validated);
+      if (account !== accountEpoch || currentRoute() !== 'console') return;
+    } else goToConsoleView(templateSettingsPath);
+    notice(accepted);
+  },() => !!validated && !submitting,status);
   const submit = form.querySelector('button[type=submit]');
-  const isCurrent = () => form.isConnected && element('management-dialog').open;
+  const isCurrent = () => form.isConnected && pageRevision === settingsRevision;
   function invalidate() {
     revision++;
     submit.disabled = true;
     validated = null;
-    if (isCurrent()) managementResult('');
+    output.textContent = '';
+    output.hidden = true;
+    status.textContent = '';
   }
   function refreshOnConflict(error) {
     if (error.status !== 409 || !isCurrent()) return;
@@ -1440,7 +1608,7 @@ export function templateDeployment(item, version, adoption) {
   const preview = managementButton('校验并预览',async () => {
     if (!targetSelect.value) throw new Error('请先选择部署目标。');
     if (adoptionNode && !binding) throw new Error('请先核对所选部署目标绑定到原节点。');
-    if (externalInputs.some(input => input.required && input.disabled)) throw new Error('请先读取部署节点的卷和网络。');
+    if (externalInputs.some(input => (input.required || input.dataset.adoptedResource) && input.disabled)) throw new Error('请先读取部署节点的卷和网络。');
     if (!form.reportValidity()) return;
     const body = payload(new FormData(form));
     invalidate();
@@ -1460,13 +1628,16 @@ export function templateDeployment(item, version, adoption) {
     if (typeof compose === 'string') {
       try { compose = JSON.parse(compose); } catch { /* YAML is shown as text. */ }
     }
-    managementResult(compose, '校验通过 · ' + draft.snapshot_digest);
+    output.textContent = typeof compose === 'string' ? compose : JSON.stringify(compose,null,2);
+    output.hidden = false;
+    status.textContent = '校验通过 · ' + draft.snapshot_digest;
     submit.disabled = false;
-  });
+  },false,status);
   preview.id = 'template-preview';
-  form.insertBefore(preview,submit);
+  form.className = 'template-editor-form template-deploy-form';
+  form.append(managementActions(preview),status,output,submit);
   form.addEventListener('input',invalidate);
-  managementDialog('部署 ' + item.name + ' / ' + version.version, form);
+  panel.replaceChildren(heading,form);
   invalidate();
   let choiceVersion = 0;
   function clearBindings() {
@@ -1539,9 +1710,9 @@ export function templateDeployment(item, version, adoption) {
       do {
         const page = await request('/api/v1/projects/' + enc(targetProject) + '/targets?after=' + enc(after));
         if (!isCurrent() || current !== choiceVersion) return;
-        for (const target of page.items || []) option(targetSelect,target.id,target.id);
+        for (const target of page.items || []) if (target.state !== 'container') option(targetSelect,target.id,target.id);
         after = page.next;
-      } while (after && targetSelect.length < 200);
+      } while (after);
       if (targetProject === selected?.id && [...targetSelect.options].some(option => option.value === element('target').value)) {
         targetSelect.value = element('target').value;
       }

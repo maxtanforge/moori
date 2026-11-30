@@ -203,6 +203,37 @@ function check(name, condition, detail = '') {
   window.close();
 }
 
+// Accessing personal settings from a resource preserves the return destination.
+{
+  const path = '/node/%40local/containers';
+  const {window} = boot('https://control.example' + path);
+  await sleep(250);
+  const doc = window.document;
+  doc.getElementById('account-toggle').click();
+  check('account: opens dedicated page', window.location.pathname === '/account' &&
+    doc.querySelectorAll('[data-console-view]:not([hidden])').length === 1 &&
+    doc.querySelector('[data-console-view="account"]')?.hidden === false);
+  const fields = doc.getElementById('password-form').elements;
+  fields.current.value = 'typed password';
+  fields.replacement.value = 'replacement password';
+  fields.confirmation.value = 'replacement password';
+  doc.getElementById('account-return')?.click();
+  check('account: returns to original resource', window.location.pathname === path);
+  check('account: discards typed passwords on exit', !fields.current.value && !fields.replacement.value && !fields.confirmation.value);
+  await sleep(100);
+  window.close();
+}
+{
+  const {window} = boot('https://control.example/account', {username:'op', platform_admin:false});
+  await sleep(250);
+  const doc = window.document;
+  check('account: operator deep link', window.location.pathname === '/account' &&
+    doc.querySelector('[data-console-view="account"]')?.hidden === false && doc.getElementById('password-form').elements.username.value === 'op');
+  doc.getElementById('account-return')?.click();
+  check('account: operator fallback', window.location.pathname === '/console');
+  window.close();
+}
+
 if (rejections) failures.push(rejections + ' unhandled promise rejection(s)');
 console.log(failures.length ? '\n' + failures.length + ' FAILURES' : '\nALL CHECKS PASSED');
 process.exit(failures.length ? 1 : 0);

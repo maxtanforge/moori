@@ -1,6 +1,6 @@
 import {workspaceText,statusPill,field} from './ui-components.js';
-import {settingsRevision,currentSettingsPath,userSettingsPath,settingsCreateButton,managementButton,showSettingsList,managementText,managedForm,loadSystemSettings} from './management.js';
-import {request,enc,element,show,notice} from './api.js';
+import {settingsRevision,currentSettingsPath,userSettingsPath,settingsCreateButton,settingsSaved,managementButton,showSettingsList,managementText,managedForm,loadSystemSettings} from './management.js';
+import {request,enc,element,show} from './api.js';
 import {action,goToConsoleView} from './app.js';
 
 const usersPath = '/api/v1/users';
@@ -66,9 +66,9 @@ function editUserAccount(user, reopenList) {
       throw error;
     }
     if (revision !== settingsRevision || !form.isConnected) return;
-    notice(user ? '密码已重置。' : '账号已创建。');
     try { await reopenList(); }
     catch { if (revision === settingsRevision) await loadSystemSettings(); }
+    if (revision === settingsRevision) settingsSaved(userSettingsPath,user ? '密码已重置。' : '账号已创建。');
   },undefined,status);
   form.method = 'post';
   body.append(hint,form,status);

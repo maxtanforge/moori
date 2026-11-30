@@ -24,7 +24,7 @@
     <div id="workspace-header" class="workspace-header" hidden>
       <button id="sidebar-toggle" data-action-icon="menu" type="button" aria-controls="console-sidebar" aria-expanded="false" hidden>菜单</button>
       <nav class="workspace-location" aria-label="当前位置"><a id="workspace-section"></a><span id="workspace-path-divider" aria-hidden="true" hidden>/</span><a id="workspace-node" hidden></a></nav>
-      <button class="workspace-account" id="account-toggle" type="button" aria-label="账户设置" aria-controls="password-form" aria-expanded="false"><span id="workspace-avatar" aria-hidden="true"></span><span id="workspace-username"></span></button>
+      <a class="workspace-account" id="account-toggle" href="/account" aria-label="账户设置"><span id="workspace-avatar" aria-hidden="true"></span><span id="workspace-username"></span></a>
       <button id="logout" data-action-icon="logout" type="button" hidden>退出登录</button>
     </div>
   </div>
@@ -71,6 +71,7 @@
     <form id="login-form" method="post">
       <label>用户名<input name="username" required autocomplete="username" maxlength="64"></label>
       <label>密码<input name="password" type="password" required autocomplete="current-password"></label>
+      <p id="login-feedback" class="auth-feedback" role="status" aria-live="polite"></p>
       <button type="submit">登录控制台</button>
     </form>
   </section>
@@ -81,14 +82,20 @@
     <button id="boot-retry" type="button">重试</button>
   </section>
   <div id="console" hidden>
-    <form id="password-form" method="post" class="card" hidden>
-      <h2>账户设置</h2>
-      <label>账号<input name="username" required autocomplete="username" maxlength="64" pattern="[A-Za-z0-9_.-]+"></label>
-      <label>当前密码<input name="current" type="password" autocomplete="current-password" required></label>
-      <label>新密码（留空则保持原密码）<input name="replacement" type="password" autocomplete="new-password" minlength="12" maxlength="1024"></label>
-      <label>确认新密码<input name="confirmation" type="password" autocomplete="new-password" maxlength="1024"></label>
-      <button type="submit">保存并重新登录</button>
-    </form>
+    <section class="console-view account-page" data-console-view="account" aria-labelledby="account-title" hidden>
+      <div class="toolbar console-heading">
+        <div class="page-title"><span class="workspace-glyph" data-heading-icon="settings" aria-hidden="true"></span><h1 id="account-title" tabindex="-1">账户设置</h1></div>
+        <a id="account-return" class="editor-link" href="/console">返回上一页</a>
+      </div>
+      <form id="password-form" method="post" class="card">
+        <label>账号<input name="username" required autocomplete="username" maxlength="64" pattern="[A-Za-z0-9_.-]+"></label>
+        <label>当前密码<input name="current" type="password" autocomplete="current-password" required></label>
+        <label>新密码（留空则保持原密码）<input name="replacement" type="password" autocomplete="new-password" minlength="12" maxlength="1024"></label>
+        <label>确认新密码<input name="confirmation" type="password" autocomplete="new-password" maxlength="1024"></label>
+        <p id="account-feedback" class="auth-feedback" role="status" aria-live="polite"></p>
+        <button type="submit" class="primary">保存并重新登录</button>
+      </form>
+    </section>
     <div class="console-view" data-console-view="console">
       <div class="toolbar console-heading">
         <div class="page-title"><span class="workspace-glyph" data-heading-icon="deploy" aria-hidden="true"></span><h1 id="console-title" tabindex="-1">项目部署</h1></div>
@@ -112,7 +119,7 @@
           <div class="resource-actions"><button class="primary" type="submit">创建目标</button><button id="cancel-target" type="button">取消</button></div>
         </form>
       </section>
-      <div class="toolbar filter-bar"><label>项目<select id="project"></select></label><button id="more-projects" hidden>更多项目</button><span id="role"></span></div>
+      <div id="project-picker" class="toolbar filter-bar" hidden><label>项目<select id="project"></select></label><button id="more-projects" hidden>更多项目</button><span id="role"></span></div>
       <p id="empty-projects" hidden></p>
       <div id="project-content" hidden>
         <form id="deploy-form" class="card" hidden>
@@ -151,7 +158,7 @@
     <div class="console-view" data-console-view="environments" hidden>
       <section id="environments" aria-labelledby="environments-title" hidden>
         <header class="work-heading">
-          <div class="page-title"><span id="environments-title-icon" class="workspace-glyph" data-heading-icon="server" aria-hidden="true"></span><h1 id="environments-title" tabindex="-1">环境目录</h1></div>
+          <div class="page-title"><span id="environments-title-icon" class="workspace-glyph" data-heading-icon="server" aria-hidden="true"></span><h1 id="environments-title" tabindex="-1">环境目录</h1><span id="container-list-count" hidden></span></div>
           <button id="reload-container-detail" data-action-icon="refresh" type="button" hidden>刷新容器详情</button>
           <div id="environment-actions" class="resource-actions"><button id="add-remote" type="button" class="primary" aria-controls="agent-token-panel" aria-expanded="false">创建 Agent Token</button></div>
         </header>
@@ -180,7 +187,13 @@
           <div class="directory-layout">
           <aside id="directory-totals" class="directory-totals" aria-label="环境概况"></aside>
           <section class="work-panel directory-node-panel" aria-labelledby="directory-title">
-            <div class="work-panel-header"><h2 id="directory-title">Docker 节点</h2><label class="search-control"><span class="visually-hidden">搜索节点</span><input id="node-search" type="search" placeholder="搜索节点"></label><label class="directory-filter"><span class="visually-hidden">按节点状态筛选</span><select id="node-contact-filter"><option value="">全部状态</option><option value="online">在线</option><option value="offline">离线</option><option value="unavailable">未连接或不可用</option></select></label><button id="reload-node-directory" data-action-icon="refresh" type="button">刷新节点列表</button></div>
+            <div class="work-panel-header"><h2 id="directory-title">Docker 节点</h2><label class="search-control"><span class="visually-hidden">搜索节点</span><input id="node-search" type="search" placeholder="搜索节点"></label><label class="directory-filter"><span class="visually-hidden">按节点状态筛选</span><select class="status-select" id="node-contact-filter">
+              <button><selectedcontent></selectedcontent></button>
+              <option value=""><span class="state-marker" data-status="" aria-hidden="true"></span>全部状态</option>
+              <option value="online"><span class="state-marker" data-status="online" aria-hidden="true"></span>在线</option>
+              <option value="offline"><span class="state-marker" data-status="offline" aria-hidden="true"></span>离线</option>
+              <option value="unavailable"><span class="state-marker" data-status="unavailable" aria-hidden="true"></span>未连接或不可用</option>
+            </select></label><button id="reload-node-directory" data-action-icon="refresh" type="button">刷新节点列表</button></div>
             <div id="node-list"></div>
             <p id="node-directory-status" class="work-note" role="status"></p>
             <button id="more-resource-nodes" type="button" hidden>更多节点</button>
@@ -204,14 +217,15 @@
           <aside id="node-recovery" class="node-recovery" aria-label="节点恢复指引" hidden></aside>
           <section id="node-resources" class="work-panel">
             <div id="resource-panel-toolbar" class="work-panel-header" hidden>
-              <div class="resource-panel-title"><span id="resource-title-icon" class="workspace-glyph" aria-hidden="true"></span><h2 id="resource-title"></h2><span id="container-list-count" hidden></span></div>
+              <div class="resource-panel-title"><span id="resource-title-icon" class="workspace-glyph" aria-hidden="true"></span><h2 id="resource-title"></h2></div>
               <a id="create-container" class="editor-link primary" data-action-label-icon="add" href="/environments" hidden>创建容器</a>
               <a id="create-compose" class="editor-link primary" data-action-label-icon="add" href="/environments" hidden>创建 Compose 项目</a>
+              <label id="inventory-filter" class="search-control" hidden><span class="visually-hidden" id="inventory-search-label">搜索资源</span><input id="inventory-search" type="search"></label>
               <div id="container-filters" hidden>
                 <label class="search-control"><span class="visually-hidden">搜索容器</span><input id="container-search" type="search" placeholder="名称、镜像或 Compose"></label>
                 <label>
                   <span class="visually-hidden">筛选容器状态</span>
-                  <select id="container-state-filter">
+                  <select id="container-state-filter" class="status-select">
                     <button><selectedcontent></selectedcontent></button>
                     <option value=""><span class="state-marker" data-status="" aria-hidden="true"></span>全部状态</option>
                     <option value="running"><span class="state-marker" data-status="running" aria-hidden="true"></span>运行中</option>
@@ -320,18 +334,30 @@
       <section id="settings" aria-labelledby="settings-heading" hidden>
         <header class="work-heading">
           <div class="page-title"><span class="workspace-glyph" data-heading-icon="settings" aria-hidden="true"></span><h1 id="settings-heading" tabindex="-1">系统设置</h1></div>
+          <a id="settings-container-return" class="editor-link settings-return" hidden>返回容器详情</a>
         </header>
-        <nav id="settings-tabs" class="settings-tabs" aria-label="设置分区">
-          <a href="/settings/registries">镜像仓库</a>
-          <a href="/settings/compose-templates">Compose 模板</a>
-          <a href="/settings/users">用户管理</a>
-          <a href="/settings/ci">流水线接入</a>
-          <a href="/settings/ci-tokens">流水线令牌</a>
-          <a href="/settings/webhooks">Webhook 管理</a>
-          <a href="/settings/alerts">告警通知</a>
-          <a href="/settings/audit">平台审计</a>
-        </nav>
-        <div id="settings-list" class="work-panel"></div>
+        <div class="settings-layout">
+          <nav id="settings-tabs" class="settings-tabs" aria-label="设置分区">
+            <button type="button" id="settings-menu-toggle" class="picker-disclosure" aria-expanded="false" aria-controls="settings-groups"><strong id="settings-current"></strong><span>切换分区</span></button>
+            <div id="settings-groups">
+              <div class="settings-group" role="group" aria-labelledby="settings-group-0"><h2 id="settings-group-0">共享资源</h2>
+                <a href="/settings/registries" data-nav-icon="image">镜像仓库</a>
+                <a href="/settings/compose-templates" data-nav-icon="compose">Compose 模板</a>
+              </div>
+              <div class="settings-group" role="group" aria-labelledby="settings-group-1"><h2 id="settings-group-1">部署自动化</h2>
+                <a href="/settings/ci" data-nav-icon="deploy">流水线接入</a>
+                <a href="/settings/ci-tokens" data-nav-icon="key">流水线令牌</a>
+                <a href="/settings/webhooks" data-nav-icon="network">Webhook 管理</a>
+              </div>
+              <div class="settings-group" role="group" aria-labelledby="settings-group-2"><h2 id="settings-group-2">平台管理</h2>
+                <a href="/settings/users" data-nav-icon="user">用户管理</a>
+                <a href="/settings/alerts" data-nav-icon="pulse">告警通知</a>
+                <a href="/settings/audit" data-nav-icon="logs">平台审计</a>
+              </div>
+            </div>
+          </nav>
+          <div id="settings-list" class="work-panel"></div>
+        </div>
       </section>
     </div>
   </div>

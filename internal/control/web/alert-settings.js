@@ -6,18 +6,17 @@ const alertSettingsAPI = '/api/v1/alert-settings';
 const alertTargetsAPI = '/api/v1/alert-targets';
 const alertTargetLimit = 10;
 let alertSettingsRequest = 0;
-let alertSettingsFeedback = '';
 
-export async function listAlertSettings() {
+export async function listAlertSettings(message = '',area = 'policy') {
   if (currentSettingsPath !== alertSettingsPath) return;
   const revision = settingsRevision;
   const load = ++alertSettingsRequest;
   const [settings, targets] = await Promise.all([request(alertSettingsAPI), request(alertTargetsAPI)]);
   if (revision !== settingsRevision || load !== alertSettingsRequest) return;
-  renderAlertSettings(settings, targets.items || []);
+  renderAlertSettings(settings,targets.items || [],message,area);
 }
 
-function renderAlertSettings(settings, targets) {
+function renderAlertSettings(settings,targets,message,area) {
   const panel = element('settings-list');
   const restoreFocus = panel.contains(document.activeElement);
   const heading = workspaceText('h2','告警通知');
@@ -29,15 +28,14 @@ function renderAlertSettings(settings, targets) {
     add.title = '通知目标已达上限（' + alertTargetLimit + ' 个），请先删除不再使用的目标。';
   }
   const bar = workspaceText('header','','work-panel-header settings-table-heading');
-  bar.append(heading,add);
+  bar.append(heading);
 
   const body = workspaceText('div','','user-settings-editor alert-settings-editor');
   const status = workspaceText('p','','user-settings-status');
   status.setAttribute('role','status');
   const feedback = workspaceText('p','','alert-feedback');
   feedback.setAttribute('role','status');
-  feedback.textContent = alertSettingsFeedback;
-  alertSettingsFeedback = '';
+  feedback.textContent = message;
 
   const note = workspaceText('p','','alert-settings-note');
   note.textContent = settings.enabled ?
@@ -52,8 +50,7 @@ function renderAlertSettings(settings, targets) {
     field('sustained_seconds','持续超过（秒）',{type:'number',min:1,max:3600,step:1,required:true,value:settings.sustained_seconds})
   ],'保存阈值',async data => {
     await saveAlertSettings({cpu_percent:Number(data.get('cpu_percent')),memory_percent:Number(data.get('memory_percent')),sustained_seconds:Number(data.get('sustained_seconds'))});
-    alertSettingsFeedback = '已保存告警阈值，下一个评估周期生效。';
-    await listAlertSettings();
+    await listAlertSettings('已保存告警阈值，下一个评估周期生效。');
   },() => true,status);
   form.id = 'alert-policy-form';
   form.method = 'post';
@@ -61,8 +58,7 @@ function renderAlertSettings(settings, targets) {
   const reset = managementButton('恢复默认阈值',async () => {
     if (!window.confirm('恢复默认告警阈值？当前自定义阈值将被清除。')) return;
     await request(alertSettingsAPI,undefined,undefined,undefined,'DELETE');
-    alertSettingsFeedback = '已恢复默认阈值。';
-    await listAlertSettings();
+    await listAlertSettings('已恢复默认阈值。');
   },true,status);
   form.append(reset);
 
@@ -89,7 +85,16 @@ function renderAlertSettings(settings, targets) {
     targetsArea = [targetsArea,footer];
   }
 
-  body.append(note,policyTitle,form,status,feedback,targetsTitle,...[].concat(targetsArea));
+  const policySection = workspaceText('section','','alert-policy-section');
+  policySection.setAttribute('aria-labelledby',policyTitle.id);
+  policySection.append(policyTitle,note,form,status);
+  const targetSection = workspaceText('section','','alert-targets-section');
+  targetSection.setAttribute('aria-labelledby',targetsTitle.id);
+  const targetsHeading = workspaceText('header','','work-panel-header');
+  targetsHeading.append(targetsTitle,add);
+  targetSection.append(targetsHeading,...[].concat(targetsArea));
+  (area === 'policy' ? policySection : targetSection).append(feedback);
+  body.append(policySection,targetSection);
   panel.replaceChildren(bar,body);
   if (restoreFocus) heading.focus({preventScroll:true});
 
@@ -109,14 +114,13 @@ function renderAlertSettings(settings, targets) {
           if (error.status === 409) throw new Error('通知目标已达上限（' + alertTargetLimit + ' 个），请先删除不再使用的目标。');
           throw error;
         }
-        alertSettingsFeedback = '已添加通知目标。';
-        await listAlertSettings();
+        await listAlertSettings('已添加通知目标。','targets');
       },() => true,editorStatus);
     targetForm.method = 'post';
     targetForm.append(managementActions(cancel));
     const editorTitle = workspaceText('h3','添加通知目标');
     editor.append(editorTitle,targetForm,editorStatus);
-    bar.after(editor);
+    targetsHeading.after(editor);
     targetForm.querySelector('input').focus();
   }
 
@@ -125,8 +129,7 @@ function renderAlertSettings(settings, targets) {
     const confirmButton = managementButton('确认删除',async () => {
       await request(alertTargetsAPI + '/' + enc(target.id),undefined,undefined,undefined,'DELETE');
       element('management-dialog').close();
-      alertSettingsFeedback = '已删除通知目标。';
-      await listAlertSettings();
+      await listAlertSettings('已删除通知目标。','targets');
     },true);
     managementDialog('删除通知目标',
       managementText('删除后，' + target.url + ' 不再接收告警事件。历史告警不受影响。'),

@@ -8,8 +8,7 @@ export const enc = encodeURIComponent;
 
 export function show(id, visible) { element(id).hidden = !visible; }
 
-export function notice(message = '',tone = 'info') {
-  const banner = element('notice');
+export function notice(message = '',tone = 'info',banner = element('notice')) {
   banner.dataset.tone = tone;
   // Failures must interrupt: role="alert" implies assertive live announcement,
   // while informational updates stay polite.

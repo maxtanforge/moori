@@ -177,8 +177,8 @@ func TestBrowserSetup(t *testing.T) {
 	if browser == "" {
 		t.Skip("set MOORI_BROWSER_BIN")
 	}
-	// The log check waits for a refresh interval and for refresh to stop.
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	// The full console journey spans page reloads, live log intervals, node operations and optional screenshots.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "control.db"))
 	if err != nil {

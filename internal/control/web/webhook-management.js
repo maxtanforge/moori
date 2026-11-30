@@ -13,7 +13,7 @@ export function openContainerWebhookSettings(node, container, imageReference) {
   if (!platformAdmin || element('console').hidden) return;
   webhookDraft = {node,container,repository:containerWebhookRepository(imageReference)};
   try {
-    goToConsoleView(webhookSettingsPath);
+    goToConsoleView(webhookSettingsPath,{fromContainer:true});
     if (webhookDraft && currentSettingsPath === webhookSettingsPath) editContainerWebhook(webhookDraft);
   } finally {
     webhookDraft = undefined;

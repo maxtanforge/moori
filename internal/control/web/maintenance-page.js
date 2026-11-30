@@ -9,6 +9,14 @@ import {renderConsoleView,currentRoute,accountEpoch,projects} from './app.js';
 
 let maintenancePage;
 
+export function maintenanceHasUnsavedChanges() {
+  return !!maintenancePage?.hasUnsavedChanges?.();
+}
+
+export function confirmMaintenanceLeave() {
+  return !maintenanceHasUnsavedChanges() || window.confirm('Compose 配置有未保存的修改。丢弃修改并离开？');
+}
+
 window.addEventListener('pagehide',() => {
   if (maintenancePage?.privateConfig) renderMaintenancePage(null);
 });
@@ -227,13 +235,19 @@ export function showEditorForm(page,context,form,preview) {
   const selectGroup = button => {
     page.navigation.querySelector('[aria-current]')?.removeAttribute('aria-current');
     button.setAttribute('aria-current','location');
+    const nav = page.navigation;
+    if (nav.scrollWidth > nav.clientWidth) {
+      const bounds = nav.getBoundingClientRect();
+      const item = button.getBoundingClientRect();
+      if (item.left < bounds.left) nav.scrollLeft += item.left - bounds.left;
+      else if (item.right > bounds.right) nav.scrollLeft += item.right - bounds.right;
+    }
   };
   const choices = groups.map(group => {
     const heading = group.querySelector('h2');
     heading.tabIndex = -1;
-    const button = document.createElement('button');
+    const button = workspaceText('button',heading.textContent,'editor-section-link');
     button.type = 'button';
-    button.textContent = heading.textContent;
     button.addEventListener('click',() => {
       selectGroup(button);
       heading.focus({preventScroll:true});

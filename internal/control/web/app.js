@@ -9,8 +9,8 @@ import './ci-management.js';
 import './platform-audit.js';
 import './image-management.js';
 import './monitoring.js';
-import {parseNodeRoute,nodeRoute,workspaceNodeName,nodePath,renderNodeNavigation,snapshotNode,nodeSnapshot,nodeSnapshotETag,resetNodeWorkspace,loadDirectoryHealth,loadOverviewTotals,nodeDirectoryRevision,nodeNameRevision,rememberNodeDisplayName,setNodeSnapshot,selectWorkspaceNode,renderNodeHeading,directoryHealth,renderNodeDirectory,nodeDisplayNames,renderSidebarNode,applyNodeResourceChanges,renderWorkspaceBody,renderNodeRecovery,showNodeDisplayNameEditor,saveNodeDisplayName} from './node-workspace.js';
-import {parseDeploymentEditor,renderMaintenancePage,deploymentEditorPath} from './maintenance-page.js';
+import {parseNodeRoute,nodeRoute,workspaceNodeName,nodePath,renderNodeNavigation,snapshotNode,nodeSnapshot,nodeSnapshotETag,resetNodeWorkspace,loadDirectoryHealth,loadOverviewTotals,nodeDirectoryRevision,nodeNameRevision,rememberNodeDisplayName,setNodeSnapshot,selectWorkspaceNode,renderNodeHeading,directoryHealth,renderNodeDirectory,nodeDisplayNames,renderSidebarNode,applyNodeResourceChanges,captureInventoryPosition,restoreInventoryPosition,filterInventoryList,renderWorkspaceBody,renderNodeRecovery,showNodeDisplayNameEditor,saveNodeDisplayName} from './node-workspace.js';
+import {parseDeploymentEditor,renderMaintenancePage,deploymentEditorPath,maintenanceHasUnsavedChanges,confirmMaintenanceLeave} from './maintenance-page.js';
 import './compose-maintenance.js';
 import './container-maintenance.js';
 
@@ -22,7 +22,7 @@ let epoch = 0;
 export let accountEpoch = 0;
 export let platformAdmin = false;
 export let localExecution = false;
-let containerListReturn;
+let inventoryListReturn;
 let containerDrillOrigin;
 setUnauthorizedHandler(signedOut);
 export let agents = [];
@@ -48,6 +48,7 @@ function setSidebarOpen(open) {
 }
 
 function permittedConsoleView(view) {
+  if (view === 'account') return view;
   if (view === 'monitoring' && platformAdmin) return 'environments';
   return consoleLinks.some(link => link.dataset.view === view && (view === 'console' || platformAdmin)) ?
     view : 'console';
@@ -58,6 +59,8 @@ export function currentRoute() {
 }
 
 let renderedRoute = null;
+let restoringEditorHistory = false;
+let historyIndex = 0;
 
 export function renderConsoleView(requested, moveFocus = false) {
   if (element('console').hidden) return;
@@ -66,7 +69,7 @@ export function renderConsoleView(requested, moveFocus = false) {
     resetPageProgress();
   }
   const route = platformAdmin ? parseNodeRoute(requested) : null;
-  const returnToList = trackContainerListNavigation(nodeRoute,route,moveFocus);
+  const returnToList = trackInventoryListNavigation(nodeRoute,route,moveFocus);
   const returnToDetail = trackContainerDrilldown(nodeRoute,route,requested,moveFocus);
   const editor = route?.mode ? route : platformAdmin ? parseDeploymentEditor(requested) : null;
   const settingsPath = resolveSystemSettingsPath(requested);
@@ -75,11 +78,19 @@ export function renderConsoleView(requested, moveFocus = false) {
   const canonical = settingsPath || view;
   let settled = requested;
   if (!editor && !route && requested && canonical !== requested && currentRoute() === requested) {
-    history.replaceState(null, '', routeHref(canonical));
+    history.replaceState({routeIndex:historyIndex}, '', routeHref(canonical));
     settled = canonical;
   }
   const navigated = moveFocus && settled !== renderedRoute;
+  if (renderedRoute === 'account' && view !== 'account') resetAccountForm();
   renderedRoute = settled;
+  const accountLink = element('account-toggle');
+  if (view === 'account') {
+    accountLink.setAttribute('aria-current','page');
+    const origin = history.state?.accountOrigin;
+    const fallback = platformAdmin ? 'environments' : 'console';
+    element('account-return').href = routeHref(origin || fallback);
+  } else accountLink.removeAttribute('aria-current');
   if (navigated) window.dispatchEvent(new CustomEvent('console-navigated', {detail: settled}));
   for (const panel of consoleViews) panel.hidden = panel.dataset.consoleView !== view;
   const topLevel = route ? 'environments' : editor ? 'console' : view;
@@ -89,7 +100,7 @@ export function renderConsoleView(requested, moveFocus = false) {
   }
   const currentSection = consoleLinks.find(link => link.dataset.view === topLevel);
   const section = element('workspace-section');
-  section.textContent = currentSection?.textContent || '';
+  section.textContent = view === 'account' ? '账户设置' : currentSection?.textContent || '';
   if (currentSection && (route || editor)) section.href = currentSection.getAttribute('href');
   else section.removeAttribute('href');
   const node = element('workspace-node');
@@ -102,15 +113,17 @@ export function renderConsoleView(requested, moveFocus = false) {
   renderMaintenancePage(editor,requested);
   renderNodeNavigation(view === 'environments' || !!route, route, moveFocus);
   renderMonitorRoute(route?.monitor ? route : null,route?.id === snapshotNode ? nodeSnapshot?.overview : undefined);
+  const back = element('settings-container-return');
+  const origin = settingsPath && history.state?.containerOrigin;
+  const source = typeof origin === 'string' && parseNodeRoute(origin);
+  if (source?.container) back.href = routeHref(origin);
+  else back.removeAttribute('href');
+  back.hidden = !source?.container;
   renderSystemSettings(settingsPath);
   setSidebarOpen(false);
   if (!moveFocus) return;
   if (returnToList) {
-    const table = element('resource-view').querySelector('.container-list');
-    if (table) table.scrollLeft = returnToList.left;
-    const rowLink = table?.querySelector('[data-resource-focus="' + returnToList.target + ':details"]');
-    (rowLink || element('container-search')).focus({preventScroll:true});
-    window.scrollTo(0,returnToList.top);
+    restoreInventoryPosition(returnToList,route.category);
     return;
   }
   const panel = consoleViews.find(item => item.dataset.consoleView === view);
@@ -120,7 +133,7 @@ export function renderConsoleView(requested, moveFocus = false) {
     window.scrollTo(0,returnToDetail.top);
     return;
   }
-  const heading = route?.logs ? element('container-logs-title') : route?.term ? element('container-terminal-title') : panel?.querySelector('h1, h2');
+  const heading = route?.logs ? element('container-logs-title') : route?.term ? element('container-terminal-title') : (route?.container || route?.resource ? panel?.querySelector('.container-work-heading h1') : null) || panel?.querySelector('h1, h2');
   heading?.focus({preventScroll:true});
   window.scrollTo(0, 0);
 }
@@ -145,29 +158,38 @@ function trackContainerDrilldown(previous,route,path,moving) {
   }
 }
 
-function trackContainerListNavigation(previous,route,moveFocus) {
+function trackInventoryListNavigation(previous,route,moveFocus) {
   if (!moveFocus) return;
-  const inContainers = route?.category === 'containers' && previous?.id === route.id;
-  if (!inContainers) {
-    containerListReturn = undefined;
+  if (!route || previous?.id !== route.id || previous.category !== route.category ||
+      !['containers','images','compose','volumes','networks'].includes(route.category)) {
+    inventoryListReturn = undefined;
     return;
   }
-  if (previous.category === 'containers' && !previous.container && !previous.mode && route.container) {
-    containerListReturn = {top:window.scrollY,left:element('resource-view').querySelector('.container-list')?.scrollLeft || 0};
+  const target = route.container || route.resource;
+  const previousTarget = previous.container || previous.resource;
+  if (!previousTarget && !previous.mode && target) {
+    inventoryListReturn = captureInventoryPosition(target);
   }
-  if (previous.container && !route.container && !route.mode) {
-    const saved = containerListReturn;
-    containerListReturn = undefined;
-    return {top:saved?.top || 0,left:saved?.left || 0,target:previous.container};
+  if (previousTarget && !target && !route.mode) {
+    const saved = inventoryListReturn;
+    inventoryListReturn = undefined;
+    return {top:0,left:0,index:0,...saved,target:previousTarget};
   }
 }
 
-export function goToConsoleView(requested) {
+export function goToConsoleView(requested, {fromContainer = false, replace = false, state = null} = {}) {
   if (element('console').hidden) return;
   const view = platformAdmin && (parseNodeRoute(requested) || parseDeploymentEditor(requested)) ? requested :
     resolveSystemSettingsPath(requested) || permittedConsoleView(requested);
-  if (currentRoute() !== view) history.pushState(null, '', routeHref(view));
+  if (currentRoute() !== view) {
+    if (!confirmMaintenanceLeave()) return false;
+    const nextState = view === 'account' ? {...state,accountOrigin:currentRoute()} :
+      fromContainer && nodeRoute?.container ? {...state,containerOrigin:currentRoute()} : state;
+    if (!replace) historyIndex++;
+    history[replace ? 'replaceState' : 'pushState']({...nextState,routeIndex:historyIndex}, '', routeHref(view));
+  }
   renderConsoleView(view, true);
+  return true;
 }
 
 element('sidebar-toggle').addEventListener('click', () => {
@@ -191,19 +213,40 @@ document.querySelector('.skip-link').addEventListener('click', event => {
   event.preventDefault();
   element('main').focus();
 });
-window.addEventListener('popstate', () => renderConsoleView(currentRoute(), true));
+window.addEventListener('popstate', () => {
+  const route = currentRoute();
+  const index = window.navigation?.currentEntry?.index ?? history.state?.routeIndex;
+  if (restoringEditorHistory) {
+    restoringEditorHistory = false;
+    if (route === renderedRoute && index === historyIndex) return;
+  }
+  if (route !== renderedRoute && !confirmMaintenanceLeave()) {
+    // The browser already traversed. Keep the editor, selection, and scroll position.
+    if (Number.isInteger(index) && index !== historyIndex) {
+      restoringEditorHistory = true;
+      history.go(historyIndex - index);
+    } else {
+      // Older history entries may predate route indices.
+      history.pushState({routeIndex:historyIndex},'',routeHref(renderedRoute));
+    }
+    return;
+  }
+  historyIndex = index ?? historyIndex;
+  renderConsoleView(route, true);
+});
 
 export function signedOut() {
   accountEpoch++;
   resetPageProgress();
   platformAdmin = false;
   localExecution = false;
-  containerListReturn = undefined;
+  inventoryListReturn = undefined;
   containerDrillOrigin = undefined;
   agents = [];
   element('target-form').reset();
-  element('password-form').reset();
-  showAccountSettings(false);
+  resetAccountForm();
+  element('password-form').elements.username.value = '';
+  element('login-feedback').textContent = '';
   showTargetForm(false);
   resetAgentTokenPanel();
   show('environments', false);
@@ -249,7 +292,7 @@ export async function submitDeployment(path, body) {
   return result;
 }
 
-export function action(id, handler, type = 'click') {
+export function action(id, handler, type = 'click', feedback = notice) {
   element(id).addEventListener(type, async event => {
     event.preventDefault();
     const buttons = element(id).tagName === 'FORM' ? [...element(id).querySelectorAll('button')] : [element(id)];
@@ -260,8 +303,8 @@ export function action(id, handler, type = 'click') {
       // refresh glyph, matching what trackPageRead does for page reads.
       if (button.dataset.actionIcon) button.setAttribute('aria-busy','true');
     });
-    notice();
-    try { await handler(event); } catch (error) { notice(error.message || '请求失败，请重试。','error'); }
+    feedback();
+    try { await handler(event); } catch (error) { feedback(error.message || '请求失败，请重试。','error'); }
     finally {
       buttons.forEach(button => { button.disabled = false; button.removeAttribute('aria-busy'); });
       updateDeploymentButton();
@@ -280,6 +323,7 @@ export async function loadProjects(more = false) {
   }
   cursors.projects = page.next;
   show('more-projects', !!page.next);
+  show('project-picker', projects.length > 0);
   show('empty-projects', projects.length === 0);
   element('empty-projects').textContent = platformAdmin ? '创建第一个部署目标即可添加应用项目。' : '当前没有可访问的项目，请联系管理员授予项目权限。';
   if (!more) await selectProject();
@@ -433,6 +477,8 @@ async function boot() {
   }
   show('setup-panel', false);
   const account = await request('/api/v1/auth/me');
+  historyIndex = window.navigation?.currentEntry?.index ?? history.state?.routeIndex ?? 0;
+  history.replaceState({...history.state,routeIndex:historyIndex},'');
   element('brand-caption').textContent = account.server_version ? '主服务 ' + account.server_version : 'Docker 管理控制台';
   platformAdmin = !!account.platform_admin;
   localExecution = !!account.local_execution;
@@ -442,13 +488,13 @@ async function boot() {
   show('deployment-back', platformAdmin);
 
   showTargetForm(false);
-  show('create-target', platformAdmin);
   element('local-status').textContent = localExecution ? '直接使用主服务所在机器的 Docker，无需 Agent。' : (account.local_message || '本机执行未启用，可先接入远程 Agent。');
   element('execution-mode').querySelector('[value=local]').disabled = !localExecution;
   element('execution-mode').value = localExecution ? 'local' : 'existing';
   element('agent-endpoint').value = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/agent/v1/tunnel';
   updateExecutionMode();
   element('password-form').elements.username.value = account.username;
+  element('login-feedback').textContent = '';
   show('login-panel', false);
   show('logout', true);
   show('console', true);
@@ -680,7 +726,7 @@ export async function loadNodeResources(refreshAfterPending = false) {
     if (version === accountEpoch && requestId === nodeRequest && nodeRoute?.id === id) {
       if (error.status === 403) {
         signedOut();
-        history.replaceState(null,'',routeHref('console'));
+        history.replaceState({routeIndex:historyIndex},'',routeHref('console'));
         try { await boot(); } catch (accountError) { notice(accountError.message,'error'); }
         return;
       }
@@ -733,6 +779,7 @@ export function resourceGroups(view) {
 
 export function containerRow(item) {
   const stats = item.stats || {};
+  const memory = stats.memory_limit_bytes > 0 ? bytePair(stats.memory_bytes,stats.memory_limit_bytes) : formatBytes(stats.memory_bytes);
   const ports = (item.ports || []).map(formatContainerPort);
   const mounts = (item.mounts || []).map(mount => `${mount.source || mount.type} → ${mount.destination}${mount.read_only ? '（只读）' : ''}`);
   const state = {running:'运行中', exited:'已停止', created:'已创建', restarting:'重启中', paused:'已暂停'}[item.state] || item.state;
@@ -741,7 +788,7 @@ export function containerRow(item) {
     [item.compose_project, item.compose_service].filter(Boolean).join(' / ') || '—', joined(ports),
     joined([...mounts, ...(item.networks || [])]),
     joined([item.restart_policy, item.nano_cpus ? `${item.nano_cpus / 1e9} 核` : '', item.memory_limit_bytes ? formatBytes(item.memory_limit_bytes) : '', item.pids_limit ? item.pids_limit + ' PID' : ''].filter(Boolean)), percent(stats.cpu_percent),
-    bytePair(stats.memory_bytes, stats.memory_limit_bytes), stats.pids ?? '—', bytePair(stats.rx_bytes, stats.tx_bytes),
+    memory, stats.pids ?? '—', bytePair(stats.rx_bytes, stats.tx_bytes),
     bytePair(stats.block_read_bytes, stats.block_write_bytes), formatBytes(item.writable_bytes), dateTime(stats.sampled_at)
   ];
 }
@@ -771,6 +818,8 @@ async function loadAgents(more = false) {
 
 function showTargetForm(open) {
   show('onboarding', open);
+  show('create-target', platformAdmin && !open);
+  show('reload', !open);
   element('create-target').setAttribute('aria-expanded', String(open));
 }
 
@@ -883,7 +932,7 @@ action('download-compose', () => {
   download('compose.' + issuedAgentID + '.yml', compose);
 });
 window.addEventListener('beforeunload', event => {
-  if (issuedAgentID) { event.preventDefault(); event.returnValue = ''; }
+  if (issuedAgentID || maintenanceHasUnsavedChanges()) { event.preventDefault(); event.returnValue = ''; }
 });
 
 action('setup-form', async () => {
@@ -905,26 +954,34 @@ action('login-form', async () => {
   await request('/api/v1/auth/login', {username: fields.username.value, password: fields.password.value});
   fields.password.value = '';
   await boot();
-}, 'submit');
-action('logout', async () => { await request('/api/v1/auth/logout', {}); signedOut(); });
-function showAccountSettings(open) {
-  show('password-form',open);
-  element('account-toggle').setAttribute('aria-expanded',String(open));
-  if (open) element('password-form').elements.username.focus();
+}, 'submit', loginFeedback);
+function loginFeedback(message,tone) {
+  notice(message,tone,element('login-feedback'));
+}
+action('logout', async () => {
+  if (!confirmMaintenanceLeave()) return;
+  await request('/api/v1/auth/logout', {});
+  signedOut();
+});
+
+function resetAccountForm() {
+  element('password-form').reset();
+  element('password-form').elements.username.value = element('workspace-username').textContent;
+  element('account-feedback').textContent = '';
 }
 
-action('account-toggle', () => showAccountSettings(element('password-form').hidden));
 action('password-form', async () => {
   const fields = element('password-form').elements;
   if (fields.replacement.value !== fields.confirmation.value) throw new Error('两次新密码输入不一致。');
   const username = fields.username.value;
   await request('/api/v1/auth/account', {username, current: fields.current.value, replacement: fields.replacement.value});
-  element('password-form').reset();
-  showAccountSettings(false);
   signedOut();
   element('login-form').elements.username.value = username;
-  notice('账户已更新，请重新登录。');
-}, 'submit');
+  loginFeedback('账户已更新，请重新登录。');
+}, 'submit', (message,tone) => {
+  if (!element('login-panel').hidden) loginFeedback(message,tone);
+  else if (currentRoute() === 'account') notice(message,tone,element('account-feedback'));
+});
 action('project', selectProject, 'change');
 action('target', () => loadReleases(), 'change');
 action('reload', () => loadProjects());
@@ -948,6 +1005,7 @@ element('resource-node').addEventListener('change', () => {
 });
 element('node-search').addEventListener('input', renderNodeDirectory);
 element('node-contact-filter').addEventListener('change', renderNodeDirectory);
+element('inventory-search').addEventListener('input',filterInventoryList);
 element('container-search').addEventListener('input', renderWorkspaceBody);
 element('container-state-filter').addEventListener('change', renderWorkspaceBody);
 action('more-projects', () => loadProjects(true));
@@ -1014,5 +1072,7 @@ action('boot-retry', async () => {
 boot().catch(error => {
   const message = error.message || '无法连接服务，请稍后重试。';
   if (element('login-panel').hidden && element('setup-panel').hidden) bootFailed(message);
-  else notice(message,'error');
+  else if (!element('login-panel').hidden) {
+    if (error.status !== 401) loginFeedback(message,'error');
+  } else notice(message,'error');
 });

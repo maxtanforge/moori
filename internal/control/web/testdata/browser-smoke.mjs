@@ -71,6 +71,25 @@ try {
     }
     throw new Error('timed out: ' + expression);
   };
+  async function checkOpenSelect(selector, name) {
+    const control = 'document.querySelector(' + JSON.stringify(selector) + ')';
+    if (!await evaluate("CSS.supports('appearance','base-select') && CSS.supports('selector(::picker(select))')")) return;
+    await evaluate(control + '.focus()');
+    await send('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space',text:' ',windowsVirtualKeyCode:32},sessionId);
+    await send('Input.dispatchKeyEvent',{type:'keyUp',key:' ',code:'Space',windowsVirtualKeyCode:32},sessionId);
+    await until(control + '.matches(":open")');
+    const selected = await evaluate(`(() => {
+      const row = ${control}.querySelector('option:checked');
+      const box = row.getBoundingClientRect();
+      return {width:box.width,height:box.height,fits:box.left >= 0 && box.right <= innerWidth + 1,
+        mark:getComputedStyle(row,'::checkmark').borderRightWidth};
+    })()`);
+    assert.ok(selected.fits && selected.width >= 100 && selected.height >= 34 && selected.mark === '2px',name + ': ' + JSON.stringify(selected));
+    await screenshot(name);
+    await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27},sessionId);
+    await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27},sessionId);
+    await until('!' + control + '.matches(":open")');
+  }
   const openView = view => evaluate("document.querySelector('#console-nav a[href=\"/" + view + "\"]').click()");
   if (sessionTest) {
     await until("location.hostname === 'moori-direct.test' && document.readyState === 'complete'");
@@ -174,7 +193,8 @@ try {
     })()`),'clicking node metadata activates the node link');
     assert.ok(await evaluate("document.getElementById('directory-totals').getBoundingClientRect().bottom <= document.querySelector('.directory-layout .work-panel').getBoundingClientRect().top"));
     assert.equal(await evaluate("document.getElementById('console-sidebar').getBoundingClientRect().width"), 216);
-    assert.ok(await evaluate("parseFloat(getComputedStyle(document.getElementById('main')).paddingLeft) >= 20"), 'desktop content has breathing room');
+    const gutter = await evaluate("parseFloat(getComputedStyle(document.getElementById('main')).paddingLeft)");
+    assert.ok(gutter >= 16 && gutter <= 20,'desktop content uses the compact gutter');
     assert.ok(await evaluate("document.querySelector('.site-header').getBoundingClientRect().height <= 58"), 'compact desktop header');
     assert.ok(await evaluate("document.querySelector('.environment-row').getBoundingClientRect().height <= 64"), 'compact node rows');
     assert.equal(await evaluate("document.querySelector('#console-nav [data-view=environments] svg')?.getAttribute('aria-hidden')"), 'true');
@@ -185,24 +205,42 @@ try {
     await until("document.getElementById('node-list').textContent.includes('远程 Agent 0.3.0')");
     const checkNodeColumns = async () => {
       const rows = await evaluate(`[...document.querySelectorAll('#node-list .environment-row')].map(row => {
-        const cells = [...row.children].map(cell => cell.getBoundingClientRect());
-        return [...cells.slice(0,4).map(cell => cell.left), cells[4].left + cells[4].width / 2];
+        const cells = [...row.children].slice(0,4).map(cell => cell.getBoundingClientRect().left);
+        const arrow = row.querySelector('.directory-enter');
+        return [...cells, arrow?.getBoundingClientRect().left ?? null];
       })`);
       assert.ok(rows.length >= 2, 'compare local and remote rows');
+      assert.ok(rows.every(row => row.at(-1) != null), 'every node has a visible entry arrow');
+      assert.ok(await evaluate(`(() => {
+        const button = document.querySelector('#node-list [data-delete-node]');
+        const box = button.getBoundingClientRect();
+        return box.width >= 44 && box.height >= 44 &&
+          button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      })()`), 'remote delete has a distinct touch target');
       for (const row of rows.slice(1)) {
         row.forEach((x,i) => assert.ok(Math.abs(x - rows[0][i]) < 1, 'node column ' + i + ' is misaligned'));
       }
     };
     await checkNodeColumns();
     await screenshot('environment-directory');
+    await checkOpenSelect('#node-contact-filter','select-node-status');
     await evaluate(`const contactFilter = document.getElementById('node-contact-filter');
-      contactFilter.value = 'offline'; contactFilter.dispatchEvent(new Event('change'));`);
+      document.querySelector('#directory-totals [data-contact-filter="offline"]').click();`);
+    assert.equal(await evaluate("contactFilter.value"),'offline');
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.environment-link'), link => link.textContent)"),['test-worker']);
     await evaluate("contactFilter.value = ''; contactFilter.dispatchEvent(new Event('change'))");
     await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true},sessionId);
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#node-list .environment-row:first-child .environment-metric')).map(metric => !!metric.getClientRects().length)"), [true,true]);
     await checkNodeColumns();
+    await evaluate("document.getElementById('node-contact-filter').value='unavailable'");
+    assert.ok(await evaluate(`(() => {
+      const selected = document.querySelector('#node-contact-filter selectedcontent');
+      if (!selected || !selected.getClientRects().length) return true;
+      return selected.clientHeight < 1.6 * parseFloat(getComputedStyle(selected).fontSize) &&
+        selected.scrollWidth <= selected.clientWidth + 1;
+    })()`),'the longest node status fits on one line');
+    await evaluate("document.getElementById('node-contact-filter').value=''");
     await screenshot('environment-directory-mobile');
     await send('Emulation.setDeviceMetricsOverride',{width:900,height:900,deviceScaleFactor:1,mobile:false},sessionId);
     await checkNodeColumns();
@@ -237,6 +275,7 @@ try {
       } finally { window.fetch = original; }
     })()`), [304,false], 'resource polling revalidates the current authorized inventory');
     await screenshot('node-overview');
+    await checkOpenSelect('#resource-node','select-sidebar-node');
     assert.equal(await evaluate("document.getElementById('node-heading').textContent"), '本机 Docker');
     assert.ok(await evaluate("document.getElementById('console-sidebar').contains(document.getElementById('resource-node'))"));
     await evaluate("document.getElementById('edit-node-display-name').click()");
@@ -337,8 +376,27 @@ try {
       const box = cell.getBoundingClientRect();
       return [cell.textContent,box.width,box.height,[...cell.children].map(node=>[node.tagName,node.getBoundingClientRect().width,node.getBoundingClientRect().height])];
     })`);
+    const firstRowY = () => evaluate("document.querySelector('.container-list tbody tr').getBoundingClientRect().top");
+    const unselectedY = await firstRowY();
+    console.log('Container first row at 1440 × 900:',unselectedY,'px');
+    assert.ok(unselectedY <= 240, 'first container row starts at ' + unselectedY);
+    assert.equal(await evaluate("document.querySelector('.container-bulk-bar').hidden"),true);
     assert.ok(rowHeight <= 44, 'compact container rows: ' + rowHeight + ' px ' + JSON.stringify(rowCells));
     assert.ok(await evaluate("document.querySelector('.container-list button[aria-label=\"删除容器\"]')?.disabled"),'running and Compose containers explain why deletion is disabled');
+    assert.ok(await evaluate(`[...document.querySelectorAll('.container-list input[type=checkbox]')].every(box => {
+      const rect = box.getBoundingClientRect();
+      return rect.width >= 20 && rect.height >= 20;
+    })`),'container checkboxes are legible on desktop');
+    await evaluate(`
+      const firstBox = document.querySelector('[data-container-select]');
+      firstBox.closest('label').click();
+      if (!firstBox.checked || !document.querySelector('.container-list thead input').indeterminate) throw new Error('label does not toggle partial selection');
+      if (document.querySelector('.container-bulk-bar').hidden) throw new Error('batch toolbar missing after selection');
+    `);
+    assert.equal(await firstRowY(),unselectedY);
+    await evaluate("document.querySelector('.container-list thead input').click()");
+    assert.ok(await evaluate("[...document.querySelectorAll('[data-container-select]')].every(box=>box.checked)"));
+    await evaluate("document.querySelector('.container-list thead input').click()");
     await evaluate(`
       window.preBatchSnapshot = structuredClone(nodeSnapshot);
       window.observedBatchAt = new Date(Date.now()+1000).toISOString();
@@ -442,6 +500,31 @@ try {
       ];
       renderWorkspaceBody();
     `);
+    await evaluate(`
+      const row = nodeSnapshot.overview.containers.find(item=>item.name==='edge-proxy');
+      const repository = 'registry.example:5000/maxtan/spic-nav';
+      row.image = repository + '@sha256:' + '1'.repeat(64);
+      row.image_id = 'sha256:' + '2'.repeat(64);
+      nodeSnapshot.overview.images.push({full_id:row.image_id, version:'0.1.2', tags:[], digests:[row.image]});
+      document.getElementById('container-search').value = 'spic-nav:0.1.2';
+      renderWorkspaceBody();
+    `);
+    assert.equal(await evaluate("document.querySelector('.container-list .container-image')?.textContent"),'spic-nav:0.1.2');
+    assert.equal(await evaluate("document.querySelector('.container-list .container-image')?.title"),'registry.example:5000/maxtan/spic-nav@sha256:'+'1'.repeat(64));
+    await evaluate(`
+      const pinnedImage = nodeSnapshot.overview.images.at(-1);
+      delete pinnedImage.version;
+      pinnedImage.tags = ['other.example/spic-nav:9.9.9',repository+':latest',repository+':0.1.2'];
+      renderWorkspaceBody();
+    `);
+    assert.equal(await evaluate("document.querySelector('.container-list .container-image')?.textContent"),'spic-nav:0.1.2');
+    await evaluate(`
+      pinnedImage.tags.push(repository+':0.1.1');
+      document.getElementById('container-search').value = row.image;
+      renderWorkspaceBody();
+    `);
+    assert.equal(await evaluate("document.querySelector('.container-list .container-image')?.textContent"),'registry.example:5000/maxtan/spic-nav@sha256:'+'1'.repeat(64));
+    await evaluate("document.getElementById('container-search').value = ''; renderWorkspaceBody()");
     const expectedPortMappings = ['8080:80','[::]:8080:80/udp','127.0.0.1:8081:80','[2001:db8::1]:5353:53/udp'];
     const visiblePorts = selector => evaluate(`[...document.querySelectorAll('${selector}')].filter(el=>el.getClientRects().length).map(el=>el.textContent)`);
     assert.ok(await evaluate("[...document.querySelectorAll('.container-list th')].some(th=>th.innerText==='端口映射')"), 'desktop lists published ports in their own column');
@@ -449,6 +532,22 @@ try {
     assert.deepEqual(await visiblePorts('.container-list .container-ports-mobile span'),[]);
     assert.equal(await evaluate("document.querySelector('.container-list tbody tr:first-child .container-ports').textContent"),'—');
     await screenshot('containers');
+    for (const width of [1920,1440,768,720,390]) {
+      const height = width === 720 ? 450 : 900;
+      await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width === 390},sessionId);
+      const layout = await evaluate(`(() => {
+        const table = document.querySelector('.container-list');
+        const row = table.querySelector('tbody tr').getBoundingClientRect();
+        return {page:document.documentElement.scrollWidth,client:innerWidth,table:table.scrollWidth,
+          tableWidth:table.clientWidth,top:row.top,actions:table.querySelector('.row-actions-toggle').getClientRects().length};
+      })()`);
+      assert.ok(layout.page <= layout.client && layout.table <= layout.tableWidth + 1, 'container list width ' + width + ': ' + JSON.stringify(layout));
+      if (width >= 1440) assert.ok(layout.top <= 240, 'first row at ' + width + ': ' + layout.top);
+      assert.equal(Boolean(layout.actions),width <= 860);
+      await evaluate("document.querySelector('[data-container-select]').click()");
+      assert.equal(await firstRowY(),layout.top,'selecting does not move rows at ' + width);
+      await evaluate("document.querySelector('[data-container-select]').click()");
+    }
     assert.equal(await evaluate("Array.from(document.querySelectorAll('.workspace-location, #environment-path')).filter(path => path.getClientRects().length).length"), 1, 'one visible resource breadcrumb');
     assert.equal(await evaluate("document.getElementById('workspace-section').pathname"), '/environments');
     await send('Emulation.setDeviceMetricsOverride', {width:390,height:844,deviceScaleFactor:1,mobile:true}, sessionId);
@@ -457,9 +556,25 @@ try {
     assert.ok(await evaluate("document.querySelector('.container-list').scrollWidth <= document.querySelector('.container-list').clientWidth + 1"), 'compact container list fits the viewport');
     assert.equal(await evaluate("getComputedStyle(document.querySelector('.container-list th:nth-child(4)')).display"),'none');
     assert.ok(await evaluate("document.querySelector('.container-list a[aria-label=\"查看日志\"]').getBoundingClientRect().width >= 44"), 'mobile log shortcut stays visible and tappable');
-    assert.ok(await evaluate("document.querySelector('.container-list a[aria-label=\"进入终端\"]').getBoundingClientRect().width >= 44"), 'mobile terminal shortcut stays visible and tappable');
+    await evaluate("document.querySelector('.row-actions-toggle').click()");
+    assert.ok(await evaluate("document.querySelector('.container-list a[aria-label=\"进入终端\"]').getBoundingClientRect().width >= 44"), 'mobile terminal action is reachable');
+    assert.ok(await evaluate("[...document.querySelector('.container-row-secondary').children].every(button => button.offsetTop === 0)"), 'expanded actions share a single row');
+    await screenshot('mobile-container-actions');
+    await evaluate("document.querySelector('.container-list a[aria-label=\"进入终端\"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
+    assert.equal(await evaluate("document.activeElement.matches('.row-actions-toggle[aria-expanded=false]')"),true);
     assert.deepEqual(await visiblePorts('.container-list .container-ports span'),[]);
-    assert.deepEqual(await visiblePorts('.container-list td:nth-child(2) .container-ports-mobile span'),expectedPortMappings);
+    assert.deepEqual(await visiblePorts('.container-list .container-ports-mobile span'),[]);
+    assert.deepEqual(await evaluate(`(() => {
+      const summary = document.querySelector('.container-ports-mobile summary');
+      return [summary.textContent,summary.getAttribute('aria-label').includes('另有 3 个'),summary.getBoundingClientRect().height >= 44];
+    })()`),['8080:80 +3',true,true]);
+    await evaluate("document.querySelector('.container-ports-mobile summary').click(); renderWorkspaceBody()");
+    assert.deepEqual(await visiblePorts('.container-list td:nth-child(2) .container-ports-mobile span'),expectedPortMappings.slice(1));
+    await evaluate("document.querySelector('.container-ports-mobile summary').click()");
+    assert.ok(await evaluate(`[...document.querySelectorAll('.container-list input[type=checkbox]')].every(box => {
+      const hit = box.closest('label')?.getBoundingClientRect();
+      return hit && hit.width >= 44 && hit.height >= 44;
+    })`),'container selection has a 44px touch target');
     await screenshot('containers-mobile');
     await evaluate('nodeSnapshot = beforePortMappings; renderWorkspaceBody()');
     await evaluate("document.getElementById('sidebar-toggle').click()");
@@ -471,7 +586,7 @@ try {
     await evaluate("document.querySelector('.inventory-tile').click()");
     await until("document.querySelector('#resource-view table')");
     await send('Emulation.setDeviceMetricsOverride', {width:1440,height:900,deviceScaleFactor:1,mobile:false}, sessionId);
-    assert.equal(await evaluate("document.querySelector('#node-resources').getBoundingClientRect().top - document.querySelector('.node-context').getBoundingClientRect().bottom"),12);
+    assert.ok(await firstRowY() <= 240);
     await evaluate("var searchContainers=document.getElementById('container-search'); searchContainers.value='no-match'; searchContainers.dispatchEvent(new Event('input'))");
     assert.equal(await evaluate("document.querySelectorAll('#resource-view tbody tr').length"), 0);
     await evaluate("document.querySelector('.container-empty button').click()");
@@ -492,15 +607,14 @@ try {
     assert.equal(await evaluate("document.getElementById('reload-container-detail')?.getAttribute('aria-label')"),'刷新容器详情');
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.container-action-groups [role=group]'), group => group.getAttribute('aria-label'))"), ['运行','配置与部署']);
     assert.equal(await evaluate("getComputedStyle(document.querySelector('.container-action-groups')).display"),'flex');
-    assert.match(await evaluate("document.querySelector('.container-action-hint').textContent"),/属于 Compose 项目/);
+    assert.ok(await evaluate("[...document.querySelectorAll('.container-action-groups a')].some(link => link.textContent === '管理 Compose 项目' && link.getClientRects().length && link.pathname.includes('/compose/'))"));
+    assert.equal(await evaluate("document.querySelector('.container-removal-group')"),null);
     assert.equal(await evaluate("getComputedStyle(document.querySelector('.container-samples .snapshot-facts')).display"),'grid');
+    assert.equal(await evaluate("document.querySelector('.container-work-heading h1')?.textContent"),'test-web');
+    assert.equal(await evaluate("document.querySelector('.container-diagnostics')?.getAttribute('aria-label')"),'容器诊断');
+    const sampleMemory = await evaluate("[...document.querySelectorAll('.container-samples dt')].find(dt => dt.textContent === '内存').nextElementSibling.textContent");
+    assert.equal(sampleMemory,'1.0 MiB','a missing memory limit leaves the measured usage visible');
     await screenshot('container-detail');
-    assert.equal(await evaluate("document.querySelector('.container-extra-actions button.danger').getClientRects().length"),0);
-    await evaluate("document.querySelector('.container-extra-actions summary').click(); renderWorkspaceBody()");
-    assert.equal(await evaluate("document.querySelector('.container-extra-actions').open"),true);
-    assert.ok(await evaluate("document.querySelector('.container-extra-actions button.danger').getClientRects().length"));
-    await screenshot('container-extra-actions');
-    await evaluate("document.querySelector('.container-extra-actions summary').click()");
     const containerHash = await evaluate('location.pathname');
     assert.equal(await evaluate("document.querySelector('.container-work-heading a[href$=\"/term\"]')?.pathname"), containerHash + '/term');
     await evaluate(`
@@ -567,7 +681,11 @@ try {
     assert.equal(await evaluate("document.activeElement.id"),'container-tab-config');
     assert.equal(await evaluate("document.getElementById('container-tab-summary').getAttribute('aria-selected')"),'true');
     assert.equal(await evaluate('detailConfigurationReads'),0);
-    await evaluate("document.getElementById('container-tab-config').click()");
+    await evaluate("document.querySelector('#container-panel-summary').focus()");
+    assert.equal(await evaluate("document.querySelector('.container-tab[tabindex=\"0\"]').id"),'container-tab-summary');
+    await evaluate("document.getElementById('container-tab-config').focus()");
+    await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',text:'\r',windowsVirtualKeyCode:13},sessionId);
+    await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13},sessionId);
     assert.equal(await evaluate('location.pathname'),containerHash + '/config');
     await until("window.heldDetailSignal && document.querySelector('#container-panel-config [role=status]')");
     await evaluate("document.getElementById('container-tab-summary').click()");
@@ -586,6 +704,8 @@ try {
     }))`);
     assert.equal(await configurationRowsFit(false), true, 'long keys and values stay in their desktop columns');
     await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true},sessionId);
+    assert.ok(await evaluate("[...document.querySelectorAll('.container-tab')].every(t => t.getBoundingClientRect().height >= 44 && getComputedStyle(t).borderTopStyle === 'none' && getComputedStyle(t).backgroundColor === 'rgba(0, 0, 0, 0)') && document.querySelector('.container-tabs').scrollWidth === document.querySelector('.container-tabs').clientWidth"),'all mobile detail tabs fit with touch targets');
+    await screenshot('container-tabs-mobile');
     assert.equal(await configurationRowsFit(true), true, 'narrow layouts stack environment and label keys above their values');
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
@@ -653,11 +773,32 @@ try {
     await until("!document.getElementById('monitoring').hidden");
     assert.equal(await evaluate("document.getElementById('monitor-back').pathname"),containerHash + '/specs');
     await screenshot('container-monitoring');
+    await checkOpenSelect('#monitor-range','select-monitor-range');
     await evaluate("document.getElementById('monitor-back').click()");
     await until("document.getElementById('container-tab-specs')?.getAttribute('aria-selected') === 'true'");
     await evaluate("document.getElementById('container-tab-specs').click(); document.querySelector('#resource-view a[href*=\"/volumes/test-data\"]').click()");
-    await until("document.querySelector('.maintenance-heading h2')?.textContent === 'test-data'");
+    await until("document.querySelector('.maintenance-heading h1')?.textContent === 'test-data'");
+    assert.ok(await evaluate(`(() => {
+      const heading = document.querySelector('.maintenance-heading');
+      const refresh = heading.querySelector('#reload-container-detail');
+      return document.getElementById('node-context').hidden && refresh?.getAttribute('aria-label') === '刷新卷详情' &&
+        refresh.getClientRects().length && heading.contains(document.getElementById('resource-status'));
+    })()`),'the volume name, manual refresh and snapshot status share the detail heading');
     await screenshot('volume-detail');
+    assert.ok(await evaluate(`(() => {
+      const volumes = nodeSnapshot.overview.volumes;
+      try {
+        nodeSnapshot.overview.volumes = [];
+        renderWorkspaceBody();
+        const fallback = document.getElementById('environments-title');
+        return fallback.getClientRects().length && fallback.textContent === '卷详情' &&
+          document.getElementById('reload-container-detail').getClientRects().length &&
+          document.getElementById('resource-view').textContent.includes('未出现在当前节点快照');
+      } finally {
+        nodeSnapshot.overview.volumes = volumes;
+        renderWorkspaceBody();
+      }
+    })()`),'missing resources keep the fallback heading and manual refresh');
     assert.match(await evaluate("document.querySelector('.maintenance-related').textContent"), /test-web/);
     assert.equal(await evaluate("document.querySelector('#resource-view button.danger').disabled"),true);
     assert.match(await evaluate("document.querySelector('#resource-view .removal-blocked').textContent"), /仍有 1 个容器引用/);
@@ -689,6 +830,33 @@ try {
     `);
     await until("!document.getElementById('create-volume').hidden");
     await screenshot('volumes');
+    for (const width of [390,1440]) {
+      await send('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width === 390},sessionId);
+      assert.ok(await evaluate(`(() => {
+        const search = document.getElementById('inventory-search').getBoundingClientRect();
+        const toolbar = document.getElementById('resource-panel-toolbar').getBoundingClientRect();
+        const header = document.querySelector('[data-inventory] th');
+        const textLeft = header.getBoundingClientRect().left + parseFloat(getComputedStyle(header).paddingLeft);
+        return Math.abs(search.left - textLeft) <= 2 && toolbar.right <= innerWidth;
+      })()`),'volume toolbar and table share a left edge at width ' + width);
+      await evaluate("document.getElementById('create-volume').focus()");
+      await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9},sessionId);
+      await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Tab',code:'Tab',windowsVirtualKeyCode:9},sessionId);
+      assert.ok(await evaluate("document.activeElement.matches('[data-list-key=\"test-data\"]:focus-visible')"));
+      const linkFocus = await evaluate("(() => { const link = document.activeElement; const style = getComputedStyle(link); return [style.outlineStyle,style.textDecorationLine,getComputedStyle(link.closest('tr')).backgroundColor]; })()");
+      assert.deepEqual(linkFocus.slice(0,2),['none','none'],'plain resource name at width ' + width);
+      assert.notEqual(linkFocus[2],'rgba(0, 0, 0, 0)','keyboard focus highlights the resource row');
+      if (width === 390) {
+        assert.ok(await evaluate("document.querySelector('[data-inventory]').scrollWidth <= document.querySelector('[data-inventory]').clientWidth"));
+        await screenshot('volumes-mobile');
+      }
+    }
+    await evaluate("var inventorySearch=document.getElementById('inventory-search'); inventorySearch.value='test-da'; inventorySearch.dispatchEvent(new Event('input')); document.querySelector('[data-list-key=\"test-data\"]').click()");
+    await until("document.querySelector('.maintenance-heading h1')?.textContent === 'test-data'");
+    await evaluate("document.querySelector('#resource-view .resource-back').click()");
+    await until("document.activeElement.dataset.listKey === 'test-data' && inventorySearch.value === 'test-da'");
+    await evaluate("inventorySearch.value='no-matching-volume'; inventorySearch.dispatchEvent(new Event('input')); document.querySelector('#resource-view .container-empty button').click()");
+    assert.ok(await evaluate("inventorySearch.value === '' && document.activeElement === inventorySearch"));
     await evaluate(`document.getElementById('create-volume').click();
       var volumeForm = document.querySelector('#management-content form');
       volumeForm.elements.name.value='new-volume';
@@ -712,7 +880,7 @@ try {
     await evaluate("history.pushState(null, '', " + JSON.stringify(containerHash) + "); dispatchEvent(new PopStateEvent('popstate'))");
     await until("document.getElementById('container-heading')?.textContent === 'test-web'");
     await evaluate("document.getElementById('container-tab-specs').click(); document.querySelector('#resource-view a[href*=\"/networks/\"]').click()");
-    await until("document.querySelector('.maintenance-heading h2')?.textContent === 'test-net'");
+    await until("document.querySelector('.maintenance-heading h1')?.textContent === 'test-net'");
     await screenshot('network-detail');
     assert.match(await evaluate("document.querySelector('.maintenance-related').textContent"), /test-web/);
     assert.equal(await evaluate("document.querySelector('#resource-view button.danger').disabled"),true);
@@ -802,7 +970,7 @@ try {
     assert.match(await evaluate("deleteTestList.textContent"), /未使用/);
     assert.match(await evaluate("deleteTestList.textContent"), /使用状态未知/);
     assert.deepEqual(await evaluate("[...deleteTestList.querySelectorAll('button.danger')].map(button=>button.disabled)"),[true,false,true]);
-    await evaluate("deleteTestList.querySelectorAll('button.danger')[1].click()");
+    await evaluate("[...document.querySelectorAll('#resource-view tbody tr')].find(row=>row.textContent.includes('unused:v1')).querySelector('button.danger').click()");
     assert.equal(await evaluate("imageCalls.some(item=>item.action==='image.delete')"),false,'opening confirmation must not delete');
     assert.match(await evaluate("document.getElementById('management-title').textContent"),/删除.*unused:v1/);
     await evaluate("[...document.querySelectorAll('#management-content button')].find(button=>button.textContent==='确认删除').click()");
@@ -812,6 +980,7 @@ try {
     });
     assert.equal(await evaluate("document.getElementById('resource-view').textContent.includes('unused:v1')"),false);
     assert.equal(await evaluate('nodeSnapshot.overview.image_count'),1);
+    await until("!document.getElementById('management-dialog').open && document.activeElement.matches('#resource-view [data-list-key]')");
     await until("imageRefreshReads >= 2 && !document.getElementById('resource-view').textContent.includes('unused:v1')");
     await evaluate("document.getElementById('management-dialog').close();deleteTestList.remove();document.getElementById('pull-image').click()");
     await evaluate(`
@@ -836,7 +1005,7 @@ try {
     });
     await evaluate("document.getElementById('management-dialog').close()");
     await evaluate("document.querySelector('#resource-view tbody a').click()");
-    await until("document.querySelector('.maintenance-heading h2')?.textContent === 'test-app:v1'");
+    await until("document.querySelector('.maintenance-heading h1')?.textContent === 'test-app:v1'");
     assert.equal(await evaluate("document.getElementById('pull-image').getClientRects().length"),0,'image detail has no pull action');
     await until("document.querySelector('.image-tag-editor select[name=host] option[value=\"registry.example.test\"]')");
     await evaluate(`
@@ -954,7 +1123,7 @@ try {
     assert.equal(await evaluate("document.querySelector('#maintenance-page textarea')"),null);
     assert.match(await evaluate("document.querySelector('#maintenance-page').textContent"),/当前运行配置.*test-app:v1/s);
     await evaluate("document.getElementById('maintenance-back').click()");
-    await until("document.querySelector('.maintenance-heading h2')?.textContent === 'test-stack'");
+    await until("document.querySelector('.maintenance-heading h1')?.textContent === 'test-stack'");
     assert.match(await evaluate("document.querySelector('.maintenance-related').textContent"),/test-web/);
     assert.match(await evaluate("document.querySelector('.maintenance-heading').textContent"),/源文件项目/);
     await evaluate("[...document.querySelectorAll('.maintenance-actions button')].find(b=>b.textContent==='删除项目').click()");
@@ -1001,6 +1170,7 @@ try {
     `);
     await until("document.getElementById('maintenance-status').textContent.includes('校验失败')");
     assert.equal(await evaluate("createComposeForm.elements.compose.value"),yamlDraft);
+    assert.equal(await evaluate("!dispatchEvent(new Event('beforeunload',{cancelable:true}))"),true,'failed Compose creation retains leave protection');
     await evaluate("createComposeForm.requestSubmit()");
     await until("document.getElementById('maintenance-status').textContent.includes('等待节点')");
     assert.equal(await evaluate("createComposeForm.elements.name.disabled"),true);
@@ -1030,7 +1200,7 @@ try {
     await evaluate("window.fetch = beforeProjectRemove");
     await until(projectRow);
     await evaluate(projectRow + ".click()");
-    await until("document.querySelector('.maintenance-heading h2')?.textContent === 'test-stack'");
+    await until("document.querySelector('.maintenance-heading h1')?.textContent === 'test-stack'");
     assert.equal(await evaluate("document.querySelector('.maintenance-actions a[href$=\"/redeploy\"]')"),null);
     await evaluate(`
       window.composeSourceFetch = window.fetch;
@@ -1055,6 +1225,44 @@ try {
     assert.deepEqual(await evaluate("Array.from(document.querySelector('select[name=source-file]').options).map(o=>o.value)"), ['compose.yaml','compose.override.yaml']);
     assert.match(await evaluate("document.querySelector('textarea[name=compose]').value"), /^# original comment/);
     await screenshot('compose-source');
+    const unloadBlocked = "!dispatchEvent(new Event('beforeunload',{cancelable:true}))";
+    await evaluate(`
+      window.originalConfirm = window.confirm;
+      window.leavePrompts = 0;
+      window.confirm = () => { leavePrompts++; return false; };
+      var sourceForm = document.querySelector('#maintenance-page form');
+      var sourceEditorPath = location.pathname;
+      sourceForm.elements.compose.value += '# draft';
+      sourceForm.elements.compose.dispatchEvent(new Event('input'));
+      document.getElementById('maintenance-back').click();
+      document.querySelector('#console-nav [data-view=environments]').click();
+    `);
+    assert.deepEqual(await evaluate('[leavePrompts,location.pathname === sourceEditorPath,sourceForm.isConnected]'),[2,true,true]);
+    assert.equal(await evaluate(unloadBlocked),true);
+    await evaluate('history.back()');
+    await until('leavePrompts === 3 && location.pathname === sourceEditorPath');
+    assert.equal(await evaluate("sourceForm.elements.compose.value.endsWith('# draft')"),true);
+    await evaluate("[...sourceForm.querySelectorAll('button')].find(b=>b.textContent==='恢复文件内容').click()");
+    assert.equal(await evaluate(unloadBlocked),false);
+    await evaluate("document.getElementById('maintenance-back').click()");
+    await until('location.pathname !== sourceEditorPath');
+    await evaluate('history.back()');
+    await until("location.pathname === sourceEditorPath && document.querySelector('select[name=source-file]')");
+    await evaluate(`
+      sourceForm = document.querySelector('#maintenance-page form');
+      sourceForm.elements.compose.value += '# forward draft';
+      sourceForm.elements.compose.dispatchEvent(new Event('input'));
+      history.forward();
+    `);
+    await until('leavePrompts === 4 && location.pathname === sourceEditorPath');
+    assert.equal(await evaluate("sourceForm.isConnected && sourceForm.elements.compose.value.endsWith('# forward draft')"),true);
+    await evaluate(`
+      window.confirm = () => { leavePrompts++; return true; };
+      history.forward();
+    `);
+    await until('leavePrompts === 5 && location.pathname !== sourceEditorPath');
+    await evaluate('window.confirm = originalConfirm; history.back()');
+    await until("location.pathname === sourceEditorPath && document.querySelector('select[name=source-file]')");
     await evaluate(`
       var sourceForm = document.querySelector('#maintenance-page form');
       sourceForm.elements['source-file'].value = 'compose.override.yaml';
@@ -1067,6 +1275,7 @@ try {
     assert.equal(await evaluate("sourceCommand.compose_source.revision"), 'a'.repeat(64));
     await evaluate("[...document.querySelectorAll('.compose-preview button')].find(button=>button.textContent==='保存到源文件').click()");
     await until("document.getElementById('maintenance-status').textContent.includes('源文件已保存')");
+    assert.equal(await evaluate(unloadBlocked),false,'saving the YAML clears the leave guard');
     assert.equal(await evaluate("sourceCommand.compose_source.path === 'compose.override.yaml' && !sourceForm.elements['source-file'].disabled"), true);
     await evaluate(`
       window.singleCompose = 'services: {web: {image: "busybox:latest", ports: ["8080:80"], volumes: ["data:/data"]}}\\nvolumes: {data: {external: true}}';
@@ -1129,8 +1338,12 @@ try {
       })()`), true, 'the collapsed filter shows the current status marker');
     }
     await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true},sessionId);
-    assert.equal(await evaluate(`document.getElementById('container-filters').getBoundingClientRect().top >=
-      document.getElementById('create-container').getBoundingClientRect().bottom`), true, 'mobile filters sit below the list action');
+    assert.ok(await evaluate(`(() => {
+      const filters = document.getElementById('container-filters').getBoundingClientRect();
+      const create = document.getElementById('create-container').getBoundingClientRect();
+      return filters.right <= create.left && Math.abs(filters.top - create.top) <= 2;
+    })()`), 'mobile filters and create action share a row');
+    await checkOpenSelect('#container-state-filter','select-filter-mobile');
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
     await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
     await evaluate(`
@@ -1260,6 +1473,7 @@ try {
     `);
     assert.equal(await evaluate("document.querySelector('#maintenance-page form') === replacementForm"), true, 'refresh keeps the draft form');
     await screenshot('container-edit');
+    await checkOpenSelect('[data-edit-group=networks] select[data-field=network]','select-network-editor');
     const secondMountCaption = "document.querySelector('[data-edit-group=volumes] .editor-row + .editor-row label:has([data-field=destination]) .editor-field-caption')";
     assert.equal(await evaluate(secondMountCaption + ".getClientRects().length"),0);
     assert.equal(await evaluate("document.querySelector('[data-edit-group=networks] select[data-field=network]').getAttribute('aria-label')"),'节点网络');
@@ -1280,9 +1494,14 @@ try {
     await evaluate("Array.from(document.querySelectorAll('.editor-nav button')).find(button => button.textContent === '环境变量').click()");
     assert.equal(await evaluate(`(() => {
       const nav = document.querySelector('.editor-nav').getBoundingClientRect();
-      return document.activeElement.textContent === '环境变量' && nav.top >= 0 &&
+      const current = document.querySelector('.editor-nav [aria-current=location]');
+      const mark = getComputedStyle(current,'::before');
+      const box = current.getBoundingClientRect();
+      return box.left >= nav.left - 1 && box.right <= nav.right + 1 && parseFloat(mark.width) > parseFloat(mark.height) &&
+        document.activeElement.textContent === '环境变量' && nav.top >= 0 &&
         nav.bottom <= innerHeight && document.activeElement.getBoundingClientRect().top >= nav.bottom;
-    })()`), true, 'sticky navigation leaves the destination visible');
+    })()`), true, 'sticky navigation shows the active section and leaves the destination visible');
+    await screenshot('editor-section-nav-mobile');
     assert.equal(await evaluate(`(() => {
       const row = document.querySelector('[data-edit-group=environment] .editor-row');
       return row.querySelector('.editor-remove-row').getBoundingClientRect().left >= row.querySelector('label').getBoundingClientRect().right;
@@ -1342,6 +1561,7 @@ try {
     assert.deepEqual(savedCompose.services.web.command, ['nginx','-g','daemon off;']);
     assert.deepEqual(savedCompose.services.db.environment, {KEEP:'current',REMOVE:'retire'});
     assert.equal(await evaluate("document.querySelector('textarea[name=saved-compose]').readOnly"), true);
+    assert.equal(await evaluate(unloadBlocked),false,'opening a managed Compose editor leaves navigation available');
     await evaluate(`
       var editor = document.querySelector('#maintenance-page form');
       editor.elements.restart.value = 'always';
@@ -1374,6 +1594,7 @@ try {
     assert.deepEqual(await evaluate("JSON.parse(maintainedBody.compose).services.db.networks"), ['backend']);
     await evaluate("document.querySelector('.compose-preview button').click()");
     await until('managedApplies === 1');
+    assert.equal(await evaluate(unloadBlocked),true,'service edits remain protected until deployment is accepted');
     assert.equal(await evaluate("editor.elements.service.disabled && editor.querySelector('button[type=submit]').disabled"), true);
     await evaluate(`finishManagedApply(new Response('temporary apply error',{status:503}))`);
     await until("!editor.elements.service.disabled && document.getElementById('maintenance-status').textContent.includes('temporary apply error')");
@@ -1389,9 +1610,16 @@ try {
         result.overview.compose_projects.push({name:managedStack,services:['web']});
         return Response.json(result);
       };
-      history.pushState(null, '', '/node/%40local/compose/' + managedStack + '/edit'); dispatchEvent(new PopStateEvent('popstate'));
+      window.confirm = () => { window.confirmedManagedLeave = true; return true; };
+      try {
+        history.pushState(null, '', '/node/%40local/compose/' + managedStack + '/edit');
+        dispatchEvent(new PopStateEvent('popstate'));
+      } finally {
+        window.confirm = originalConfirm;
+      }
     `);
     await until("document.getElementById('maintenance-status').textContent.includes('temporary source error')");
+    assert.equal(await evaluate('window.confirmedManagedLeave'),true,'leaving a pending deployment requires confirmation');
     await evaluate("finishManagedApply(Response.json({id:'old-deployment'}))");
     assert.equal(await evaluate("document.querySelector('#maintenance-page .compose-preview')"), null);
     assert.equal(await evaluate("document.querySelector('#maintenance-results button')?.textContent"), '重试读取配置');
@@ -1500,7 +1728,7 @@ try {
     const containerPath = '/node/%40local/containers/' + 'a'.repeat(64);
     assert.equal(await evaluate('firstLogLink?.pathname'), containerPath + '/logs');
     await until(`location.pathname === '${containerPath}/logs' && !document.getElementById('container-logs-page').hidden`);
-    assert.equal(await evaluate("document.querySelector('#container-logs-page').getBoundingClientRect().top - document.querySelector('.node-context').getBoundingClientRect().bottom"),12);
+    assert.equal(await evaluate("document.querySelector('#container-logs-page').getBoundingClientRect().top - document.querySelector('.node-context').getBoundingClientRect().bottom"),10);
     assert.equal(await evaluate("document.getElementById('management-dialog').open"), false);
     assert.equal(await evaluate("document.getElementById('node-resources').hidden"), true);
     assert.equal(await evaluate("document.activeElement.id"), 'container-logs-title');
@@ -1554,7 +1782,7 @@ try {
       assert.deepEqual(elevation.slice(0, 2), ['0px', '0px']);
       assert.notEqual(elevation[2], 'none');
       assert.notEqual(elevation[3], 'none');
-      assert.equal(elevation[4], 'dark');
+      assert.equal(elevation[4], 'light');
       await press('Escape', 'Escape', 27);
       await until('!' + logTail + '.matches(":open")');
       assert.equal(await evaluate(logTail + '.value'), '200');
@@ -1693,7 +1921,11 @@ try {
     await until("document.getElementById('resource-view').textContent.includes('older-stack')");
     assert.match(await evaluate("document.querySelector('.operation-history-footer').textContent"),/第 2 页/);
     assert.equal(await evaluate("document.querySelector('.operation-history-footer button:last-child').disabled"),true);
-    await evaluate("document.querySelector('.operation-history-footer button:first-child').click()");
+    await evaluate("document.querySelector('#resource-view td a').click()");
+    await until("document.querySelector('.operation-history-detail h3')");
+    await evaluate("document.querySelector('.operation-history-toolbar a').click()");
+    await until("document.activeElement.dataset.listKey === 'b'.repeat(32) && document.querySelector('.operation-history-footer').textContent.includes('第 2 页')");
+    await evaluate("historyReads=0; document.querySelector('.operation-history-footer button:first-child').click()");
     await until("document.getElementById('resource-view').textContent.includes('test-stack')");
     await evaluate("document.querySelector('#resource-view td a').click()");
     await until("document.getElementById('resource-view').textContent.includes('节点正在执行')");
@@ -1715,14 +1947,25 @@ try {
     await evaluate('window.fetch = historyFetch');
     assert.equal(await evaluate(`document.getElementById('create-target').disabled`), false);
     assert.equal(await evaluate(`document.getElementById('onboarding').hidden`), true, 'local is available before creating any application target');
-    await openView('environments');
     await evaluate("document.getElementById('account-toggle').click()");
+    await until("location.pathname === '/account' && !document.querySelector('[data-console-view=account]').hidden");
+    assert.equal(await evaluate("document.querySelectorAll('[data-console-view]:not([hidden])').length"), 1);
+    await evaluate('location.reload()');
+    await until("location.pathname === '/account' && document.getElementById('password-form')?.elements.username.value === 'admin'");
+    assert.equal(await evaluate("document.getElementById('account-return').pathname"), '/node/test-worker/volumes');
+    await evaluate("document.getElementById('password-form').elements.current.value = 'discard'; document.getElementById('account-return').click()");
+    await until("location.pathname === '/node/test-worker/volumes'");
+    await evaluate("document.getElementById('account-toggle').click()");
+    assert.equal(await evaluate("document.getElementById('password-form').elements.current.value"), '');
     await screenshot('account-settings');
     await evaluate(`var f=document.getElementById('password-form'); f.elements.username.value='renamed'; f.elements.current.value='initial password'; f.elements.replacement.value='changed password'; f.elements.confirmation.value='changed password'; f.requestSubmit()`);
-    await until(`!document.getElementById('login-panel').hidden && document.getElementById('notice').textContent.includes('账户已更新')`);
+    await until(`!document.getElementById('login-panel').hidden && document.getElementById('login-feedback').textContent.includes('账户已更新')`);
     await evaluate(`location.reload()`);
     await until(`document.getElementById('login-panel') && !document.getElementById('login-panel').hidden`);
     await screenshot('login');
+    await evaluate(`var f=document.getElementById('login-form'); f.elements.username.value='renamed'; f.elements.password.value='incorrect password'; f.requestSubmit()`);
+    await until("document.querySelector('#login-form #login-feedback[role=alert]')?.textContent.includes('登录失败')");
+    assert.equal(await evaluate("document.getElementById('notice').textContent"), '');
     assert.equal(await evaluate(`document.getElementById('setup-panel').hidden`), true);
     await evaluate(`var f=document.getElementById('login-form'); f.elements.username.value='renamed'; f.elements.password.value='changed password'; f.requestSubmit()`);
     await until(`!document.getElementById('console').hidden`);
@@ -1736,6 +1979,10 @@ try {
     await until(`!document.getElementById('onboarding').hidden && !document.getElementById('target-form').querySelector('button[type=submit]').disabled`);
     assert.equal(await evaluate(`document.getElementById('onboarding').previousElementSibling.contains(document.getElementById('create-target'))`), true);
     assert.equal(await evaluate(`document.getElementById('execution-mode').value`), 'local');
+    assert.ok(await evaluate("['project-picker','create-target','empty-projects'].every(id => !document.getElementById(id).getClientRects().length)"));
+    await evaluate("document.getElementById('cancel-target').click()");
+    assert.ok(await evaluate("document.activeElement.id === 'create-target' && document.getElementById('project-picker').hidden"));
+    await evaluate("document.getElementById('create-target').click()");
     await screenshot('deployment-target');
     await evaluate(`var f=document.getElementById('target-form'); f.elements.project.value='my-app'; f.elements.target.value='my-production'; f.requestSubmit()`);
     await until(`document.getElementById('target').value === 'my-production' && document.getElementById('notice').textContent.includes('本机部署目标已创建')`);
@@ -1797,15 +2044,34 @@ try {
     await until("location.pathname === '/settings/compose-templates' && document.querySelector('#settings-tabs [aria-current=page]')?.textContent === 'Compose 模板'");
     assert.equal(await evaluate("document.getElementById('workspace-section').textContent"), '系统设置');
     await until(`document.getElementById('settings-list').textContent.includes('创建模板')`);
-    await evaluate(`document.getElementById('settings-list').querySelector('button').click(); var t=document.querySelector('#management-content form'); t.elements.name.value='基础模板'; t.elements.compose.value='services: {web: {image: "busybox@sha256:'+ 'a'.repeat(64) + '"}}'; t.requestSubmit()`);
+    await evaluate("document.getElementById('settings-list').querySelector('button').click()");
+    await until("location.pathname.endsWith('/compose-templates/new') && !document.getElementById('management-dialog').open && document.querySelector('#settings-list form')");
+    await screenshot('settings-template-editor');
+    await evaluate("document.querySelector('#settings-list .resource-back').click()");
+    await until("document.getElementById('settings-list').textContent.includes('创建模板')");
+    await evaluate(`document.getElementById('settings-list').querySelector('button').click(); var t=document.querySelector('#settings-list form'); t.elements.name.value='基础模板'; t.elements.compose.value='services: {web: {image: "busybox@sha256:'+ 'a'.repeat(64) + '"}}'; t.requestSubmit()`);
     await until(`!document.getElementById('management-dialog').open && document.getElementById('settings-list').textContent.includes('基础模板')`);
     assert.equal(await evaluate("document.querySelector('#settings-list .settings-number').textContent"), '1');
     await screenshot('settings-templates');
     await evaluate(`document.querySelector('#settings-list tbody button').click(); [...document.querySelectorAll('#management-content button')].find(b=>b.textContent==='部署此版本').click()`);
-    await until(`document.querySelector('#management-content form [name=target]').value==='my-production' && document.getElementById('management-content').textContent.includes('目标节点：本机 Docker')`);
+    const templateReady = "document.querySelector('#settings-list form [name=target]')?.value==='my-production' && document.getElementById('settings-list').textContent.includes('目标节点：本机 Docker')";
+    await until(templateReady);
+    assert.equal(await evaluate("location.pathname.endsWith('/versions/1/deploy') && !document.getElementById('management-dialog').open"),true);
+    const templateDeployURL = await evaluate('location.pathname');
+    assert.equal(await evaluate("fetch(location.pathname).then(r=>r.ok && r.headers.get('content-type').includes('text/html'))"),true);
+    await evaluate('history.back()');
+    await until("location.pathname === '/settings/compose-templates' && document.querySelector('#settings-list tbody button')");
+    await evaluate('history.forward()');
+    await until(templateReady);
+    assert.equal(await evaluate('location.pathname'),templateDeployURL);
     await evaluate(`document.getElementById('template-preview').click()`);
-    await until(`document.getElementById('management-status').textContent.includes('校验通过') && document.getElementById('management-output').textContent.includes('busybox')`);
-    await evaluate(`document.querySelector('#management-content form').requestSubmit()`);
+    await until(`document.querySelector('#settings-list [role=status]').textContent.includes('校验通过') && document.querySelector('#settings-list pre').textContent.includes('busybox')`);
+    await screenshot('settings-template-deploy');
+    await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true},sessionId);
+    assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth && document.querySelector('#settings-list pre').getBoundingClientRect().bottom <= document.querySelector('#settings-list button[type=submit]').getBoundingClientRect().top"));
+    await screenshot('settings-template-deploy-mobile');
+    await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
+    await evaluate(`document.querySelector('#settings-list form').requestSubmit()`);
     await until(`!document.getElementById('management-dialog').open && document.getElementById('notice').textContent.includes('部署申请已受理')`);
     await evaluate("document.querySelector('#settings-tabs a[href=\"/settings/users\"]').click()");
     await until("location.pathname === '/settings/users' && document.querySelector('#settings-list tbody')?.textContent.includes('renamed')");
@@ -1820,13 +2086,28 @@ try {
     await evaluate(`var u=document.querySelector('#settings-list form'); u.elements.current.value='changed password'; u.elements.replacement.value='replacement operator password'; u.elements.confirmation.value='incorrect confirmation'; u.requestSubmit()`);
     await until("document.querySelector('#settings-list [role=status]')?.textContent.includes('两次密码')");
     await evaluate(`u.elements.confirmation.value='replacement operator password'; u.requestSubmit()`);
-    await until("document.getElementById('notice').textContent.includes('密码已重置') && document.querySelector('#settings-list tbody')?.textContent.includes('test-operator')");
+    await until("document.getElementById('settings-save-status')?.textContent.includes('密码已重置') && document.querySelector('#settings-list tbody')?.textContent.includes('test-operator')");
     await send('Emulation.setDeviceMetricsOverride', {width:390,height:844,deviceScaleFactor:1,mobile:true}, sessionId);
     assert.ok(await evaluate(`(() => {
       const panel = document.querySelector('#settings-list .settings-table');
       const action = panel.querySelector('tbody td:last-child button').getBoundingClientRect();
       return panel.scrollWidth <= panel.clientWidth && action.right <= panel.getBoundingClientRect().right && action.height >= 44;
     })()`), 'user list fits a mobile viewport with touch-sized row actions');
+    assert.equal(await evaluate("document.getElementById('settings-container-return').hidden"),true);
+    assert.equal(await evaluate("document.getElementById('settings-current').textContent"),'用户管理');
+    await screenshot('settings-mobile');
+    await evaluate("document.getElementById('settings-menu-toggle').click()");
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.settings-group h2')].filter(h => h.getClientRects().length).map(h => h.textContent)"),['共享资源','部署自动化','平台管理']);
+    assert.ok(await evaluate("[...document.querySelectorAll('.settings-group a')].every(a => a.getBoundingClientRect().height >= 44)"));
+    assert.ok(await evaluate(`(() => {
+      const current = document.querySelector('#settings-tabs [aria-current=page]');
+      const mark = getComputedStyle(current,'::before');
+      return getComputedStyle(current).backgroundColor === 'rgba(0, 0, 0, 0)' && parseFloat(mark.height) > parseFloat(mark.width);
+    })()`),'the active settings section has a vertical navigation marker');
+    await screenshot('settings-mobile-menu');
+    await evaluate("document.querySelector('#settings-tabs a[href$=webhooks]').click()");
+    await until("document.getElementById('settings-current').textContent === 'Webhook 管理' && !document.getElementById('settings-groups').getClientRects().length");
+
     await send('Emulation.setDeviceMetricsOverride', {width:1440,height:900,deviceScaleFactor:1,mobile:false}, sessionId);
     await evaluate(`history.pushState(null, '', '/node/%40local/containers/' + 'c'.repeat(64)); dispatchEvent(new PopStateEvent('popstate'))`);
     await until(`[...document.querySelectorAll('#resource-view button')].some(b=>b.textContent==='配置 Webhook')`);
@@ -1838,6 +2119,7 @@ try {
     await until("document.querySelector('#webhook-create-form [name=registry_id] option:nth-child(2)')?.textContent.includes('测试仓库')");
     await evaluate(`w.elements.registry_id.selectedIndex=1; w.requestSubmit();`);
     await until("document.getElementById('webhook-credential')");
+    assert.equal(await evaluate("document.getElementById('settings-container-return').pathname"), '/node/%40local/containers/' + 'c'.repeat(64));
     const hookURL = await evaluate("document.getElementById('webhook-url').value");
     const hookToken = await evaluate("document.getElementById('webhook-token').value");
     assert.match(hookURL, /\/api\/v1\/webhooks\/containers\/hook-[A-Z2-7]+$/);
@@ -1856,8 +2138,35 @@ try {
     assert.equal((await evaluate("document.querySelector('#settings-list tbody').textContent")).includes(hookToken), false);
     await evaluate(`history.pushState(null, '', '/node/%40local/containers/' + 'c'.repeat(64)); dispatchEvent(new PopStateEvent('popstate'))`);
     await until("document.querySelector('#configure-container-ci')");
+    assert.ok(await evaluate("document.querySelector('#configure-container-ci').getClientRects().length"));
+    assert.ok(await evaluate("[...document.querySelectorAll('.container-action-group button')].some(b => b.textContent === '配置 Webhook' && b.getClientRects().length)"));
+    assert.ok(await evaluate("document.querySelector('.container-removal-group button').getClientRects().length"));
+    const toolbar = await evaluate(`(() => {
+      const actions = [...document.querySelectorAll('.container-action-panel :is(button,a)')];
+      const glyph = label => actions.find(el => el.textContent === label)?.querySelector('path')?.getAttribute('d');
+      return {primary:actions.filter(el => el.matches('.primary')).map(el => el.textContent),
+        icons:actions.every(el => el.querySelector('svg') && el.textContent.trim()),
+        bounded:actions.every(el => {
+          const style = getComputedStyle(el);
+          return parseFloat(style.borderTopWidth) > 0 && style.borderTopColor !== 'rgba(0, 0, 0, 0)' &&
+            style.backgroundColor !== 'rgba(0, 0, 0, 0)';
+        }),
+        distinct:glyph('重启') !== glyph('重新部署'),
+        copy:document.querySelector('.id-copy button')?.getAttribute('aria-label')};
+    })()`);
+    assert.deepEqual(toolbar,{primary:['编辑配置'],icons:true,bounded:true,distinct:true,copy:'复制 ID'});
+    await screenshot('standalone-container-actions');
+    await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true},sessionId);
+    assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.container-action-panel :is(button,a)')].every(el => el.getBoundingClientRect().height >= 44)"),'compact detail fits mobile with tappable actions');
+    await screenshot('standalone-container-actions-mobile');
+    await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
     await evaluate("document.querySelector('#configure-container-ci').click()");
-    await until("location.pathname === '/settings/ci' && document.querySelector('#ci-target-form [name=node]')?.value === '@local'");
+    await until("location.pathname === '/settings/ci/containers/%40local/1/edge-proxy' && document.querySelector('#ci-target-form [name=node]')?.value === '@local'");
+    assert.equal(await evaluate("document.getElementById('settings-container-return').hidden"),false);
+    await evaluate("document.getElementById('settings-container-return').click()");
+    await until("document.getElementById('container-heading')?.textContent === 'edge-proxy'");
+    await evaluate("document.querySelector('#configure-container-ci').click()");
+    await until("document.querySelector('#ci-target-form [name=node]')?.value === '@local'");
     assert.equal(await evaluate("document.getElementById('ci-target-form').elements.container.value"),'edge-proxy');
     await evaluate(`var ciTarget=document.getElementById('ci-target-form'); ciTarget.elements.project.value='my-app'; ciTarget.elements.target.value='edge-ci'; ciTarget.elements.repository.value='nginx:latest'; ciTarget.requestSubmit()`);
     await until("document.getElementById('ci-token-form')");
@@ -1899,6 +2208,13 @@ try {
     assert.equal(await evaluate("document.querySelector('#ci-target-form,#ci-token')"),null,'opening the bound container shows its existing target without revealing the token');
     await evaluate("[...document.querySelectorAll('#settings-list button')].find(b=>b.textContent==='编辑部署环境').click()");
     await until("document.querySelector('#ci-target-form select[name=node] option[value=test-worker]') && !document.querySelector('#ci-target-form button[type=submit]').disabled");
+    assert.equal(await evaluate("location.pathname"),'/settings/ci/apps/my-app/environments/edge-ci/edit');
+    await evaluate('location.reload()');
+    await until("document.querySelector('#ci-target-form select[name=node] option[value=test-worker]') && !document.querySelector('#ci-target-form button[type=submit]').disabled");
+    await evaluate('history.back()');
+    await until("location.pathname === '/settings/ci/apps/my-app/environments/edge-ci' && document.getElementById('ci-token-form')");
+    await evaluate('history.forward()');
+    await until("document.querySelector('#ci-target-form select[name=node] option[value=test-worker]') && !document.querySelector('#ci-target-form button[type=submit]').disabled");
     await evaluate(`var editBindingForm = document.getElementById('ci-target-form');
       editBindingForm.elements.node.value='test-worker';
       editBindingForm.elements.node.dispatchEvent(new Event('change'));
@@ -1917,10 +2233,13 @@ try {
     await until("document.querySelector('#management-content select[name=id] option[value=gitea-edge]')");
     await evaluate("var grantForm=document.querySelector('#management-content form');grantForm.elements.id.value='gitea-edge';grantForm.requestSubmit()");
     await until("!document.getElementById('management-dialog').open && [...document.querySelectorAll('#settings-list tr')].some(r=>r.textContent.includes('gitea-edge') && r.textContent.includes('解除本环境授权'))");
-    await evaluate("listCITargets()");
+    await evaluate("document.querySelector('#settings-tabs a[href=\"/settings/ci\"]').click()");
     await until("document.querySelector('#settings-list tbody')?.textContent.includes('my-app')");
     assert.equal(await evaluate("[...document.querySelectorAll('#settings-list tbody tr')].filter(row=>row.firstElementChild.textContent==='my-app').length"),1,'application groups all its environments');
     await evaluate("[...document.querySelectorAll('#settings-list tbody tr')].find(row=>row.firstElementChild.textContent==='my-app').querySelector('button').click()");
+    await until("location.pathname === '/settings/ci/apps/my-app' && document.querySelector('#settings-list tbody')?.textContent.includes('edge-ci')");
+    await evaluate('location.reload()');
+    await until("document.querySelector('#settings-list tbody')?.textContent.includes('edge-ci')");
     assert.match(await evaluate("document.getElementById('settings-list').textContent"),/my-production/);
     assert.match(await evaluate("document.getElementById('settings-list').textContent"),/edge-ci/);
     await evaluate("[...document.querySelectorAll('#settings-list button')].find(button=>button.textContent.includes('添加部署环境')).click()");
@@ -1946,6 +2265,7 @@ try {
       document.querySelector('select[name=ci_provider]').dispatchEvent(new Event('change'));
     `);
     assert.match(await evaluate("document.getElementById('ci-gitea-setup').value"),/^# 设置 MOORI_URL/);
+    await checkOpenSelect('select[name=ci_provider]','select-ci-provider');
     assert.equal(await evaluate("document.getElementById('ci-gitea-setup').value.includes('secrets.MOORI_TOKEN')"),false);
     await evaluate(`var composeToken=document.getElementById('ci-token-form');composeToken.closest('details').open=true;composeToken.elements.id.value='compose-pipeline';composeToken.requestSubmit()`);
     await until("document.querySelector('#ci-token')?.value.startsWith('moori_ci_')");
@@ -1969,7 +2289,7 @@ try {
     await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true},sessionId);
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'),true,'CI onboarding and release records fit a narrow viewport');
     await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
-    await evaluate("listCITargets()");
+    await evaluate("document.querySelector('#settings-tabs a[href=\"/settings/ci\"]').click()");
     await until("document.querySelector('#settings-list tbody')?.textContent.includes('my-app') && !document.getElementById('ci-token')");
     await evaluate("document.querySelector('#settings-tabs a[href=\"/settings/ci-tokens\"]').click()");
     await until("document.querySelector('#settings-list tbody')?.textContent.includes('compose-pipeline')");
@@ -1985,6 +2305,7 @@ try {
     await evaluate("document.querySelector('#settings-tabs a[href=\"/settings/ci\"]').click()");
     await until("document.querySelector('#settings-list tbody')?.textContent.includes('second-app')");
     await evaluate("[...document.querySelectorAll('#settings-list tbody tr')].find(r=>r.cells[0].textContent==='second-app').querySelector('button').click()");
+    await until("location.pathname === '/settings/ci/apps/second-app' && document.querySelector('#settings-list tbody')?.textContent.includes('remote-ci')");
     await evaluate("[...document.querySelectorAll('#settings-list tbody button')].find(b=>b.textContent==='删除接入').click()");
     await until("document.getElementById('management-title').textContent.includes('remote-ci')");
     await evaluate("[...document.querySelectorAll('#management-content button')].find(b=>b.textContent==='确认删除接入').click()");
@@ -2043,8 +2364,21 @@ try {
     assert.match(issuedToken, /^moori1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/);
     assert.deepEqual(await evaluate(`fetch('/api/v1/projects/my-app/targets').then(r=>r.json()).then(page=>page.items.map(item=>[item.id,item.state || 'compose']))`),[['compose-ci','compose'],['edge-ci','container'],['my-production','compose']]);
     // Inspect generated download data without persisting a test credential.
-    await evaluate(`var blobs=[]; URL.createObjectURL=(blob)=>{blobs.push(blob);return 'blob:test'}; HTMLAnchorElement.prototype.click=function(){}; document.getElementById('download-credential').click(); document.getElementById('download-compose').click()`);
-    const downloads = await evaluate(`Promise.all(blobs.map(blob=>blob.text()))`);
+    const downloads = await evaluate(`(async () => {
+      const blobs = [];
+      const createURL = URL.createObjectURL;
+      const click = HTMLAnchorElement.prototype.click;
+      try {
+        URL.createObjectURL = blob => { blobs.push(blob); return 'blob:test'; };
+        HTMLAnchorElement.prototype.click = function() {};
+        document.getElementById('download-credential').click();
+        document.getElementById('download-compose').click();
+        return await Promise.all(blobs.map(blob => blob.text()));
+      } finally {
+        URL.createObjectURL = createURL;
+        HTMLAnchorElement.prototype.click = click;
+      }
+    })()`);
     assert.match(downloads[0], /^moori1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}\n$/);
     assert.equal(downloads[0].trim(), issuedToken);
     assert.ok(downloads[1].includes('moori-agent-data:/data\n') && downloads[1].includes('\nvolumes:\n  moori-agent-data:'));
@@ -2060,7 +2394,10 @@ try {
     await evaluate(`
       var regularFetch = window.fetch;
       var finishOldInventory, finishOldPreview, lastTemplateRequest, rejectedTemplateRequest, localInventoryReads = 0;
+      var externalVersion = {version:1,parameters:{volumes:[{key:'data',required:true}],networks:[{key:'edge'}]}};
+      var externalTemplate = {id:'external-test',name:'External test',versions:[externalVersion]};
       window.fetch = (path, options) => {
+        if (path === '/api/v1/compose-templates') return Promise.resolve(Response.json({items:[externalTemplate]}));
         if (path === '/api/v1/nodes/%40local/resources') {
           const response = () => Response.json({generation:1,overview:{available:true,volumes:[{name:'local-data',driver:'local'}]}});
           if (++localInventoryReads === 1) return new Promise(resolve => {
@@ -2087,10 +2424,11 @@ try {
         return regularFetch(path, options);
       };
       document.getElementById('target').value = 'my-production';
-      templateDeployment({id:'external-test',name:'External test'},{version:1,parameters:{volumes:[{key:'data',required:true}],networks:[{key:'edge'}]}});
+      history.pushState(null,'','/settings/compose-templates/external-test/versions/1/deploy');
+      dispatchEvent(new PopStateEvent('popstate'));
     `);
     await until("typeof finishOldInventory === 'function'");
-    await evaluate(`var tf = document.querySelector('#management-content form');
+    await evaluate(`var tf = document.querySelector('#settings-list form');
       tf.elements.target.value='remote-staging'; tf.elements.target.dispatchEvent(new Event('change')); finishOldInventory()`);
     await until(`tf.elements['volume-0'].querySelector('[value=remote-data]')`);
     assert.equal(await evaluate(`tf.elements['volume-0'].tagName`), 'SELECT');
@@ -2109,11 +2447,21 @@ try {
     assert.deepEqual(await evaluate(`lastTemplateRequest.node`), {agent:'server-2',generation:1});
     assert.deepEqual(await evaluate(`lastTemplateRequest.networks`), [{key:'edge',name:'remote-net'}]);
     await evaluate(`tf.requestSubmit()`);
-    await until(`document.getElementById('management-status').textContent.includes('重新校验并预览') && !tf.elements['volume-0'].disabled`);
+    await until(`tf.querySelector('[role=status]').textContent.includes('重新校验并预览') && !tf.elements['volume-0'].disabled`);
     assert.equal(await evaluate(`rejectedTemplateRequest.snapshot_digest`), 'snapshot-digest');
     assert.equal(await evaluate(`tf.querySelector('button[type=submit]').disabled`), true, 'changed configuration must require a fresh preview');
     assert.equal(await evaluate(`tf.elements['volume-0'].value`), 'remote-data', 'a same-node refresh retains an available selection');
-    await evaluate(`window.fetch = regularFetch; document.getElementById('management-dialog').close()`);
+    await evaluate(`document.querySelector('#settings-list .resource-back').click()`);
+    await until("location.pathname === '/settings/compose-templates' && document.querySelector('#settings-list tbody button')");
+    await evaluate(`import('/management.js').then(({templateDeployment})=>templateDeployment(externalTemplate,externalVersion,{
+      node:{id:'server-2',label:'server-2'},volumes:{data:'remote-data'},networks:{edge:'remote-net'}
+    }))`);
+    await until("document.querySelector('#settings-list form')?.textContent.includes('请选用绑定到 server-2')");
+    await evaluate(`var tf=document.querySelector('#settings-list form'); document.getElementById('template-preview').click()`);
+    await until("tf.querySelector('[role=status]').textContent.includes('原节点')");
+    await evaluate(`tf.elements.target.value='remote-staging'; tf.elements.target.dispatchEvent(new Event('change'))`);
+    await until("tf.elements['volume-0'].value==='remote-data' && tf.elements['network-0'].value==='remote-net'");
+    await evaluate(`window.fetch = regularFetch; document.querySelector('#settings-list .resource-back').click()`);
     if (process.env.MOORI_SCREENSHOTS) {
       for (const [path, marker, label] of [
         ['/node/%40local/compose', '#resource-view .resource-section, #resource-view table', 'compose'],

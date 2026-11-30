@@ -1,5 +1,5 @@
-import {managementActions,resourceTable,workspaceText,field,option,optionField,snapshotFacts,joined,dateTime,row,deploymentStates,workspaceLink} from './ui-components.js';
-import {registrySettingsPath,performOperation,managementDialog,ciTokensPath,ciSettingsPath,currentSettingsPath,settingsRevision,managementButton,showSettingsList,settingsCreateButton,managementText,managedForm,registriesPath,nodeById,settingsTableEntry} from './management.js';
+import {managementActions,statusPill,resourceTable,workspaceText,field,option,optionField,snapshotFacts,joined,dateTime,row,deploymentStates,workspaceLink} from './ui-components.js';
+import {registrySettingsPath,performOperation,managementDialog,ciTokensPath,ciSettingsPath,settingsRevision,managementButton,showSettingsList,settingsCreateButton,managementText,managedForm,registriesPath,nodeById,settingsTableEntry} from './management.js';
 import {containerWebhookRepository} from './webhook-management.js';
 import {directoryHealth,workspaceNodeName} from './node-workspace.js';
 import {element,request,enc,show} from './api.js';
@@ -7,7 +7,6 @@ import {goToConsoleView,currentRoute,selected,projects,localExecution,agents,bas
 
 const tokensAPI = '/api/v1/ci/tokens';
 const ciTargetsPath = '/api/v1/ci/targets';
-let ciDraft;
 let ciListRequest = 0;
 let ciCredentialEpoch = 0;
 
@@ -24,22 +23,66 @@ export function clearCICredential() {
 
 window.addEventListener('pagehide',clearCICredential);
 
-export function openContainerCISettings(node, container, image) {
-  ciDraft = {node,container,repository:containerWebhookRepository(image)};
-  try {
-    goToConsoleView(ciSettingsPath);
-    if (ciDraft && currentSettingsPath === ciSettingsPath) void openOrCreateCITarget(ciDraft);
-  } finally {
-    ciDraft = undefined;
-  }
+// Dot-only identifiers are valid CI keys, but browsers normalize dot path segments.
+function ciSegment(value) {
+  return value === '.' || value === '..' ? '~' + value : enc(value);
 }
 
-export async function listCITargets(projectToOpen) {
+function ciAppPath(project) {
+  return ciSettingsPath + '/apps/' + ciSegment(project);
+}
+
+function ciEnvironmentPath(item) {
+  return ciAppPath(item.project) + '/environments/' + ciSegment(item.target);
+}
+
+export function parseCISettingsRoute(path) {
+  if (path === ciSettingsPath) return {view:'list'};
+  if (!path?.startsWith(ciSettingsPath + '/')) return null;
+  let parts;
+  try {
+    parts = path.slice(ciSettingsPath.length + 1).split('/').map(decodeURIComponent);
+  } catch {
+    return null;
+  }
+  if (parts.some(part => !part || part.includes('/'))) return null;
+  const [section,app,action,id,mode] = parts;
+  if (section === 'new' && parts.length === 1) return {view:'create'};
+  if (section === 'containers' && parts.length === 4 && /^\d+$/.test(action)) {
+    return {view:'container',node:{id:app,generation:Number(action)},container:id};
+  }
+  if (section !== 'apps' || !app) return null;
+  const key = value => value === '~.' || value === '~..' ? value.slice(1) : value;
+  const project = key(app);
+  if (parts.length === 2) return {view:'application',project};
+  if (action === 'new' && parts.length === 3) return {view:'create',project};
+  if (action === 'environments' && id && (parts.length === 4 || parts.length === 5 && mode === 'edit')) {
+    return {view:mode || 'details',project,target:key(id)};
+  }
+  return null;
+}
+
+function goCI(path, replace = false, saved = '') {
+  const state = {containerOrigin:history.state?.containerOrigin};
+  if (saved) state.ciSaved = saved;
+  goToConsoleView(path,{replace,state});
+}
+
+export function openContainerCISettings(node, container, image) {
+  const path = [ciSettingsPath,'containers',enc(node.id),node.generation || 0,enc(container)].join('/');
+  goToConsoleView(path,{fromContainer:true,state:{repository:containerWebhookRepository(image)}});
+}
+
+export async function listCITargets() {
   clearCICredential();
-  if (ciDraft) {
-    const draft = ciDraft;
-    ciDraft = undefined;
-    await openOrCreateCITarget(draft);
+  const route = parseCISettingsRoute(currentRoute());
+  if (!route) return;
+  if (route.view === 'container') {
+    await openOrCreateCITarget({...route,repository:history.state?.repository});
+    return;
+  }
+  if (route.view === 'create') {
+    editCITarget({project:route.project});
     return;
   }
   const revision = settingsRevision;
@@ -55,26 +98,38 @@ export async function listCITargets(projectToOpen) {
     }
     cursor = page.next || '';
   } while (cursor);
-  if (applications.has(projectToOpen)) {
-    showCIApplication(projectToOpen,applications.get(projectToOpen));
+  if (route.project) {
+    const targets = applications.get(route.project) || [];
+    const target = targets.find(item => item.target === route.target);
+    if (route.view === 'application' && targets.length) showCIApplication(route.project,targets);
+    else if (target && route.view === 'edit') editBinding(target);
+    else if (target) {
+      const {ciSaved,...state} = history.state || {};
+      if (ciSaved) history.replaceState(state,'');
+      showCITarget(target,() => goCI(ciAppPath(target.project)),false,ciSaved,targets.length);
+    } else {
+      const back = targets.length ? ciAppPath(route.project) : ciSettingsPath;
+      ciSettingsPage(route.target ? '找不到部署环境' : '找不到应用',() => goCI(back),
+        managementText('该接入已删除或当前账户没有访问权限。'));
+    }
     return;
   }
   const rows = [...applications].sort(([left],[right]) => left.localeCompare(right)).map(([project,targets]) => [
     project,targets.length + ' 个环境',joined([...new Set(targets.map(item => item.kind === 'compose' ? 'Compose' : '容器'))]),
-    managementButton('查看部署环境',() => showCIApplication(project,targets))
+    managementButton('查看部署环境',() => goCI(ciAppPath(project)))
   ]);
   showSettingsList('应用与流水线',managementActions(
-    workspaceLink('console','部署记录','editor-link'),settingsCreateButton('接入应用',() => editCITarget())),
+    workspaceLink('console','部署记录','editor-link'),settingsCreateButton('接入应用',() => goCI(ciSettingsPath+'/new'))),
     ['应用','部署环境','部署方式','操作'],rows,'暂无应用。接入应用后，选择部署环境并生成流水线配置。');
 }
 
 function showCIApplication(project,targets) {
   const rows = targets.map(item => [item.target,item.kind === 'compose' ? 'Compose' : '容器',
     bindingNode(item),item.container || 'Compose 项目',
-    managementActions(managementButton('配置接入',() => showCITarget(item,() => showCIApplication(project,targets))),managementButton('编辑',() => editBinding(item)),managementButton('删除接入',() => deleteCIEnvironment(item),true))]);
-  ciSettingsPage('应用 · ' + project,listCITargets,
+    managementActions(managementButton('配置接入',() => goCI(ciEnvironmentPath(item))),managementButton('编辑',() => goCI(ciEnvironmentPath(item)+'/edit')),managementButton('删除接入',() => deleteCIEnvironment(item,targets.length),true))]);
+  ciSettingsPage('应用 · ' + project,() => goCI(ciSettingsPath),
     managementText('先选择部署环境，再配置接入凭证、复制部署步骤并查看发布记录。'),
-    managementActions(settingsCreateButton('添加部署环境',() => editCITarget({project}))),
+    managementActions(settingsCreateButton('添加部署环境',() => goCI(ciAppPath(project)+'/new'))),
     resourceTable(['部署环境','部署方式','执行节点','部署对象','操作'],rows,true));
 }
 
@@ -86,13 +141,13 @@ async function openOrCreateCITarget(draft) {
   const revision = settingsRevision;
   const status = workspaceText('p','正在读取容器流水线…','work-empty');
   status.setAttribute('role','status');
-  ciSettingsPage('容器流水线',listCITargets,status);
+  ciSettingsPage('容器流水线',() => goCI(ciSettingsPath),status);
   const load = ciListRequest;
-  const isCurrent = () => revision === settingsRevision && load === ciListRequest && currentRoute() === ciSettingsPath;
+  const isCurrent = () => revision === settingsRevision && load === ciListRequest;
   const params = new URLSearchParams({node:draft.node.id,generation:draft.node.generation,container:draft.container});
   try {
     const target = await request('/api/v1/ci/container-target?' + params);
-    if (isCurrent()) showCITarget(target,listCITargets);
+    if (isCurrent()) goCI(ciEnvironmentPath(target),true);
   } catch (error) {
     if (!isCurrent()) return;
     if (error.status === 404) {
@@ -142,7 +197,7 @@ function bindingDecisionPanel(impact, submitLabel, submit, status) {
   return panel;
 }
 
-function deleteCIEnvironment(target) {
+function deleteCIEnvironment(target,environmentCount) {
   const revision = settingsRevision;
   const controls = workspaceText('div');
   const status = workspaceText('p','','user-settings-status');
@@ -156,7 +211,10 @@ function deleteCIEnvironment(target) {
       throw error;
     }
     if (controls.isConnected && element('management-dialog').open) element('management-dialog').close();
-    if (settingsRevision===revision && currentRoute()===ciSettingsPath) await listCITargets(target.project);
+    if (settingsRevision !== revision) return;
+    const next = environmentCount > 1 ? ciAppPath(target.project) : ciSettingsPath;
+    if (currentRoute() === next) await listCITargets();
+    else goCI(next,true);
   }
   controls.append(managementActions(managementButton('取消',()=>element('management-dialog').close()),managementButton('确认删除接入',()=>remove(),true,status)));
   managementDialog('删除流水线接入 · '+target.project+' / '+target.target,
@@ -276,7 +334,7 @@ function editCITarget(draft = {},before) {
     saving = true;
     try {
       const target = before ? await request(ciTargetsPath+'/'+enc(before.target),{before,next:body,decision:decisionFor===JSON.stringify(body) ? decision : undefined},undefined,undefined,'PUT') : await request(ciTargetsPath,body);
-      if (revision === settingsRevision && editorRevision === ciListRequest && form.isConnected) showCITarget(target,() => listCITargets(target.project),false,before ? "绑定已保存，下次发布生效。" : "");
+      if (revision === settingsRevision && editorRevision === ciListRequest && form.isConnected) goCI(ciEnvironmentPath(target),true,before ? "绑定已保存，下次发布生效。" : "");
     } catch (error) {
       if (before && error.impact && form.isConnected) {
         records.replaceChildren(bindingDecisionPanel(error.impact,'确认处理并保存',choice=>{
@@ -286,7 +344,7 @@ function editCITarget(draft = {},before) {
         },status));
         records.querySelector('select,input,button')?.focus();
       }
-      if (before && error.code === 'conflict') records.replaceChildren(managementButton('重新读取环境',() => listCITargets(before.project)));
+      if (before && error.code === 'conflict') records.replaceChildren(managementButton('重新读取环境',() => goCI(ciAppPath(before.project))));
       if (before && error.code === "target_busy") records.replaceChildren(deploymentRunsPanel(ciTargetsPath+"/"+enc(before.target)+"/runs"));
       throw error;
     } finally {
@@ -304,7 +362,7 @@ function editCITarget(draft = {},before) {
     option(node,item.id,(item.label || workspaceNodeName(item.id)) + (contact === 'online' ? ' · 在线' : contact === 'offline' ? ' · 离线' : ''));
     node.lastElementChild.dataset.generation = item.generation;
   };
-  if (draft.node?.generation) {
+  if (before && draft.node?.generation) {
     addNode(draft.node);
     node.value = draft.node.id;
   }
@@ -329,7 +387,7 @@ function editCITarget(draft = {},before) {
   form.addEventListener('input',() => {confirmed = decisionFor = '';review.replaceChildren();records.replaceChildren();});
   if (before?.assignment_mismatch) editor.append(managementText(bindingNode(before)+'。请选择最终执行节点并保存。'));
   editor.append(form,review,status,reload,records);
-  ciSettingsPage(before ? '编辑部署环境 · '+before.target : '接入应用 · 部署环境',before ? () => showCITarget(before,() => listCITargets(before.project)) : listCITargets,editor);
+  ciSettingsPage(before ? '编辑部署环境 · '+before.target : '接入应用 · 部署环境',() => goCI(before ? ciEnvironmentPath(before) : draft.project ? ciAppPath(draft.project) : ciSettingsPath),editor);
   const editorRevision = ciListRequest;
   void loadNodes();
   void loadRegistryOptions();
@@ -433,12 +491,13 @@ function matchingCIRegistries(items,repository) {
 }
 
 async function verifyCIBinding(target) {
-  const revision = ciListRequest;
+  const revision = settingsRevision;
+  const load = ciListRequest;
   const items = [];
   let cursor = '';
   do {
     const page = await request(registriesPath+(cursor ? '?after='+enc(cursor) : ''));
-    if (revision !== ciListRequest || currentRoute() !== ciSettingsPath) return;
+    if (revision !== settingsRevision || load !== ciListRequest) return;
     items.push(...(page.items || []));
     cursor = page.next;
   } while (cursor);
@@ -455,7 +514,7 @@ async function verifyCIBinding(target) {
     }));
 }
 
-function showCITarget(target, back, tokensOnly = false, saved = '') {
+function showCITarget(target, back, tokensOnly = false, saved = '', environmentCount = 0) {
   const path = ciTargetsPath + '/' + enc(target?.target || '');
   const body = workspaceText('div','','user-settings-editor');
   const status = workspaceText('p','','user-settings-status');
@@ -487,12 +546,13 @@ function showCITarget(target, back, tokensOnly = false, saved = '') {
   const tokenForm = managedForm(tokenFields,'签发令牌',async data => {
     clearCICredential();
     const version = ciCredentialEpoch;
+    const page = currentRoute();
     const input = {id:data.get('id').trim(),ttl_hours:Number(data.get('custom_hours') ?? data.get('ttl_hours'))};
     const grants = additionalTargets?.selectedGrants() || [];
     if (target) grants.unshift({instance_id:target.instance_id,project:target.project,target:target.target,allow_publish:data.has('allow_publish')});
     input.grants = grants;
     const result = await request(tokensAPI,input);
-    if (!body.isConnected || version !== ciCredentialEpoch || currentRoute() !== (tokensOnly ? ciTokensPath : ciSettingsPath)) return;
+    if (!body.isConnected || version !== ciCredentialEpoch || currentRoute() !== page) return;
     credentials.dataset.id = result.id;
     credentials.append(managementText('令牌只在签发后显示一次。请保存到 CI 平台的 Secret 中。'),
       ciCopyField('ci-token','MOORI_TOKEN',result.token,status));
@@ -504,7 +564,7 @@ function showCITarget(target, back, tokensOnly = false, saved = '') {
   const issue = workspaceText('details');
   issue.append(workspaceText('summary','签发新令牌'),tokenForm,credentials);
   if (tokensOnly) body.append(tokenForm,credentials,tokens,status);
-  else body.append(managementActions(managementButton('编辑部署环境',() => editBinding(target)),managementButton('删除接入',()=>deleteCIEnvironment(target),true),...(!compose ? [managementButton('验证仓库访问',() => verifyCIBinding(target),false,status)] : [])),workspaceText('h3','1. 应用与部署环境'),snapshotFacts([
+  else body.append(managementActions(managementButton('编辑部署环境',() => goCI(ciEnvironmentPath(target)+'/edit')),managementButton('删除接入',()=>deleteCIEnvironment(target,environmentCount),true),...(!compose ? [managementButton('验证仓库访问',() => verifyCIBinding(target),false,status)] : [])),workspaceText('h3','1. 应用与部署环境'),snapshotFacts([
     ['应用',target.project],['部署环境',target.target],['部署方式',compose ? 'Compose' : '独立容器'],
     ['执行节点',bindingNode(target)],
     ...(!compose ? [['容器',target.container],['镜像仓库',target.repository],['仓库凭证',target.registry_id || '自动匹配']] : [])
@@ -662,6 +722,15 @@ function tokenList(tokens,status,target) {
   return {load:loadTokens};
 }
 
+function runStatus(item) {
+  const state = item.state;
+  const tone = {succeeded:'good',failed:'bad',uncertain:'warn',needs_attention:'warn'}[state];
+  const entry = workspaceText('div','','settings-entry');
+  entry.append(statusPill(deploymentStates[state] || state,tone));
+  if (item.error) entry.append(workspaceText('small',item.error));
+  return entry;
+}
+
 export function deploymentRunsPanel(endpoint, openDetails) {
   const panel = workspaceText('section','','resource-section deployment-runs');
   const status = workspaceText('p','','work-note');
@@ -684,7 +753,9 @@ export function deploymentRunsPanel(endpoint, openDetails) {
   const refresh = pageButton('刷新记录',() => 0);
   const previous = pageButton('上一页',() => index-1);
   const next = pageButton('下一页',() => index+1);
-  panel.append(scope,rows,status,managementActions(refresh,previous,pageNumber,next));
+  const footer = workspaceText('footer','','settings-table-footer');
+  footer.append(status,managementActions(refresh,previous,pageNumber,next));
+  panel.append(scope,rows,footer);
 
   function updateButtons() {
     refresh.disabled = pending;
@@ -713,7 +784,7 @@ export function deploymentRunsPanel(endpoint, openDetails) {
         openDetails ? managementButton(item.id,() => openDetails(item.id,page),false,status) : settingsTableEntry(item.id,[item.node && workspaceNodeName(item.node),item.container].filter(Boolean).join(' / ')),
         settingsTableEntry(item.release || item.image || '—',item.digest || ''),
         sources[item.source] || '—',
-        settingsTableEntry(deploymentStates[item.state] || item.state,item.error),
+        runStatus(item),
         item.created_at?.startsWith('0001-') ? '—' : dateTime(item.created_at)
       ]);
       rows.replaceChildren(data.length ? resourceTable(['记录 ID','版本 / 镜像','来源','结果','创建时间'],data,true) : managementText('暂无部署记录。'));

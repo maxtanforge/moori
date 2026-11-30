@@ -1,6 +1,15 @@
 import {element} from './api.js';
 
 const actionIconPaths = {
+  user:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2',
+  key:'M14 3a6 6 0 0 0-5.5 8.5L3 17v4h4v-3h3v-2l2.5-2.5A6 6 0 1 0 14 3zM16 7h.01',
+  back:'M20 12H4m7-7-7 7 7 7',
+  copy:'M9 8h11v13H9zM15 8V3H4v13h5',
+  publish:'M12 3v12m-5-7 5-5 5 5M4 15v5h16v-5',
+  workflow:'M4 3h5v5H4zM15 9h5v5h-5zM4 16h5v5H4zM6.5 8v8m0-4.5H15',
+  webhook:'M10 12l4-4m-7 6-1 1a3 3 0 0 0 4 4l4-4a3 3 0 0 0 0-4M10 13a3 3 0 0 1 0-4l4-4a3 3 0 0 1 4 4l-1 1',
+  history:'M3 4v5h5M3.5 9a9 9 0 1 1-.3 5M12 7v5l3 2',
+  more:'M5 12h.01M12 12h.01M19 12h.01',
   menu:'M4 6h16M4 12h16M4 18h16',
   refresh:'M20 7v5h-5M20 12a8 8 0 0 0-14-5M4 17v-5h5M4 12a8 8 0 0 0 14 5',
   edit:'m13.5 6.5 4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20z',
@@ -220,10 +229,13 @@ export function formatContainerPort(port) {
 }
 
 export function joined(items) { return (items || []).join(' · ') || '—'; }
+const localDateTime = new Intl.DateTimeFormat('zh-CN',{
+  year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'
+});
 export function dateTime(value) {
   if (!value || value === '0001-01-01T00:00:00Z') return '—';
   const date = new Date(value);
-  return Number.isFinite(date.getTime()) ? date.toLocaleString() : '—';
+  return Number.isFinite(date.getTime()) ? localDateTime.format(date) : '—';
 }
 // Deployment lifecycle states, shared verbatim by the console deployment
 // tables and the CI run records so both surfaces speak the same vocabulary.

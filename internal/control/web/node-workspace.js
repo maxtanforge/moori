@@ -16,11 +16,12 @@ export const nodeCategories = [
 const nodeCategoryIcons = {
   overview:'home',containers:'container',compose:'compose',images:'image',networks:'network',volumes:'volume',host:'server',operations:'logs'
 };
+const inventoryQueries = new Map();
 const resourceCatalog = {
-  compose:{list:'compose_projects', title:'Compose 项目', key:item => item.name, name:item => item.name},
-  images:{list:'images', title:'镜像', key:item => item.full_id || item.id, name:item => item.tags?.[0] || item.id},
-  networks:{list:'networks', title:'网络', key:item => item.id || item.name, name:item => item.name},
-  volumes:{list:'volumes', title:'卷', key:item => item.name, name:item => item.name}
+  compose:{hint:'项目、服务', search:item => [item.name,...(item.services || [])],list:'compose_projects', title:'Compose 项目', key:item => item.name, name:item => item.name},
+  images:{hint:'名称、标签、摘要或 ID', search:item => [item.id,item.full_id,...(item.tags || []),...(item.digests || [])],list:'images', title:'镜像', key:item => item.full_id || item.id, name:item => item.tags?.[0] || item.id},
+  networks:{hint:'名称、驱动、子网或 ID', search:item => [item.name,item.id,item.driver,...(item.subnets || []),...(item.gateways || [])],list:'networks', title:'网络', key:item => item.id || item.name, name:item => item.name},
+  volumes:{hint:'名称、驱动或挂载点', search:item => [item.name,item.driver,item.mountpoint],list:'volumes', title:'卷', key:item => item.name, name:item => item.name}
 };
 export const directoryHealth = new Map();
 let overviewTotals;
@@ -226,6 +227,9 @@ export function renderSidebarNode() {
 }
 
 export function resetNodeWorkspace() {
+  // These persistent controls can be inside a resource heading when the session ends.
+  element('environments-title').closest('header').append(element('reload-container-detail'));
+  element('node-heading').closest('.node-identity').append(element('resource-status').parentNode);
   nodeDirectoryRevision++;
   pendingNodeDeletions.clear();
   overviewTotals = undefined;
@@ -239,6 +243,7 @@ export function resetNodeWorkspace() {
   nodeRoute = snapshotNode = undefined;
   setNodeSnapshot(undefined);
   directoryHealth.clear();
+  inventoryQueries.clear();
   nodeDisplayNames.clear();
   nodeNameRevision++;
   const select = element('resource-node');
@@ -274,9 +279,31 @@ export function renderNodeNavigation(active, route, interactive = false) {
   if (!logs) stopContainerLogs();
   const term = !!nodeRoute?.term;
   if (!term) stopContainerTerminal();
-  const containerDetail = !!nodeRoute?.container && !logs && !term && !nodeRoute.monitor && !nodeRoute.mode;
-  show('node-context', !containerDetail);
-  show('reload-container-detail', containerDetail);
+  const inventory = !!nodeRoute && !logs && !term && !nodeRoute.mode && !nodeRoute.monitor &&
+    (nodeRoute.category === 'containers' || Object.hasOwn(resourceCatalog,nodeRoute.category));
+  const resourceDetail = inventory && !!(nodeRoute.container || nodeRoute.resource);
+  const resourceList = inventory && !resourceDetail;
+  const header = element('environments-title').closest('header');
+  header.hidden = false;
+  element('environments').setAttribute('aria-labelledby','environments-title');
+  const refresh = element('reload-container-detail');
+  const metadata = element('resource-status').parentNode;
+  header.append(refresh);
+  if (resourceDetail) {
+    refresh.title = '刷新' + nodeCategories.find(([key]) => key === nodeRoute.category)[1] + '详情';
+    refresh.setAttribute('aria-label',refresh.title);
+    header.append(metadata);
+  } else {
+    element('node-heading').closest('.node-identity').append(metadata);
+  }
+  element('environments').classList.toggle('resource-detail-page',resourceDetail);
+  const context = element('node-context');
+  element('environments').classList.toggle('resource-list-page',resourceList);
+  if (resourceList) header.append(context);
+  else if (context.parentNode === header) element('node-workspace').prepend(context);
+  show('container-list-count',resourceList && nodeRoute.category === 'containers');
+  show('node-context', !resourceDetail);
+  show('reload-container-detail',resourceDetail);
   show('node-resources', !logs && !term);
   show('container-logs-page', logs);
   show('container-terminal-page', term);
@@ -308,6 +335,7 @@ export function renderNodeNavigation(active, route, interactive = false) {
   selectWorkspaceNode(nodeRoute.id);
   if (snapshotNode !== nodeRoute.id) {
     nodeResourceChanges.clear();
+    inventoryQueries.clear();
     snapshotNode = nodeRoute.id;
     setNodeSnapshot(undefined);
     element('container-search').value = '';
@@ -451,17 +479,15 @@ export async function loadOverviewTotals() {
 
 function overviewStatCells(view) {
   const nodes = view.nodes;
-  const nodeNote = !(view.node_state_available ?? view.enabled) ? '节点状态不可用' :
-    ['在线 ' + nodes.online,nodes.offline ? '离线 ' + nodes.offline : '',nodes.never_seen ? '未连接 ' + nodes.never_seen : '',nodes.disabled ? '不可用 ' + nodes.disabled : '']
-      .filter(Boolean).join(' · ') || '暂无节点';
+  const nodeNote = (view.node_state_available ?? view.enabled) ? '' : '节点状态不可用';
   const deployments = view.deployments;
   const deploymentNote = ['24 小时成功 ' + deployments.succeeded_window,'失败 ' + deployments.failed_window].join(' · ');
   const alerts = view.alerts;
   const alertNote = view.enabled ? '24 小时触发 ' + alerts.fired_window : '指标存储不可用';
   return [
     ['节点',nodes.total,'server',nodes.offline ? 'offline' : nodes.online ? 'online' : '',nodeNote],
-    ['部署',deployments.active,'deploy',deployments.failed_window ? 'offline' : '',deploymentNote],
-    ['告警',view.enabled ? alerts.active : '—','pulse',view.enabled && alerts.active ? 'offline' : '',alertNote]
+    ['进行中部署',deployments.active,'deploy',deployments.failed_window ? 'offline' : '',deploymentNote],
+    ['活跃告警',view.enabled ? alerts.active : '—','pulse',view.enabled && alerts.active ? 'offline' : '',alertNote]
   ];
 }
 
@@ -470,7 +496,7 @@ function overviewStatCells(view) {
 function copyableID(value) {
   const cell = workspaceText('span','','id-copy');
   cell.append(workspaceText('code',value));
-  cell.append(managementButton('复制',async () => {
+  const copy = managementButton('复制 ID',async () => {
     try {
       if (navigator.clipboard) {
         await navigator.clipboard.writeText(value);
@@ -479,7 +505,8 @@ function copyableID(value) {
       }
     } catch {}
     notice('无法访问剪贴板，请手动复制。','error');
-  }));
+  });
+  cell.append(actionIcon(copy,'copy'));
   return cell;
 }
 
@@ -496,17 +523,43 @@ export function renderNodeDirectory() {
     element('directory-start-hint').textContent = '打开本机节点查看检测结果，或创建 Agent Token 接入其他主机。';
   }
   const totals = element('directory-totals');
-  // With the overview endpoint the strip becomes the fleet dashboard; the
-  // paginated client-side counts remain as the fallback while it loads.
+  const counts = overviewTotals?.nodes || {};
+  const statusAvailable = overviewTotals ? (overviewTotals.node_state_available ?? overviewTotals.enabled) : directoryHealth.size > 0;
+  if (!overviewTotals && statusAvailable) {
+    for (const option of nodes) {
+      const contact = nodeContact(option.value);
+      if (contact) counts[contact] = (counts[contact] || 0) + 1;
+    }
+  }
   const stats = overviewTotals ? overviewStatCells(overviewTotals) : [
-    ['已列出节点',nodes.length,'server','total',''],
-    ['在线',nodes.filter(option => directoryHealth.get(option.value)?.contact === 'online').length || (directoryHealth.size ? 0 : '—'),'online','online',''],
-    ['离线',nodes.filter(option => directoryHealth.get(option.value)?.contact === 'offline').length || (directoryHealth.size ? 0 : '—'),'offline','offline','']];
+    ['已列出节点',nodes.length,'server','total',statusAvailable ? '' : '节点状态暂无数据']];
   totals.replaceChildren(...stats.map(([label,count,icon,state,note]) => {
     const cell = workspaceText('div','','directory-stat');
     cell.dataset.signal = state;
     const text = workspaceText('div','','directory-stat-info');
     text.append(workspaceText('span',label),workspaceText('strong',String(count)));
+    if (icon === 'server' && statusAvailable) {
+      const states = workspaceText('div','','directory-status-filters');
+      for (const [key,title,value] of [
+        ['online','在线',counts.online], ['offline','离线',counts.offline],
+        ['unavailable','未连接或不可用',(counts.never_seen || 0) + (counts.disabled || 0)]
+      ]) {
+        if (key === 'unavailable' && !value) continue;
+        const button = workspaceText('button',title + ' ' + (value ?? 0));
+        button.type = 'button';
+        button.dataset.contactFilter = key;
+        if (key === 'unavailable') button.title = '未连接 ' + (counts.never_seen || 0) + ' · 不可用 ' + (counts.disabled || 0);
+        button.setAttribute('aria-pressed',String(filter === key));
+        button.addEventListener('click',() => {
+          const select = element('node-contact-filter');
+          select.value = filter === key ? '' : key;
+          renderNodeDirectory();
+          select.focus();
+        });
+        states.append(button);
+      }
+      text.append(states);
+    }
     if (note) text.append(workspaceText('small',note));
     cell.append(workspaceGlyph(icon),text);
     return cell;
@@ -554,7 +607,8 @@ export function renderNodeDirectory() {
     row.append(identity,status,
       directoryMetric('最近联系',health?.last_contact ? dateTime(health.last_contact) : '—'),
       directoryMemory(health),
-      local ? enter : nodeDeleteButton(id,Number(option.dataset.generation)));
+      enter);
+    if (!local) row.append(nodeDeleteButton(id,Number(option.dataset.generation)));
     entries.append(row);
   }
   list.append(entries);
@@ -679,7 +733,15 @@ export function renderWorkspaceBody() {
   }
   show('resource-panel-toolbar', !home && !container && !resource && category !== 'operations');
   show('container-filters', category === 'containers' && !container);
-  show('container-list-count', category === 'containers' && !container);
+  const catalog = resourceCatalog[category];
+  show('inventory-filter', !!catalog && !resource);
+  if (catalog && !resource) {
+    const input = element('inventory-search');
+    input.placeholder = catalog.hint;
+    const query = inventoryQueries.get(category) || '';
+    if (input.value !== query) input.value = query;
+    element('inventory-search-label').textContent = '搜索' + catalog.title;
+  }
   show('create-volume', manageable && category === 'volumes');
   show('create-network', manageable && category === 'networks');
   show('create-container', manageable && category === 'containers' && !container);
@@ -696,8 +758,18 @@ export function renderWorkspaceBody() {
     return;
   }
   const focused = body.contains(document.activeElement) ? document.activeElement.dataset.resourceFocus : '';
-  const previousActions = body.querySelector('details.container-extra-actions[open]');
-  const previousTable = body.querySelector('.container-list');
+  const previousTable = body.querySelector('.container-list,[data-inventory]');
+  const expanded = previousTable?.dataset.node === id ? [...previousTable.querySelectorAll('details[open] > summary, [aria-expanded="true"]')].map(control => control.dataset.resourceFocus) : [];
+  const refresh = element('reload-container-detail');
+  const header = element('environments-title').closest('header');
+  const titleFocused = document.activeElement === element('environments-title') || document.activeElement.matches('.container-work-heading h1');
+  const metadata = element('resource-status').parentNode;
+  const activeControl = document.activeElement;
+  const restoreControl = activeControl === refresh || metadata.contains(activeControl);
+  header.append(refresh);
+  if (container || resource) header.append(metadata);
+  header.hidden = false;
+  element('environments').setAttribute('aria-labelledby','environments-title');
   const tableScroll = previousTable?.dataset.node === id ? previousTable.scrollLeft : 0;
   body.replaceChildren();
   if (!view) {
@@ -707,13 +779,18 @@ export function renderWorkspaceBody() {
   } else if (category === 'containers') {
     body.append(container ? buildContainerDetails(id,container,view) : buildContainerList(id,view));
     const table = body.querySelector('.container-list');
-    if (table) table.scrollLeft = tableScroll;
-    if (previousActions && previousActions.dataset.container === container && previousActions.dataset.node === id) {
-      const extraActions = body.querySelector('details.container-extra-actions');
-      if (extraActions) extraActions.open = true;
+    if (table) {
+      table.scrollLeft = tableScroll;
+      for (const control of table.querySelectorAll('[data-resource-focus]')) {
+        if (!expanded.includes(control.dataset.resourceFocus)) continue;
+        if (control.matches('summary')) control.parentNode.open = true;
+        else control.setAttribute('aria-expanded','true');
+      }
     }
   } else if (Object.hasOwn(resourceCatalog,category)) {
     body.append(resource ? buildResourceDetail(id,category,resource,view) : buildResourceList(id,category,view));
+    const table = body.querySelector('[data-inventory]');
+    if (table && previousTable?.dataset.inventory === category) table.scrollLeft = tableScroll;
   } else {
     const groups = resourceGroups(view);
     for (const [title,headers,rows,key] of groups) {
@@ -729,6 +806,18 @@ export function renderWorkspaceBody() {
     }
     if (!groups.length) body.append(workspaceText('p','暂无此类资源快照。','work-empty'));
   }
+  const detailHeading = body.querySelector('.container-work-heading h1');
+  if (detailHeading) {
+    detailHeading.tabIndex = -1;
+    if (!detailHeading.id) detailHeading.id = 'resource-detail-heading';
+    element('environments').setAttribute('aria-labelledby',detailHeading.id);
+    detailHeading.parentNode.append(refresh,metadata);
+    header.hidden = true;
+    if (titleFocused) detailHeading.focus({preventScroll:true});
+  } else if (titleFocused) {
+    element('environments-title').focus({preventScroll:true});
+  }
+  if (restoreControl) activeControl.focus({preventScroll:true});
   if (focused) [...body.querySelectorAll('[data-resource-focus]')].find(item => item.dataset.resourceFocus === focused)?.focus({preventScroll:true});
 }
 
@@ -842,13 +931,27 @@ function containerState(item) {
   return statusPill(label,unhealthy || item.state === 'dead' ? 'bad' : item.state === 'running' ? 'good' : item.state === 'restarting' ? 'warn' : '');
 }
 
+function containerListImageName(reference,image) {
+  const digest = reference?.match(/^([^@]+)@sha256:[a-f0-9]{64}$/);
+  if (!digest || !image) return reference;
+  const repository = digest[1];
+  let version = image.version;
+  if (!version) {
+    const prefix = repository + ':';
+    const versions = (image.tags || []).filter(tag => tag.startsWith(prefix))
+      .map(tag => tag.slice(prefix.length)).filter(tag => /^v?\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(tag));
+    if (versions.length === 1) version = versions[0];
+  }
+  return version ? repository.slice(repository.lastIndexOf('/') + 1) + ':' + version : reference;
+}
+
 function buildContainerList(id,view) {
   const manageable = !nodeManagementIssue(id);
   const query = element('container-search').value.trim().toLowerCase();
   const state = element('container-state-filter').value;
   const items = (view.containers || []).filter(item =>
-    (!state || item.state === state) && [item.name,item.id,item.image,item.compose_project,item.compose_service]
-      .filter(Boolean).join(' ').toLowerCase().includes(query));
+    (!state || item.state === state) && (!query || [item.name,item.id,item.image,item.compose_project,item.compose_service,
+      containerListImageName(item.image,containerImage(item,view))].filter(Boolean).join(' ').toLowerCase().includes(query)));
   const total = (view.containers || []).length;
   element('container-list-count').textContent = query || state ? `${items.length} / ${total}` : `${total} 个`;
   if (!items.length) {
@@ -872,20 +975,30 @@ function buildContainerList(id,view) {
     const nameCell = valid ? workspaceLink(nodePath(id,'containers',target),name,'workspace-link') : workspaceText('span',name);
     nameCell.classList.add('container-name');
     nameCell.title = name;
-    if (valid) nameCell.dataset.resourceFocus = target + ':details';
+    if (valid) {
+      nameCell.dataset.resourceFocus = target + ':details';
+      nameCell.dataset.listKey = target;
+    }
     const nameGroup = workspaceText('div','');
     nameGroup.append(nameCell);
     const publishedPorts = publishedPortLabels(item.ports || []);
     const ports = workspaceText('div',publishedPorts.length ? '' : '—','container-ports');
     for (const label of publishedPorts) ports.append(workspaceText('span',label));
-    if (publishedPorts.length) {
-      const mobilePorts = ports.cloneNode(true);
-      mobilePorts.className = 'container-ports-mobile';
+    if (publishedPorts.length === 1) {
+      nameGroup.append(workspaceText('div',publishedPorts[0],'container-ports-mobile'));
+    } else if (publishedPorts.length > 1) {
+      const [first,...more] = publishedPorts;
+      const mobilePorts = workspaceText('details','','container-ports-mobile');
+      const summary = workspaceText('summary',first + ' +' + more.length);
+      summary.dataset.resourceFocus = target + ':ports';
+      summary.setAttribute('aria-label',name + ' 的端口映射：' + first + '，另有 ' + more.length + ' 个');
+      mobilePorts.append(summary,...more.map(label => workspaceText('span',label)));
       nameGroup.append(mobilePorts);
     }
     const image = containerImage(item,view);
-    const imageLabel = image ? resourceLink(id,'images',image,item.image || undefined) :
-      workspaceText('span',item.image || '—');
+    const displayName = containerListImageName(item.image,image);
+    const imageLabel = image ? resourceLink(id,'images',image,displayName || undefined) :
+      workspaceText('span',displayName || '—');
     imageLabel.classList.add('container-image');
     imageLabel.title = item.image || '';
     const project = (view.compose_projects || []).find(project => project.name === item.compose_project);
@@ -907,7 +1020,7 @@ function buildContainerList(id,view) {
     }
     return [valid && manageable ? bulkSelectBox(item) : '',
       nameGroup,containerState(item),imageLabel,projectCell,ports,percent(item.stats?.cpu_percent),formatBytes(item.stats?.memory_bytes),
-      monitor ? managementActions(lifecycle,log,term,monitor,remove) : '—'];
+      monitor ? containerRowActions(target,name,log,[term,monitor,lifecycle,remove]) : '—'];
   });
   const table = resourceTable(['选择','名称','状态','镜像','Compose 项目','端口映射','CPU','内存','操作'],rows);
   table.classList.add('container-list');
@@ -915,10 +1028,39 @@ function buildContainerList(id,view) {
   const selectable = manageable ? items.filter(item => /^[0-9a-f]{64}$/.test(item.full_id || item.id)) : [];
   const page = document.createDocumentFragment();
   const bar = selectable.length ? buildContainerBulkBar(id,selectable) : null;
-  if (bar) page.append(bar);
+  if (bar) {
+    table.querySelector('th').replaceChildren(buildSelectAll(selectable));
+    page.append(bar);
+  }
   page.append(table);
   if (bar) syncBulkBar(bar);
   return page;
+}
+
+function containerRowActions(target,name,log,secondary) {
+  const actions = managementActions(log);
+  const labels = ['终端','监控','启停','删除'];
+  secondary.forEach((control,index) => {
+    if (control) control.dataset.menuLabel = index === 2 ? control.getAttribute('aria-label').split(' ')[0] : labels[index];
+  });
+  const panel = managementActions(...secondary);
+  panel.className = 'container-row-secondary';
+  panel.id = 'row-actions-' + target;
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  actionIcon(toggle,'more',name + ' 的更多操作');
+  toggle.classList.add('row-actions-toggle');
+  toggle.dataset.resourceFocus = target + ':more';
+  toggle.setAttribute('aria-controls',panel.id);
+  toggle.setAttribute('aria-expanded','false');
+  toggle.addEventListener('click',() => toggle.setAttribute('aria-expanded',String(toggle.getAttribute('aria-expanded') !== 'true')));
+  actions.addEventListener('keydown',event => {
+    if (event.key !== 'Escape' || toggle.getAttribute('aria-expanded') !== 'true') return;
+    toggle.setAttribute('aria-expanded','false');
+    toggle.focus();
+  });
+  actions.append(toggle,panel);
+  return actions;
 }
 
 function isContainerList(route,id) {
@@ -964,6 +1106,12 @@ async function startContainerFromList(node,name,command) {
   }
 }
 
+function containerSelectionControl(input) {
+  const label = workspaceText('label','','container-select-target');
+  label.append(input);
+  return label;
+}
+
 function bulkSelectBox(item) {
   const target = item.full_id || item.id;
   const box = document.createElement('input');
@@ -976,13 +1124,13 @@ function bulkSelectBox(item) {
     syncBulkBar();
   });
   box.setAttribute('aria-label','选择容器 ' + (item.name || target.slice(0,12)));
-  return box;
+  return containerSelectionControl(box);
 }
 
-function buildContainerBulkBar(id,selectable) {
-  const bar = workspaceText('div','','container-bulk-bar');
+function buildSelectAll(selectable) {
   const toggle = document.createElement('input');
   toggle.type = 'checkbox';
+  toggle.dataset.resourceFocus = 'select-all';
   toggle.setAttribute('aria-label','全选当前列表中的容器');
   toggle.addEventListener('change',() => {
     for (const item of selectable) {
@@ -992,10 +1140,17 @@ function buildContainerBulkBar(id,selectable) {
     for (const box of element('resource-view').querySelectorAll('[data-container-select]')) box.checked = toggle.checked;
     syncBulkBar();
   });
+  return containerSelectionControl(toggle);
+}
+
+function buildContainerBulkBar(id,selectable) {
+  const bar = workspaceText('div','','container-bulk-bar');
+  bar.setAttribute('role','group');
+  bar.setAttribute('aria-label','批量操作');
   const count = workspaceText('span','','container-bulk-count');
   const barStatus = workspaceText('span','','work-note container-bulk-status');
   barStatus.setAttribute('role','status');
-  bar.append(toggle,count,
+  bar.append(count,
     managementButton('批量启动所选',() => confirmBulkContainerLifecycle(id,'start',selectable,barStatus)),
     managementButton('批量停止所选',() => confirmBulkContainerLifecycle(id,'stop',selectable,barStatus),true),
     barStatus);
@@ -1009,7 +1164,8 @@ function syncBulkBar(bar = element('resource-view').querySelector('.container-bu
   const boxes = [...bar.parentNode.querySelectorAll('[data-container-select]')];
   const picked = boxes.filter(box => box.checked).length;
   bar.querySelector('.container-bulk-count').textContent = `已选 ${picked} / ${boxes.length}`;
-  const toggle = bar.querySelector('input[type=checkbox]');
+  const toggle = bar.parentNode.querySelector('th input[type=checkbox]');
+  bar.hidden = picked === 0;
   toggle.checked = boxes.length > 0 && picked === boxes.length;
   toggle.indeterminate = picked > 0 && picked < boxes.length;
   for (const button of bar.querySelectorAll('button')) button.disabled = picked === 0;
@@ -1119,6 +1275,7 @@ function buildContainerDetails(id,target,view) {
   const item = (view.containers || []).find(container => (container.full_id || container.id) === target);
   const page = workspaceText('section','','container-workspace');
   const back = workspaceLink(nodePath(id,'containers'),'返回容器列表','workspace-link resource-back');
+  actionIcon(back,'back',undefined,false);
   if (!item) {
     clearContainerConfiguration();
     page.append(back,workspaceText('p','此容器未出现在当前节点快照中。','work-empty'));
@@ -1126,13 +1283,14 @@ function buildContainerDetails(id,target,view) {
   }
   const name = item.name || item.id;
   const title = workspaceText('div','','container-work-heading');
-  const heading = workspaceText('h2',name);
+  const heading = workspaceText('h1',name);
+  heading.tabIndex = -1;
   heading.id = 'container-heading';
   const deploymentHistoryLink = !item.compose_project ? workspaceLink(nodePath(id,'containers',target,'deployments'),'部署记录','editor-link') :
     /^moori-[a-f0-9]{32}$/.test(item.compose_project) ?
       workspaceLink(nodePath(id,'compose',item.compose_project,'deployments'),'项目部署记录','editor-link') : null;
   title.append(workspaceGlyph('container'),heading,containerState(item),back);
-  if (deploymentHistoryLink) title.insertBefore(deploymentHistoryLink,back);
+  if (deploymentHistoryLink) title.insertBefore(actionIcon(deploymentHistoryLink,'history',undefined,false),back);
   const node = nodeById(id);
   const manageable = !nodeManagementIssue(id);
   const lifecycle = {
@@ -1148,7 +1306,6 @@ function buildContainerDetails(id,target,view) {
       .map(([label,verb]) => {
         const button = maintenanceOperationButton(label,node,name,{action:'container.' + verb,target},
           ['stop','restart','pause'].includes(verb) ? '此操作可能暂时中断容器提供的服务。' : '',verb === 'stop');
-        if (verb === 'start' || verb === 'resume') button.classList.add('primary');
         return actionIcon(button,{stop:'stop',restart:'refresh',pause:'pause',start:'play',resume:'play'}[verb],undefined,false);
       })
   );
@@ -1164,35 +1321,36 @@ function buildContainerDetails(id,target,view) {
   const actionPanel = workspaceText('section','','container-action-panel');
   actionPanel.append(workspaceText('h3','容器操作','container-action-heading'));
   const actionGroups = workspaceText('div','','container-action-groups');
-  const addGroup = (panel,label,actions) => {
+  const addGroup = (label,actions,extraClass) => {
     if (!actions?.childElementCount) return;
     const group = workspaceText('div','','container-action-group');
     group.setAttribute('role','group');
     group.setAttribute('aria-label',label);
     group.append(workspaceText('span',label,'container-action-label'),actions);
-    panel.append(group);
+    if (extraClass) group.classList.add(extraClass);
+    actionGroups.append(group);
   };
   if (manageable) {
-    const redeploy = editable ? actionIcon(workspaceLink(nodePath(id,'containers',target,'redeploy'),'重新部署','editor-link'),'refresh',undefined,false) : null;
+    const redeploy = editable ? actionIcon(workspaceLink(nodePath(id,'containers',target,'redeploy'),'重新部署','editor-link'),'publish',undefined,false) : null;
     const configureCI = !item.compose_project && managementButton('配置流水线',() => openContainerCISettings(node,name,item.image));
-    if (configureCI) configureCI.id = 'configure-container-ci';
-    const remove = containerRemoveButton(node,item,view);
-    const removal = managementActions(remove);
-    if (remove.disabled && remove.title) removal.append(workspaceText('small',remove.title,'container-action-hint'));
-    addGroup(actionGroups,'运行',lifecycleActions);
-    addGroup(actionGroups,'配置与部署',managementActions(configuration,redeploy));
+    if (configureCI) {
+      configureCI.id = 'configure-container-ci';
+      actionIcon(configureCI,'workflow',undefined,false);
+    }
+    const webhook = editable && managementButton('配置 Webhook',() => openContainerWebhookSettings(id,name,item.image));
+    if (webhook) actionIcon(webhook,'webhook',undefined,false);
+    const projectLink = project ? workspaceLink(nodePath(id,'compose',project.name),'管理 Compose 项目','editor-link') : null;
+    if (projectLink) actionIcon(projectLink,'compose',undefined,false);
+    addGroup('运行',lifecycleActions);
+    addGroup('配置与部署',managementActions(configuration,redeploy,projectLink));
+    addGroup('自动化',managementActions(configureCI,webhook),'container-automation-group');
+    if (!item.compose_project) {
+      const remove = containerRemoveButton(node,item,view);
+      const removal = managementActions(actionIcon(remove,'remove',undefined,false));
+      if (remove.disabled && remove.title) removal.append(workspaceText('small',remove.title,'container-action-hint'));
+      addGroup('删除',removal,'container-removal-group');
+    }
     actionPanel.append(actionGroups);
-    const extra = workspaceText('details','','container-extra-actions');
-    extra.dataset.node = id;
-    extra.dataset.container = target;
-    const trigger = workspaceText('summary','更多操作');
-    trigger.dataset.resourceFocus = target + ':extra-actions';
-    const extras = workspaceText('div','','container-extra-content');
-    addGroup(extras,'自动化',managementActions(configureCI,
-      editable && managementButton('配置 Webhook',() => openContainerWebhookSettings(id,name,item.image))));
-    addGroup(extras,'删除',removal);
-    extra.append(trigger,extras);
-    actionPanel.append(extra);
   }
   for (const [index,button] of [...actionPanel.querySelectorAll('a,button')].entries()) button.dataset.resourceFocus = target + ':' + index;
   const [,image,state,compose,ports,,limits,cpu,memory,pids,network,io,disk,sampled] = containerRow(item);
@@ -1222,7 +1380,8 @@ function buildContainerDetails(id,target,view) {
   const tabEntries = [['summary','概要',overviewPanel],['specs','运行配置',specPanel]]
     .concat(manageable ? [['config','环境与标签',environmentPanel]] : [])
     .map(([key,label,panel]) => {
-      const tab = workspaceText('button',label,'container-tab');
+      const tab = workspaceText('button','','container-tab');
+      tab.append(workspaceText('span',label));
       tab.type = 'button';
       tab.id = 'container-tab-' + key;
       tab.dataset.resourceFocus = target + ':tab:' + key;
@@ -1269,6 +1428,11 @@ function buildContainerDetails(id,target,view) {
       (index + (event.key === 'ArrowRight' ? 1 : tabEntries.length - 1)) % tabEntries.length;
     nextFocus(tabEntries[position].tab);
   });
+  bar.addEventListener('focusout',event => {
+    if (!bar.contains(event.relatedTarget)) {
+      for (const {key,tab} of tabEntries) tab.tabIndex = key === selectedTab ? 0 : -1;
+    }
+  });
   function nextFocus(tab) {
     for (const entry of tabEntries) entry.tab.tabIndex = entry.tab === tab ? 0 : -1;
     tab.focus({preventScroll:true});
@@ -1278,12 +1442,18 @@ function buildContainerDetails(id,target,view) {
   if (logs) logs.dataset.resourceFocus = target + ':detail-logs';
   const termLink = manageable && item.state === 'running' ? containerTerminalLink(id,target) : null;
   if (termLink) termLink.dataset.resourceFocus = target + ':detail-term';
-  const monitor = nodeMonitorLink(id,target,'监控');
+  const monitor = actionIcon(nodeMonitorLink(id,target,'监控'),'pulse',undefined,false);
   monitor.dataset.resourceFocus = target + ':detail-monitor';
-  title.insertBefore(managementActions(logs,termLink,monitor),back);
+  const diagnostics = managementActions(logs,termLink,monitor);
+  diagnostics.classList.add('container-diagnostics');
+  diagnostics.setAttribute('role','group');
+  diagnostics.setAttribute('aria-label','容器诊断');
+  title.insertBefore(diagnostics,back);
   page.append(title);
   if (manageable) page.append(actionPanel);
-  page.append(bar,...tabEntries.map(({panel}) => panel));
+  const content = workspaceText('div','','container-detail-content');
+  content.append(bar,...tabEntries.map(({panel}) => panel));
+  page.append(content);
   applyTab();
   if (bar.clientWidth === 0) requestAnimationFrame(() => {
     if (bar.isConnected) revealTab(tabEntries.find(entry => entry.key === selectedTab).tab);
@@ -1398,10 +1568,43 @@ export function maintenanceTable(title,headers,rows,empty) {
   return panel;
 }
 
+function displayedInventory() {
+  return element('resource-view').querySelector('.container-list,[data-inventory],[data-operation-list]');
+}
+
+export function captureInventoryPosition(target) {
+  const table = displayedInventory();
+  const links = Array.from(table?.querySelectorAll('a[data-list-key]') || []);
+  const index = links.findIndex(link => link.dataset.listKey === target);
+  if (index >= 0) return {top:window.scrollY,left:table.scrollLeft,index,target};
+}
+
+export function restoreInventoryPosition(position,category) {
+  const table = displayedInventory();
+  if (table) table.scrollLeft = position.left;
+  const links = Array.from(table?.querySelectorAll('a[data-list-key]') || []);
+  const row = links.find(link => link.dataset.listKey === position.target) ||
+    links[Math.min(position.index,links.length - 1)];
+  const fallback = category === 'operations' ? element('refresh-operation-history') :
+    element(category === 'containers' ? 'container-search' : 'inventory-search');
+  (row || fallback)?.focus({preventScroll:true});
+  window.scrollTo(0,position.top);
+}
+
+export function filterInventoryList() {
+  if (!nodeRoute || !Object.hasOwn(resourceCatalog,nodeRoute.category)) return;
+  inventoryQueries.set(nodeRoute.category,element('inventory-search').value);
+  renderWorkspaceBody();
+}
+
 function buildResourceList(id,category,view) {
   const catalog = resourceCatalog[category];
   if (!view.available) return workspaceText('p','Docker 当前不可用。','work-empty');
-  const link = item => resourceLink(id,category,item);
+  const link = item => {
+    const entry = resourceLink(id,category,item);
+    if (entry.matches('a')) entry.dataset.listKey = catalog.key(item);
+    return entry;
+  };
   const node = nodeById(id);
   const manageable = !nodeManagementIssue(id);
   const listings = {
@@ -1413,13 +1616,29 @@ function buildResourceList(id,category,view) {
       item.known ? formatBytes(item.size) : '—',item.capacity_bytes ? formatBytes(item.capacity_bytes) : '—',item.ref_count]]
   };
   const [headers,row] = listings[category];
-  const rows = (view[catalog.list] || []).map(row);
+  const query = inventoryQueries.get(category)?.trim().toLowerCase();
+  const items = view[catalog.list] || [];
+  const rows = (query ? items.filter(item => catalog.search(item).some(value => value?.toLowerCase().includes(query))) : items).map(row);
   const section = workspaceText('section','','resource-section');
   const sampled = view.section_times?.[category === 'compose' ? 'containers' : category];
   if (sampled && Date.now() - new Date(sampled).getTime() > 120000) {
     section.append(workspaceText('p','上次采集 ' + dateTime(sampled),'work-note resource-detail-note'));
   }
-  section.append(rows.length ? resourceTable(headers,rows) : workspaceText('p','暂无记录。','work-empty'));
+  if (rows.length) {
+    const table = resourceTable(headers,rows);
+    table.dataset.inventory = category;
+    table.dataset.node = id;
+    section.append(table);
+  } else if (query) {
+    const empty = workspaceText('div','','work-empty container-empty');
+    const clear = managementButton('清除搜索',() => {
+      element('inventory-search').value = '';
+      filterInventoryList();
+      element('inventory-search').focus();
+    });
+    empty.append(workspaceText('p','没有匹配的' + catalog.title + '。'),clear);
+    section.append(empty);
+  } else section.append(workspaceText('p','暂无记录。','work-empty'));
   return section;
 }
 
@@ -1432,13 +1651,16 @@ function buildResourceDetail(id,category,key,view) {
   const item = (view[catalog.list] || []).find(item => catalog.key(item) === key);
   const page = workspaceText('section','','container-workspace');
   const back = workspaceLink(nodePath(id,category),'返回' + catalog.title + '列表','workspace-link resource-back');
+  actionIcon(back,'back',undefined,false);
   if (!item) {
     page.append(back,workspaceText('p','此资源未出现在当前节点快照中。','work-empty'));
     return page;
   }
   const heading = workspaceText('div','','maintenance-heading container-work-heading');
   const name = catalog.name(item);
-  heading.append(workspaceGlyph(nodeCategoryIcons[category]),workspaceText('h2',name),category === 'compose' ? composeManagementPill(name) : statusPill(catalog.title),back);
+  const resourceName = workspaceText('h1',name);
+  resourceName.tabIndex = -1;
+  heading.append(workspaceGlyph(nodeCategoryIcons[category]),resourceName,category === 'compose' ? composeManagementPill(name) : statusPill(catalog.title),back);
   if (category === 'compose' && /^moori-[a-f0-9]{32}$/.test(name)) {
     heading.insertBefore(workspaceLink(nodePath(id,'compose',name,'deployments'),'部署记录','editor-link'),back);
   }
