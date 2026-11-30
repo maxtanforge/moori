@@ -302,7 +302,7 @@ export function renderNodeNavigation(active, route, interactive = false) {
   if (resourceList) header.append(context);
   else if (context.parentNode === header) element('node-workspace').prepend(context);
   show('container-list-count',resourceList && nodeRoute.category === 'containers');
-  show('node-context', !resourceDetail);
+  show('node-context', !resourceDetail && !logs && !term);
   show('reload-container-detail',resourceDetail);
   show('node-resources', !logs && !term);
   show('container-logs-page', logs);

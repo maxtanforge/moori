@@ -1,5 +1,5 @@
 import {managementActions,workspaceText,field,option,row} from './ui-components.js';
-import {webhookSettingsPath,currentSettingsPath,settingsRevision,managementButton,settingsTableEntry,showSettingsList,settingsCreateButton,managementText,managedForm,registriesPath,loadSystemSettings} from './management.js';
+import {webhookSettingsPath,webhookCreatePath,currentSettingsPath,settingsRevision,managementButton,settingsTableEntry,showSettingsList,settingsCreateButton,managementText,managedForm,registriesPath,loadSystemSettings} from './management.js';
 import {workspaceNodeName} from './node-workspace.js';
 import {splitStandaloneImage} from './container-maintenance.js';
 import {element,request,enc} from './api.js';
@@ -7,17 +7,12 @@ import {platformAdmin,goToConsoleView,currentRoute,localExecution,agents} from '
 
 const containerWebhooksPath = '/api/v1/container-webhooks';
 let webhookListRequest = 0;
-let webhookDraft;
+let createdCredential;
 
 export function openContainerWebhookSettings(node, container, imageReference) {
   if (!platformAdmin || element('console').hidden) return;
-  webhookDraft = {node,container,repository:containerWebhookRepository(imageReference)};
-  try {
-    goToConsoleView(webhookSettingsPath,{fromContainer:true});
-    if (webhookDraft && currentSettingsPath === webhookSettingsPath) editContainerWebhook(webhookDraft);
-  } finally {
-    webhookDraft = undefined;
-  }
+  const webhookSource = {node,container,repository:containerWebhookRepository(imageReference)};
+  goToConsoleView(webhookCreatePath,{fromContainer:true,state:{webhookSource}});
 }
 
 export function containerWebhookRepository(imageReference) {
@@ -33,10 +28,8 @@ export function containerWebhookRepository(imageReference) {
 
 export async function listContainerWebhooks(after = '', history = []) {
   if (currentSettingsPath !== webhookSettingsPath) return;
-  if (webhookDraft) {
-    const draft = webhookDraft;
-    webhookDraft = undefined;
-    editContainerWebhook(draft);
+  if (createdCredential) {
+    showContainerWebhookCredential(createdCredential);
     return;
   }
   const revision = settingsRevision;
@@ -55,7 +48,7 @@ export async function listContainerWebhooks(after = '', history = []) {
       revoke
     ];
   });
-  showSettingsList('Webhook 管理',settingsCreateButton('新建 Webhook',editContainerWebhook),
+  showSettingsList('Webhook 管理',settingsCreateButton('新建 Webhook',() => goToConsoleView(webhookCreatePath)),
     ['容器','节点','镜像仓库','操作'],rows,'暂无容器发布 Webhook。',
     history.length && managementButton('上一页',() => listContainerWebhooks(history.at(-1),history.slice(0,-1))),
     page.next && managementButton('下一页',() => listContainerWebhooks(page.next,[...history,after])));
@@ -96,12 +89,15 @@ function confirmContainerWebhookRevocation(hook, trigger, reopenList) {
   cancel.focus();
 }
 
-function editContainerWebhook(draft = {}) {
+export function editContainerWebhook(draft = {}) {
   const editor = ++webhookListRequest;
   const revision = settingsRevision;
   const panel = element('settings-list');
   const bar = workspaceText('header','','work-panel-header');
-  bar.append(workspaceText('h2','新建容器发布 Webhook'),managementButton('返回 Webhook 列表',() => listContainerWebhooks()));
+  bar.append(workspaceText('h2','新建容器发布 Webhook'));
+  if (element('settings-container-return').hidden) {
+    bar.append(managementButton('返回 Webhook 列表',() => goToConsoleView(webhookSettingsPath)));
+  }
   const body = workspaceText('div','','user-settings-editor webhook-settings-editor');
   const status = workspaceText('p','','user-settings-status');
   status.setAttribute('role','status');
@@ -136,8 +132,14 @@ function editContainerWebhook(draft = {}) {
     try {
       const credential = await request(containerWebhooksPath,binding);
       if (editor !== webhookListRequest || revision !== settingsRevision || !form.isConnected ||
-          currentRoute() !== webhookSettingsPath) return;
-      showContainerWebhookCredential(credential);
+          currentRoute() !== webhookCreatePath) return;
+      // Display the one-time token during this navigation only. Reloading opens the list.
+      createdCredential = credential;
+      try {
+        goToConsoleView(webhookSettingsPath,{replace:true,state:{containerOrigin:history.state?.containerOrigin}});
+      } finally {
+        createdCredential = undefined;
+      }
     } finally {
       working = false;
       refresh.disabled = false;

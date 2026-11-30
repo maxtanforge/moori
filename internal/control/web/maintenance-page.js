@@ -13,10 +13,6 @@ export function maintenanceHasUnsavedChanges() {
   return !!maintenancePage?.hasUnsavedChanges?.();
 }
 
-export function confirmMaintenanceLeave() {
-  return !maintenanceHasUnsavedChanges() || window.confirm('Compose 配置有未保存的修改。丢弃修改并离开？');
-}
-
 window.addEventListener('pagehide',() => {
   if (maintenancePage?.privateConfig) renderMaintenancePage(null);
 });

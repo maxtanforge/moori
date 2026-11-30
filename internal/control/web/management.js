@@ -1,6 +1,6 @@
 import {uiIcon,linkRoute,workspaceText,managementActions,actionIcon,resourceTable,option,workspaceLink,statusPill,routeHref,optionField,field,dateTime,download,row} from './ui-components.js';
 import {listUsers} from './user-management.js';
-import {listContainerWebhooks} from './webhook-management.js';
+import {listContainerWebhooks,editContainerWebhook} from './webhook-management.js';
 import {listAlertSettings} from './alert-settings.js';
 import {clearCICredential,parseCISettingsRoute,listCITargets,listCITokens} from './ci-management.js';
 import {listPlatformAudit} from './platform-audit.js';
@@ -20,6 +20,7 @@ export const userSettingsPath = 'settings/users';
 export const ciTokensPath = 'settings/ci-tokens';
 export const ciSettingsPath = 'settings/ci';
 export const webhookSettingsPath = 'settings/webhooks';
+export const webhookCreatePath = webhookSettingsPath + '/new';
 export const alertSettingsPath = 'settings/alerts';
 export const auditSettingsPath = 'settings/audit';
 export let currentSettingsPath = '';
@@ -96,7 +97,7 @@ export function managementText(text) {
 export function resolveSystemSettingsPath(path) {
   if (!platformAdmin) return '';
   if (path === 'settings' || path === 'management') return registrySettingsPath;
-  if (parseTemplateEditor(path) || parseCISettingsRoute(path)) return path;
+  if (path === webhookCreatePath || parseTemplateEditor(path) || parseCISettingsRoute(path)) return path;
   return [registrySettingsPath,templateSettingsPath,userSettingsPath,ciSettingsPath,ciTokensPath,webhookSettingsPath,alertSettingsPath,auditSettingsPath].includes(path) ? path : '';
 }
 
@@ -129,7 +130,7 @@ export function renderSystemSettings(path) {
   closeSettingsMenu();
   currentSettingsPath = path;
   settingsRevision++;
-  const section = parseTemplateEditor(path) ? templateSettingsPath : parseCISettingsRoute(path) ? ciSettingsPath : path;
+  const section = parseTemplateEditor(path) ? templateSettingsPath : parseCISettingsRoute(path) ? ciSettingsPath : path === webhookCreatePath ? webhookSettingsPath : path;
   for (const link of element('settings-tabs').querySelectorAll('a')) {
     if (section && linkRoute(link) === section) {
       link.setAttribute('aria-current','page');
@@ -173,6 +174,7 @@ export async function loadSystemSettings() {
     else if (currentSettingsPath === userSettingsPath) await listUsers();
     else if (parseCISettingsRoute(currentSettingsPath)) await listCITargets();
     else if (currentSettingsPath === ciTokensPath) listCITokens();
+    else if (currentSettingsPath === webhookCreatePath) editContainerWebhook(history.state?.webhookSource);
     else if (currentSettingsPath === webhookSettingsPath) await listContainerWebhooks();
     else if (currentSettingsPath === alertSettingsPath) await listAlertSettings();
     else if (currentSettingsPath === auditSettingsPath) await listPlatformAudit();
@@ -770,11 +772,12 @@ export function renderContainerLogs(node,target,name) {
     }
     filterCount.textContent = logQuery && total ? `匹配 ${shown} / ${total} 行` : '';
     if (output.textContent === text && !output.hidden) return;
-    const scroll = output.scrollTop;
-    const followTail = output.hidden || output.scrollHeight - output.clientHeight - scroll < 16;
+    const viewport = getComputedStyle(output).overflowY === 'visible' ? document.scrollingElement : output;
+    const scroll = viewport.scrollTop;
+    const followTail = output.hidden || viewport.scrollHeight - viewport.clientHeight - scroll < 16;
     output.textContent = text;
     show('container-logs-output',true);
-    output.scrollTop = followTail ? output.scrollHeight : scroll;
+    viewport.scrollTop = followTail ? viewport.scrollHeight : scroll;
   }
 
   function cancelRead() {
@@ -1394,6 +1397,11 @@ export function templateEditor(item,source) {
   goToConsoleView(templateSettingsPath + '/' + path);
 }
 
+export function templateHasUnsavedChanges() {
+  const fields = element('template-source-form')?.querySelectorAll('input[type=text],input:not([type]),textarea') || [];
+  return Array.from(fields).some(input => input.value !== input.defaultValue);
+}
+
 function renderTemplateEditor(item, source) {
   const revision = settingsRevision;
   const status = workspaceText('p','','user-settings-status');
@@ -1419,7 +1427,7 @@ function renderTemplateEditor(item, source) {
       const previous = compose.lastElementChild.value;
       try {
         const text = await file.text();
-        if (upload.lastElementChild.files[0] !== file || compose.lastElementChild.value !== previous) return;
+        if (upload.lastElementChild.disabled || upload.lastElementChild.files[0] !== file || compose.lastElementChild.value !== previous) return;
         compose.lastElementChild.value = text;
         status.textContent = '';
       } catch { status.textContent = '读取 Compose 文件失败。'; }
@@ -1461,9 +1469,18 @@ function renderTemplateEditor(item, source) {
     }
     if (source) body.source = source;
     else body.compose = data.get('compose');
-    await request(item ? templatesPath + '/' + enc(item.id) + '/versions' : templatesPath,body);
-    if (revision === settingsRevision) goToConsoleView(templateSettingsPath);
+    const inputs = form.querySelectorAll('input,textarea');
+    for (const input of inputs) input.disabled = true;
+    try {
+      await request(item ? templatesPath + '/' + enc(item.id) + '/versions' : templatesPath,body);
+      if (revision !== settingsRevision || !form.isConnected) return;
+      form.reset();
+      goToConsoleView(templateSettingsPath);
+    } finally {
+      for (const input of inputs) input.disabled = false;
+    }
   },() => true,status);
+  form.id = 'template-source-form';
   form.className = 'template-editor-form';
   form.append(status);
   element('settings-list').replaceChildren(heading,form);

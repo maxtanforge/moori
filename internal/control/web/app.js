@@ -1,6 +1,6 @@
 import {routeHref,option,field,row,joined,formatContainerPort,dateTime,percent,bytePair,formatBytes,download,deploymentState} from './ui-components.js';
 import {element,enc,show,notice,request,requestNodeResources,trackPageRead,resetPageProgress,setUnauthorizedHandler} from './api.js';
-import {resolveSystemSettingsPath,renderSystemSettings,currentSettingsPath,registrySettingsPath,refreshRegistryDiscovery,templateEditor,createNodeResource,pullNodeImage,nodeById,activeNode} from './management.js';
+import {resolveSystemSettingsPath,renderSystemSettings,currentSettingsPath,registrySettingsPath,refreshRegistryDiscovery,templateHasUnsavedChanges,templateEditor,createNodeResource,pullNodeImage,nodeById,activeNode} from './management.js';
 import './terminal.js';
 import './user-management.js';
 import './webhook-management.js';
@@ -10,7 +10,7 @@ import './platform-audit.js';
 import './image-management.js';
 import './monitoring.js';
 import {parseNodeRoute,nodeRoute,workspaceNodeName,nodePath,renderNodeNavigation,snapshotNode,nodeSnapshot,nodeSnapshotETag,resetNodeWorkspace,loadDirectoryHealth,loadOverviewTotals,nodeDirectoryRevision,nodeNameRevision,rememberNodeDisplayName,setNodeSnapshot,selectWorkspaceNode,renderNodeHeading,directoryHealth,renderNodeDirectory,nodeDisplayNames,renderSidebarNode,applyNodeResourceChanges,captureInventoryPosition,restoreInventoryPosition,filterInventoryList,renderWorkspaceBody,renderNodeRecovery,showNodeDisplayNameEditor,saveNodeDisplayName} from './node-workspace.js';
-import {parseDeploymentEditor,renderMaintenancePage,deploymentEditorPath,maintenanceHasUnsavedChanges,confirmMaintenanceLeave} from './maintenance-page.js';
+import {parseDeploymentEditor,renderMaintenancePage,deploymentEditorPath,maintenanceHasUnsavedChanges} from './maintenance-page.js';
 import './compose-maintenance.js';
 import './container-maintenance.js';
 
@@ -138,6 +138,14 @@ export function renderConsoleView(requested, moveFocus = false) {
   window.scrollTo(0, 0);
 }
 
+function hasUnsavedComposeChanges() {
+  return maintenanceHasUnsavedChanges() || templateHasUnsavedChanges();
+}
+
+function confirmComposeLeave() {
+  return !hasUnsavedComposeChanges() || window.confirm('Compose 配置有未保存的修改。丢弃修改并离开？');
+}
+
 function trackContainerDrilldown(previous,route,path,moving) {
   const drilled = item => item?.container && (item.logs || item.term || item.monitor || item.mode);
   if (moving && drilled(route) && previous?.id === route.id && previous.category === 'containers' &&
@@ -182,7 +190,7 @@ export function goToConsoleView(requested, {fromContainer = false, replace = fal
   const view = platformAdmin && (parseNodeRoute(requested) || parseDeploymentEditor(requested)) ? requested :
     resolveSystemSettingsPath(requested) || permittedConsoleView(requested);
   if (currentRoute() !== view) {
-    if (!confirmMaintenanceLeave()) return false;
+    if (!confirmComposeLeave()) return false;
     const nextState = view === 'account' ? {...state,accountOrigin:currentRoute()} :
       fromContainer && nodeRoute?.container ? {...state,containerOrigin:currentRoute()} : state;
     if (!replace) historyIndex++;
@@ -220,7 +228,7 @@ window.addEventListener('popstate', () => {
     restoringEditorHistory = false;
     if (route === renderedRoute && index === historyIndex) return;
   }
-  if (route !== renderedRoute && !confirmMaintenanceLeave()) {
+  if (route !== renderedRoute && !confirmComposeLeave()) {
     // The browser already traversed. Keep the editor, selection, and scroll position.
     if (Number.isInteger(index) && index !== historyIndex) {
       restoringEditorHistory = true;
@@ -932,7 +940,7 @@ action('download-compose', () => {
   download('compose.' + issuedAgentID + '.yml', compose);
 });
 window.addEventListener('beforeunload', event => {
-  if (issuedAgentID || maintenanceHasUnsavedChanges()) { event.preventDefault(); event.returnValue = ''; }
+  if (issuedAgentID || hasUnsavedComposeChanges()) { event.preventDefault(); event.returnValue = ''; }
 });
 
 action('setup-form', async () => {
@@ -959,7 +967,7 @@ function loginFeedback(message,tone) {
   notice(message,tone,element('login-feedback'));
 }
 action('logout', async () => {
-  if (!confirmMaintenanceLeave()) return;
+  if (!confirmComposeLeave()) return;
   await request('/api/v1/auth/logout', {});
   signedOut();
 });
