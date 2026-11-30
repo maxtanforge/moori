@@ -2,7 +2,6 @@ package dispatch
 
 import (
 	"net/http"
-	"net/netip"
 	"time"
 
 	"github.com/maxtanforge/moori/internal/control/storage"
@@ -11,8 +10,8 @@ import (
 	"github.com/maxtanforge/moori/internal/transport/imagearchive"
 )
 
-func ImageArchiveEndpoint(store *storage.Store, relay *imagearchive.Relay, proxies ...netip.Prefix) http.Handler {
-	return relayEndpoint(store, proxies, "remote image archives require verified HTTPS", func(w http.ResponseWriter, r *http.Request, peer agentwire.Peer) {
+func ImageArchiveEndpoint(store *storage.Store, relay *imagearchive.Relay) http.Handler {
+	return relayEndpoint(store, func(w http.ResponseWriter, r *http.Request, peer agentwire.Peer) {
 		id := r.PathValue("operation")
 		request, err := store.RunningNodeOperation(r.Context(), peer.ID, peer.Generation, id, time.Now())
 		if err != nil {

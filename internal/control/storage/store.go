@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/maxtanforge/moori/internal/core/deployment"
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/release"
 	"github.com/maxtanforge/moori/internal/platform/sqlite"
 )
@@ -39,6 +40,7 @@ var agentIdentityHistory string
 var indexes string
 
 type Store struct {
+	controlSessions map[controlPeer]*liveControl
 	db              *sql.DB
 	agentSessionsMu sync.Mutex
 	agentSessions   map[*agentSession]struct{}
@@ -47,22 +49,17 @@ type Store struct {
 	composeDraftKey [32]byte
 }
 
-// The initial schema has its own identity, distinct from the retired migration chain.
-const controlApplicationID = 0x4d4f4f64
+// The service and its backups have independent format identifiers.
+const controlApplicationID = 0x4d4f4f66
+const controlSchemaVersion = len(controlMigrations)
 
-// controlSchemaVersion counts the migrations applied after the initial schema.
-const controlSchemaVersion = 4
+// Only a migrated active node can claim its former placement generation once.
+const pairingHandoffSchema = "ALTER TABLE agent_credentials ADD COLUMN pairing_handoff INTEGER NOT NULL DEFAULT 0 CHECK(pairing_handoff IN (0,1))"
 
-const agentVersionSchema = "ALTER TABLE agent_credentials ADD COLUMN reported_version TEXT NOT NULL DEFAULT ''"
+var controlMigrations = [...]string{schema + "\n" + indexes + "\n" + agentIdentityHistory + "\n" + retiredWorkSchema, pairingHandoffSchema, recoveryOperationSchema}
 
 func Open(ctx context.Context, path string) (*Store, error) {
-	db, err := sqlite.Open(ctx, path, controlApplicationID, schema, indexes, agentIdentityHistory, agentVersionSchema)
-	if hasFormat(err, previousControlID) {
-		if err = upgradeControl(ctx, path, true); err != nil {
-			return nil, fmt.Errorf("upgrade control database %q: %w", path, err)
-		}
-		db, err = sqlite.Open(ctx, path, controlApplicationID, schema, indexes, agentIdentityHistory, agentVersionSchema)
-	}
+	db, err := sqlite.OpenCurrent(ctx, path, controlApplicationID, controlMigrations[:]...)
 	if err != nil {
 		return nil, err
 	}
@@ -207,6 +204,22 @@ func (s *Store) admitSnapshot(ctx context.Context, a Admission, snapshot release
 	}
 	if containerTarget {
 		return "", ErrInvalid
+	}
+	var assigned string
+	var generation int64
+	err = tx.QueryRowContext(ctx, "SELECT agent,generation FROM target_assignments WHERE target=?", a.Target).Scan(&assigned, &generation)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	if assigned != "" {
+		if err := requireNodeCapability(ctx, tx, assigned, generation, nodecaps.Deployment); err != nil {
+			return "", err
+		}
+		if len(snapshot.SecretReferences()) > 0 {
+			if err := requireNodeCapability(ctx, tx, assigned, generation, nodecaps.Secrets); err != nil {
+				return "", err
+			}
+		}
 	}
 	initial := deployment.Queued
 	if _, err := tx.ExecContext(ctx, `INSERT INTO deployments(id,project,caller,request_key,target,release_id,digest,state,credential_id,rollback_of,rollback_reason,human_submitter)

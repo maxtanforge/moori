@@ -71,6 +71,14 @@ const externalAssignmentMatches = `EXISTS (SELECT 1 FROM target_assignments actu
 
 const invalidExternalAssignment = externalResourcesInSnapshot + " AND NOT " + externalAssignmentMatches
 
+// Both newly claimed and repeated offers must still match the node's negotiated versions.
+func deploymentCapabilitiesSQL(agent, generation string) string {
+	return `NOT EXISTS (SELECT 1 FROM agent_credentials ac WHERE ac.agent=` + agent + ` AND ac.generation=` + generation + `
+ AND (NOT EXISTS (SELECT 1 FROM json_each(ac.reported_capabilities) WHERE value='deployment.compose/1')
+ OR (EXISTS (SELECT 1 FROM json_each(p.document,'$.secrets')) AND NOT EXISTS
+ (SELECT 1 FROM json_each(ac.reported_capabilities) WHERE value='deployment.secrets/1'))))`
+}
+
 // NextOffer reuses an unacknowledged offer before claiming new work. Claiming,
 // target locking and expiry handling run inside one immediate transaction.
 func (s *Store) NextOffer(ctx context.Context, agent string, generation int64, now time.Time, ttl time.Duration) (Offer, error) {
@@ -109,8 +117,12 @@ func (s *Store) NextOffer(ctx context.Context, agent string, generation int64, n
 	if err := rejectStaleExternalQueued(ctx, tx, agent, generation); err != nil {
 		return Offer{}, err
 	}
+	if err := rejectIncompatibleQueued(ctx, tx, agent, generation); err != nil {
+		return Offer{}, err
+	}
 	offer, err := scanOffer(tx.QueryRowContext(ctx, offerQuery+`
  WHERE d.agent=? AND d.generation=? AND d.state=? AND d.agent_accepted=0
+ AND `+deploymentCapabilitiesSQL("d.agent", "d.generation")+`
  AND NOT EXISTS (SELECT 1 FROM deployment_cancellations c WHERE c.deployment_id=d.id)
  AND NOT (`+invalidExternalAssignment+`)
  AND `+canDispatchTarget+`
@@ -134,6 +146,7 @@ func claimQueued(ctx context.Context, tx *sql.Tx, agent string, generation int64
 	err := tx.QueryRowContext(ctx, `SELECT d.id,d.target FROM deployments d
  JOIN target_assignments a ON a.target=d.target JOIN snapshots p ON p.deployment_id=d.id
  WHERE a.agent=? AND a.generation=? AND d.state=?
+ AND `+deploymentCapabilitiesSQL("a.agent", "a.generation")+`
  AND `+canDispatchTarget+`
  AND `+credentialActive+`
  AND NOT (`+invalidExternalAssignment+`)
@@ -200,7 +213,35 @@ func (s *Store) AcknowledgeOffer(ctx context.Context, execution, agent string, g
 	if execution == "" || agent == "" || generation <= 0 {
 		return ErrInvalid
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE deployments SET agent_accepted=1
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `UPDATE deployments SET agent_accepted=1
  WHERE execution_id=? AND agent=? AND generation=?`, execution, agent, generation)
-	return expectOne(res, err, ErrConflict)
+	if err = expectOne(res, err, ErrConflict); errors.Is(err, ErrConflict) {
+		return disposeRetiredReceipt(ctx, tx, "execution", execution, agent, generation, "offer accepted")
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Unclaimed deployments have no side effects. Close incompatible work with
+// an actionable reason when the currently assigned Agent polls for an offer.
+func rejectIncompatibleQueued(ctx context.Context, tx *sql.Tx, agent string, generation int64) error {
+	filter := ` FROM deployments d JOIN target_assignments a ON a.target=d.target
+ JOIN agent_credentials ac ON ac.agent=a.agent AND ac.generation=a.generation
+ JOIN snapshots p ON p.deployment_id=d.id
+ WHERE d.state='queued' AND a.agent=? AND a.generation=? AND NOT ` + deploymentCapabilitiesSQL("a.agent", "a.generation")
+	if _, err := tx.ExecContext(ctx, `INSERT INTO deployment_audit(deployment_id,state,reason)
+ SELECT d.id,'failed','Assigned Agent no longer supports ' || CASE
+ WHEN NOT EXISTS(SELECT 1 FROM json_each(ac.reported_capabilities) WHERE value='deployment.compose/1')
+ THEN 'deployment.compose/1' ELSE 'deployment.secrets/1' END`+filter, agent, generation); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE deployments SET state='failed' WHERE id IN (SELECT d.id`+filter+")", agent, generation)
+	return err
 }

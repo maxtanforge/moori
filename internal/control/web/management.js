@@ -585,7 +585,6 @@ export function containerOperationMessage(message) {
   if (message === 'multiple enabled registries match this image at the same repository prefix') return '存在多个同域名、同前缀的共享仓库，请选择本次使用的仓库。';
   if (['Docker could not pull the container image','Docker could not pull the registry image'].includes(message)) return '目标节点拉取镜像失败。请核对镜像路径、版本、节点网络和仓库读取权限。';
   if (message === 'registry operation credentials are unavailable') return '节点未能取得本次拉取的仓库凭证，请核对仓库配置和连接状态。';
-  if (message === 'private registry credentials require verified HTTPS') return '请使用 wss:// 地址连接 Agent。已经使用 WSS 时，请将主服务和 Agent 都更新到支持共享仓库凭证加密传递的版本，再重试。';
   if (message === 'anonymous image pull failed; pull private images through an authorized registry first') return '匿名拉取镜像失败。如果是私有镜像，请先通过已授权的仓库拉取。';
   return message;
 }

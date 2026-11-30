@@ -6,6 +6,8 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"github.com/gorilla/websocket"
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,7 +19,7 @@ func TestCredentialAuthenticatesChannelAndBoundsFrames(t *testing.T) {
 	failure := make(chan error, 1)
 	h := Handler{
 		Authenticate: func(r *http.Request) (Peer, error) {
-			if r.Header.Get("Authorization") != "Bearer test-token" {
+			if r.Header.Get("X-Test-Peer") != "authorized" {
 				return Peer{}, errors.New("denied")
 			}
 			return Peer{ID: "agent", Generation: 2}, nil
@@ -39,11 +41,15 @@ func TestCredentialAuthenticatesChannelAndBoundsFrames(t *testing.T) {
 	clientTLS := &tls.Config{RootCAs: trust, MinVersion: tls.VersionTLS12}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if c, err := DialCredential(ctx, target, clientTLS, "wrong-token"); err == nil {
+	dialer := websocket.Dialer{TLSClientConfig: clientTLS, Subprotocols: []string{protocol}}
+	dial := func(value string) (*Channel, error) {
+		return dialChannel(ctx, &dialer, target, http.Header{"X-Test-Peer": {value}}, nodecaps.Supported())
+	}
+	if c, err := dial("denied"); err == nil {
 		c.Close()
 		t.Fatal("accepted invalid credential")
 	}
-	c, err := DialCredential(ctx, target, clientTLS, "test-token")
+	c, err := dial("authorized")
 	if err != nil {
 		t.Fatal(err)
 	}

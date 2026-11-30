@@ -2,7 +2,6 @@ package human
 
 import (
 	"net/http"
-	"net/netip"
 	"time"
 
 	"github.com/maxtanforge/moori/internal/control/storage"
@@ -10,15 +9,19 @@ import (
 	"github.com/maxtanforge/moori/internal/transport/imagearchive"
 )
 
-func MountImageArchives(mux *http.ServeMux, store *storage.Store, relay *imagearchive.Relay, proxies ...netip.Prefix) {
-	h := &handler{store: store, trustedProxies: proxies}
+func MountImageArchives(mux *http.ServeMux, store *storage.Store, relay *imagearchive.Relay) {
+	h := &handler{store: store}
 	handle := func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("operation")
-		action, err := store.HumanImageTransfer(r.Context(), h.getSession(r), r.PathValue("agent"), id, time.Now())
+		token := h.getSession(r)
+		action, err := store.HumanImageTransfer(r.Context(), token, r.PathValue("agent"), id, time.Now())
 		if err != nil {
 			writeError(w, err)
 			return
 		}
+		ctx, cancel := h.adminStreamContext(r.Context(), token)
+		defer cancel()
+		r = r.WithContext(ctx)
 		switch {
 		case r.Method == http.MethodGet && action == nodeops.ImageExport:
 			imagearchive.ReceiveHTTP(w, r, relay, id, "docker-image.tar")

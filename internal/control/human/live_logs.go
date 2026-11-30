@@ -5,20 +5,20 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/netip"
 	"strconv"
 	"sync"
 	"time"
 
 	"github.com/maxtanforge/moori/internal/control/storage"
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/nodeops"
 	"github.com/maxtanforge/moori/internal/transport/logstream"
 )
 
 type FollowContainerLogs func(context.Context, string, int, bool, bool) (io.ReadCloser, error)
 
-func MountLiveLogs(mux *http.ServeMux, store *storage.Store, broker *logstream.Broker, local FollowContainerLogs, proxies ...netip.Prefix) {
-	h := &handler{store: store, trustedProxies: proxies}
+func MountLiveLogs(mux *http.ServeMux, store *storage.Store, broker *logstream.Broker, local FollowContainerLogs) {
+	h := &handler{store: store}
 	active := make(chan struct{}, 8)
 	mux.HandleFunc("GET /api/v1/nodes/{agent}/containers/{container}/log-stream", h.guard(func(w http.ResponseWriter, r *http.Request) {
 		agent, id := r.PathValue("agent"), r.PathValue("container")
@@ -32,7 +32,8 @@ func MountLiveLogs(mux *http.ServeMux, store *storage.Store, broker *logstream.B
 			writeError(w, storage.ErrInvalid)
 			return
 		}
-		admin, err := h.store.HumanPlatformAdmin(r.Context(), h.getSession(r))
+		token := h.getSession(r)
+		admin, err := h.store.HumanPlatformAdmin(r.Context(), token)
 		if err != nil {
 			writeError(w, err)
 			return
@@ -45,6 +46,16 @@ func MountLiveLogs(mux *http.ServeMux, store *storage.Store, broker *logstream.B
 			writeError(w, err)
 			return
 		}
+		if err := store.RequireNodeCapability(r.Context(), agent, generation, nodecaps.Logs); err != nil {
+			writeError(w, err)
+			return
+		}
+		streamCtx, releaseNode, brokerKey, err := h.nodeStreamContext(r.Context(), agent, generation)
+		if err != nil {
+			http.Error(w, "node control connection unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		defer releaseNode()
 		select {
 		case active <- struct{}{}:
 			defer func() { <-active }()
@@ -52,7 +63,9 @@ func MountLiveLogs(mux *http.ServeMux, store *storage.Store, broker *logstream.B
 			http.Error(w, "too many active log streams", http.StatusTooManyRequests)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), logstream.StreamTimeout)
+		authorized, release := h.adminStreamContext(streamCtx, token)
+		defer release()
+		ctx, cancel := context.WithTimeout(authorized, logstream.StreamTimeout)
 		defer cancel()
 		started := false
 		consume := func(reader io.Reader) error {
@@ -90,7 +103,7 @@ func MountLiveLogs(mux *http.ServeMux, store *storage.Store, broker *logstream.B
 		}
 		err = logstream.ErrUnavailable
 		if broker != nil {
-			err = broker.Receive(ctx, agent, generation, id, tail, timestamps, allRuns, consume)
+			err = broker.Receive(ctx, brokerKey, generation, id, tail, timestamps, allRuns, consume)
 		}
 		if err != nil && !started && r.Context().Err() == nil {
 			if errors.Is(err, logstream.ErrBusy) {

@@ -6,9 +6,15 @@ bin/
 *.db.resources-wal
 *.db.resources-shm
 *.key
+*.authority
+*.identity/
+.node-identity-*
+*.pre-upgrade-*.sqlite*
+.moori-backup-*.sqlite*
 .moori-key-*
 server-data/
 agent-data/
 initial-admin-password.txt
 node_modules/
 dist/
+.claude/

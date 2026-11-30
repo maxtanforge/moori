@@ -2,9 +2,6 @@ package dispatch_test
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -12,13 +9,14 @@ import (
 	"time"
 
 	"github.com/maxtanforge/moori/internal/control/dispatch"
+	"github.com/maxtanforge/moori/internal/control/dispatch/dispatchtest"
 	"github.com/maxtanforge/moori/internal/control/storage"
 	"github.com/maxtanforge/moori/internal/core/deployment"
+	"github.com/maxtanforge/moori/internal/core/nodeops"
 	"github.com/maxtanforge/moori/internal/core/release"
 	"github.com/maxtanforge/moori/internal/node/executor"
 	"github.com/maxtanforge/moori/internal/node/ledger"
 	"github.com/maxtanforge/moori/internal/node/session"
-	"github.com/maxtanforge/moori/internal/transport/agentwire"
 )
 
 func TestRestoredControlReceivesInventoryAndDispatchesOnlyAfterRelease(t *testing.T) {
@@ -80,20 +78,27 @@ func TestRestoredControlReceivesInventoryAndDispatchesOnlyAfterRelease(t *testin
 		}
 	}
 
-	srv := httptest.NewUnstartedServer(dispatch.Endpoint(ctx, restored, dispatch.EndpointOptions{}))
-	srv.StartTLS()
-	defer srv.Close()
-	serverRoots := x509.NewCertPool()
-	serverRoots.AddCert(srv.Certificate())
+	// Both operations occurred after the backup. One completed before the Agent
+	// stopped; the interrupted one will be reported as uncertain on reconnect.
+	finished := strings.Repeat("a", 32)
+	for _, op := range []string{finished, strings.Repeat("b", 32)} {
+		if ok, err := book.BeginNodeOperation(ctx, op); err != nil || !ok {
+			t.Fatalf("seed operation receipt: %v, %v", ok, err)
+		}
+	}
+	if err := book.FinishNodeOperation(ctx, nodeops.Operation{ID: finished, State: nodeops.Succeeded, Result: &nodeops.Result{}}); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := dispatchtest.New(t, restored, dispatch.Endpoint(ctx, restored, dispatch.EndpointOptions{}))
+	dial := srv.Pair(t, agentToken)
 	var runs atomic.Int32
 	runner := executor.Runner{Ledger: book, Apply: func(context.Context, executor.Plan) error {
 		runs.Add(1)
 		return nil
 	}}
 	client := session.Client{Session: session.Session{Ledger: book}, Interval: 20 * time.Millisecond,
-		Dial: func(ctx context.Context) (*agentwire.Channel, error) {
-			return agentwire.DialCredential(ctx, "wss"+strings.TrimPrefix(srv.URL, "https"), &tls.Config{RootCAs: serverRoots}, agentToken)
-		},
+		Dial:    dial.Control,
 		Execute: runner.RunAccepted,
 	}
 	done := make(chan error, 1)
@@ -137,6 +142,10 @@ func TestRestoredControlReceivesInventoryAndDispatchesOnlyAfterRelease(t *testin
 			}
 			if status.InventoriedAgents == 0 {
 				continue
+			}
+			receipts, err := book.RecoverNodeOperations(ctx)
+			if err != nil || len(receipts) != 0 {
+				t.Fatalf("inventory completed with pending operations: %d, %v", len(receipts), err)
 			}
 			if status.ObservedExecutions != 1 || status.Reports != 0 {
 				t.Fatalf("expected only retained inventory, got %+v", status)

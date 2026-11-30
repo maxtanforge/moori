@@ -78,7 +78,7 @@ try {
     await until("!document.getElementById('setup-panel').hidden");
     await evaluate(`var f=document.getElementById('setup-form'); f.elements.username.value='admin'; f.elements.password.value='initial password'; f.elements.confirmation.value='initial password'; f.requestSubmit()`);
     await until("!document.getElementById('console').hidden && document.getElementById('workspace-username').textContent === 'admin'");
-    assert.equal(await evaluate("document.getElementById('agent-endpoint').value === (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/agent/v1/connect'"), true);
+    assert.equal(await evaluate("document.getElementById('agent-endpoint').value === (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/agent/v1/tunnel'"), true);
     await evaluate("document.getElementById('logout').click()");
     await until("!document.getElementById('login-panel').hidden");
     await evaluate(`var f=document.getElementById('login-form'); f.elements.username.value='admin'; f.elements.password.value='initial password'; f.requestSubmit()`);
@@ -183,6 +183,17 @@ try {
     assert.equal(await evaluate("fetch('/_test/report-version/0.3.0',{method:'POST'}).then(r => r.status)"),204);
     await evaluate('refreshVisibleNodeViews()');
     await until("document.getElementById('node-list').textContent.includes('远程 Agent 0.3.0')");
+    const checkNodeColumns = async () => {
+      const rows = await evaluate(`[...document.querySelectorAll('#node-list .environment-row')].map(row => {
+        const cells = [...row.children].map(cell => cell.getBoundingClientRect());
+        return [...cells.slice(0,4).map(cell => cell.left), cells[4].left + cells[4].width / 2];
+      })`);
+      assert.ok(rows.length >= 2, 'compare local and remote rows');
+      for (const row of rows.slice(1)) {
+        row.forEach((x,i) => assert.ok(Math.abs(x - rows[0][i]) < 1, 'node column ' + i + ' is misaligned'));
+      }
+    };
+    await checkNodeColumns();
     await screenshot('environment-directory');
     await evaluate(`const contactFilter = document.getElementById('node-contact-filter');
       contactFilter.value = 'offline'; contactFilter.dispatchEvent(new Event('change'));`);
@@ -191,7 +202,10 @@ try {
     await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true},sessionId);
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#node-list .environment-row:first-child .environment-metric')).map(metric => !!metric.getClientRects().length)"), [true,true]);
+    await checkNodeColumns();
     await screenshot('environment-directory-mobile');
+    await send('Emulation.setDeviceMetricsOverride',{width:900,height:900,deviceScaleFactor:1,mobile:false},sessionId);
+    await checkNodeColumns();
     await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
     assert.equal(await evaluate("document.getElementById('node-workspace').hidden"), true);
     assert.deepEqual(await evaluate("['reload-node-directory','reload-resources'].map(id => { const b = document.getElementById(id); return [b.getAttribute('aria-label'), b.title, b.querySelector('svg')?.getAttribute('aria-hidden')]; })"), [
@@ -2026,12 +2040,12 @@ try {
     await evaluate("window.fetch=beforeDeleteFetch; document.querySelector('#management-content .danger').click()");
     await until("!document.getElementById('management-dialog').open && !document.querySelector('[data-delete-node=retired-node]') && !document.querySelector('#resource-node option[value=retired-node]')");
     const issuedToken = await evaluate(`document.getElementById('agent-token-value').value`);
-    assert.match(issuedToken, /^[A-Za-z0-9_-]{43}$/);
+    assert.match(issuedToken, /^moori1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/);
     assert.deepEqual(await evaluate(`fetch('/api/v1/projects/my-app/targets').then(r=>r.json()).then(page=>page.items.map(item=>[item.id,item.state || 'compose']))`),[['compose-ci','compose'],['edge-ci','container'],['my-production','compose']]);
     // Inspect generated download data without persisting a test credential.
     await evaluate(`var blobs=[]; URL.createObjectURL=(blob)=>{blobs.push(blob);return 'blob:test'}; HTMLAnchorElement.prototype.click=function(){}; document.getElementById('download-credential').click(); document.getElementById('download-compose').click()`);
     const downloads = await evaluate(`Promise.all(blobs.map(blob=>blob.text()))`);
-    assert.match(downloads[0], /^[A-Za-z0-9_-]{43}\n$/);
+    assert.match(downloads[0], /^moori1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}\n$/);
     assert.equal(downloads[0].trim(), issuedToken);
     assert.ok(downloads[1].includes('moori-agent-data:/data\n') && downloads[1].includes('\nvolumes:\n  moori-agent-data:'));
     assert.ok(downloads[1].includes('MOORI_AGENT_TOKEN:') && downloads[1].includes('MOORI_ENDPOINT:') && !downloads[1].includes(issuedToken));

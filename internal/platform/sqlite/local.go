@@ -21,6 +21,15 @@ func DefaultPath(name string) string {
 }
 
 func Open(ctx context.Context, path string, applicationID int, migrations ...string) (*sql.DB, error) {
+	return open(ctx, path, applicationID, migrations, true)
+}
+
+// OpenCurrent initializes an empty store, but requires an explicit upgrade for older stores.
+func OpenCurrent(ctx context.Context, path string, applicationID int, migrations ...string) (*sql.DB, error) {
+	return open(ctx, path, applicationID, migrations, false)
+}
+
+func open(ctx context.Context, path string, applicationID int, migrations []string, allowUpgrade bool) (*sql.DB, error) {
 	uri, err := databaseURI(path)
 	if err != nil {
 		return nil, err
@@ -37,7 +46,7 @@ func Open(ctx context.Context, path string, applicationID int, migrations ...str
 	// absorbs contention between them.
 	db.SetMaxOpenConns(4)
 	db.SetMaxIdleConns(4)
-	if err := migrate(ctx, db, applicationID, migrations); err != nil {
+	if err := migrate(ctx, db, applicationID, migrations, allowUpgrade); err != nil {
 		db.Close()
 		return nil, databaseStartupError("initialize", path, err)
 	}
@@ -104,7 +113,7 @@ func (e *IdentityError) Error() string {
 	return fmt.Sprintf("unsupported database identity %d or schema version %d", e.Owner, e.Version)
 }
 
-func migrate(ctx context.Context, db *sql.DB, applicationID int, migrations []string) error {
+func migrate(ctx context.Context, db *sql.DB, applicationID int, migrations []string, allowUpgrade bool) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -131,6 +140,8 @@ func migrate(ctx context.Context, db *sql.DB, applicationID int, migrations []st
 		}
 	case version < 1 || version > len(migrations) || owner != applicationID:
 		return &IdentityError{owner, version}
+	case !allowUpgrade && version < len(migrations):
+		return fmt.Errorf("schema upgrade required; start moori serve to create the pre-upgrade snapshot and upgrade: %w", &IdentityError{owner, version})
 	}
 	for i := version; i < len(migrations); i++ {
 		if _, err := tx.ExecContext(ctx, migrations[i]); err != nil {

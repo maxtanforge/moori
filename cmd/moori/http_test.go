@@ -2,12 +2,16 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"errors"
 	"github.com/maxtanforge/moori/internal/control/storage"
 	"github.com/maxtanforge/moori/internal/transport/agentwire"
+	"github.com/maxtanforge/moori/internal/transport/nodeidentity"
+	"github.com/maxtanforge/moori/internal/transport/nodetunnel"
 	"net"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"testing"
 	"time"
@@ -80,11 +84,12 @@ func TestServeHTTPWithoutCertificates(t *testing.T) {
 			if err != nil {
 				t.Error(err)
 			}
-		case <-time.After(6 * time.Second):
+		case <-time.After(10 * time.Second):
 			t.Error("server did not stop")
 		}
 	}()
-	client := &http.Client{Timeout: time.Second}
+	client := &http.Client{Transport: http.DefaultTransport.(*http.Transport).Clone(), Timeout: time.Second}
+	defer client.CloseIdleConnections()
 	for i := 0; i < 50; i++ {
 		select {
 		case err := <-done:
@@ -98,7 +103,47 @@ func TestServeHTTPWithoutCertificates(t *testing.T) {
 			if response.StatusCode != 200 {
 				t.Fatalf("health %d", response.StatusCode)
 			}
-			channel, err := agentwire.DialCredential(ctx, "ws://"+address+"/agent/v1/connect", nil, token)
+			for _, path := range []string{"/agent/v1/connect", "/agent/v1/exec-stream", "/agent/v1/log-stream/next", "/agent/v1/operations/id/registry", "/v1/enroll"} {
+				reply, err := client.Get("http://" + address + path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				reply.Body.Close()
+				if reply.StatusCode != http.StatusNotFound {
+					t.Fatalf("public %s = %d", path, reply.StatusCode)
+				}
+			}
+			authority, err := nodeidentity.LoadAuthority(db + ".authority")
+			if err != nil {
+				t.Fatal(err)
+			}
+			node, err := nodeidentity.LoadClient(t.TempDir(), authority.Invitation(token))
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := &url.URL{Scheme: "ws", Host: address, Path: nodetunnel.Path}
+			dial := func(cfg *tls.Config) agentwire.TunnelDial {
+				return func(ctx context.Context) (net.Conn, error) { return nodetunnel.DialTLS(ctx, target, nil, cfg) }
+			}
+			bootstrap := dial(node.TLSConfig()).HTTP(5*time.Second, 5*time.Second)
+			defer bootstrap.CloseIdleConnections()
+			req, err := http.NewRequestWithContext(ctx, "GET", "https://moori.internal/agent/v1/log-stream/next", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+			unpaired, err := bootstrap.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			unpaired.Body.Close()
+			if unpaired.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("unpaired node: %d", unpaired.StatusCode)
+			}
+			if err = node.Enroll(ctx, bootstrap); err != nil {
+				t.Fatal(err)
+			}
+			channel, err := dial(node.TLSConfig()).Control(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}

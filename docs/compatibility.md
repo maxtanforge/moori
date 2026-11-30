@@ -9,7 +9,7 @@
 | Agent | Linux，发布脚本提供 amd64 / arm64 产物 |
 | Docker | 启用 local 的主服务与远程 Agent 均须能访问各自节点的 `/var/run/docker.sock` |
 | Compose | `docker compose` 插件，支持 `up --wait` 和使用到的健康检查字段；不使用独立 v1 命令 |
-| 容器镜像 | 主服务与 Agent 的 Dockerfile 均从 `docker:28-cli` 提取 Docker CLI 和 Compose 插件 |
+| 容器镜像 | 默认主服务镜像使用 Alpine 的 Docker CLI；Agent 镜像内置 `docker:28-cli` 的 CLI。两者都从 `docker:28-cli` 提取 Compose 插件 |
 | 数据目录 | Agent 账本、凭证及密钥目录私有；容器密钥目录与宿主绝对路径一致 |
 | Git / CI | 节点不需要 Git；外部流水线构建镜像并通过 API 或 webhook 触发部署 |
 | 浏览器 | 支持当前内嵌页面所用的标准 JavaScript、Fetch 和 Cookie |
@@ -18,7 +18,7 @@
 
 ## 更新
 
-主服务和 Agent 使用同一仓库版本构建。更新前停止提交新工作，等待已知执行结束并处置不确定执行，完成数据库与密钥备份。升级至 0.3.2 时沿用原数据卷和密钥。旧控制库首次打开时自动备份并原地升级，预留备份与 SQLite 临时文件所需空间。升级后核查节点连接、环境授权和部署记录。
+0.4.0 主服务和远程 Agent 使用同版本的构建产物，首次部署使用新的 Moori 数据目录。已有实例可沿用原卷启动，主服务会自动备份并升级支持的旧主库。日常重启保留数据库、服务身份、节点身份和执行账本。[升级与回退](deployment.md#从旧主库迁移)
 
 使用私有镜像前，在主服务配置[共享仓库凭证](docker-management.md#registry)。本机和 Agent 通过各自的 Docker Engine 拉取镜像。
 

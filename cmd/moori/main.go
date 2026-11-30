@@ -1,4 +1,4 @@
-// moori serves HTTP behind a gateway, with optional direct TLS.
+// moori serves the console, public API and Agent tunnel.
 package main
 
 import (
@@ -6,13 +6,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/maxtanforge/moori/internal/platform/datadirlock"
 	"log/slog"
 	"net"
 	"net/http"
-	"net/netip"
 	"os"
 	"os/signal"
-	"strings"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -30,6 +30,7 @@ import (
 	"github.com/maxtanforge/moori/internal/transport/execstream"
 	"github.com/maxtanforge/moori/internal/transport/imagearchive"
 	"github.com/maxtanforge/moori/internal/transport/logstream"
+	"github.com/maxtanforge/moori/internal/transport/nodeidentity"
 )
 
 func defaultDB() string { return sqlite.DefaultPath("moori.db") }
@@ -45,7 +46,7 @@ func run(ctx context.Context, args []string) error {
 		return serve(ctx, args[1:])
 	case "retire-local-execution":
 		return retireLocalExecution(ctx, args[1:])
-	case "backup-db", "verify-backup", "prepare-restore", "restore-status", "restore-inventory", "restore-release-target":
+	case "migrate-db", "backup-db", "verify-backup", "prepare-restore", "restore-status", "restore-inventory", "restore-release-target":
 		return backupCommand(ctx, args[0], args[1:])
 	case "agent-health":
 		return agentHealth(ctx, args[1:])
@@ -104,6 +105,14 @@ func serve(ctx context.Context, args []string) error {
 			return err
 		}
 	}
+	owner, err := datadirlock.Acquire(filepath.Dir(*db))
+	if err != nil {
+		return err
+	}
+	defer owner.Close()
+	if err := storage.UpgradeForServe(ctx, *db); err != nil {
+		return fmt.Errorf("check control database upgrade: %w", err)
+	}
 	store, err := storage.Open(ctx, *db)
 	if err != nil {
 		return err
@@ -154,7 +163,6 @@ func serve(ctx context.Context, args []string) error {
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	archives := new(imagearchive.Relay)
-	mux.Handle("GET /agent/v1/connect", dispatch.Endpoint(ctx, store, dispatch.EndpointOptions{Logs: logs, Health: health, NodeState: nodeState, Authenticate: dispatch.AuthenticateCredential(store), AbortArchive: archives.Abort}))
 	automaticSecretKey := *secretPath == ""
 	if automaticSecretKey {
 		*secretPath = defaultSecretKeyPath(*db)
@@ -166,24 +174,15 @@ func serve(ctx context.Context, args []string) error {
 	if keyForSecrets == (storage.SecretKey{}) {
 		slog.Warn("control secret key missing for existing vault; restore the original key and restart", "path", *secretPath)
 	}
-	mux.Handle("POST /agent/v1/executions/{execution}/secrets", dispatch.CredentialSecretEndpoint(store, keyForSecrets))
-	trustedProxies, err := configuredTrustedProxies(os.Getenv("MOORI_TRUSTED_PROXY_CIDRS"))
+	authority, err := nodeidentity.LoadAuthority(*db + ".authority")
 	if err != nil {
-		return err
+		return fmt.Errorf("load Agent authority: %w", err)
 	}
-	mux.Handle("POST /agent/v1/executions/{execution}/registry", dispatch.CredentialRegistryEndpoint(store, keyForSecrets, trustedProxies...))
-	mux.Handle("POST /agent/v1/operations/{operation}/registry", dispatch.CredentialRegistryOperationEndpoint(store, keyForSecrets, trustedProxies...))
-	human.MountRegistries(mux, store, keyForSecrets, trustedProxies...)
-	archiveEndpoint := dispatch.ImageArchiveEndpoint(store, archives, trustedProxies...)
-	mux.Handle("GET /agent/v1/operations/{operation}/image-archive", archiveEndpoint)
-	mux.Handle("POST /agent/v1/operations/{operation}/image-archive", archiveEndpoint)
-	human.MountImageArchives(mux, store, archives, trustedProxies...)
 	execBroker := new(execstream.Broker)
-	mux.Handle("GET /agent/v1/exec-stream", dispatch.ExecStreamEndpoint(store, execBroker, trustedProxies...))
 	liveLogs := new(logstream.Broker)
-	logEndpoint := dispatch.LiveLogEndpoint(store, liveLogs, trustedProxies...)
-	mux.Handle("GET /agent/v1/log-stream/next", logEndpoint)
-	mux.Handle("POST /agent/v1/log-stream/{ticket}", logEndpoint)
+	mountAgentTransport(ctx, mux, store, authority, keyForSecrets, archives, execBroker, liveLogs, dispatch.EndpointOptions{Logs: logs, Health: health, NodeState: nodeState, AbortArchive: archives.Abort})
+	human.MountRegistries(mux, store, keyForSecrets)
+	human.MountImageArchives(mux, store, archives)
 	mux.Handle("POST /api/v1/deployments", ci.Handler{Store: store})
 	ci.MountContainerWebhooks(mux, store)
 	ci.MountContainerDeployments(mux, store)
@@ -239,12 +238,13 @@ func serve(ctx context.Context, args []string) error {
 		stopMonitoring := monitoring.start(ctx, store, health, local.enabled)
 		defer stopMonitoring()
 	}
-	human.Mount(mux, store, human.ViewOptions{Logs: logs, Health: health, NodeState: nodeState, LocalExecution: local.enabled, LocalMessage: local.message, RunLocalOperation: local.runOperation, TrustedProxies: trustedProxies})
-	human.MountLiveLogs(mux, store, liveLogs, local.followLogs, trustedProxies...)
-	human.MountContainerTerminal(mux, store, execBroker, local.startTerminal, trustedProxies...)
+	human.Mount(mux, store, human.ViewOptions{Logs: logs, Health: health, NodeState: nodeState, LocalExecution: local.enabled, LocalMessage: local.message, RunLocalOperation: local.runOperation, AgentInvitation: authority.Invitation})
+	human.MountLiveLogs(mux, store, liveLogs, local.followLogs)
+	human.MountContainerTerminal(mux, store, execBroker, local.startTerminal)
 	srv := &http.Server{
 		Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, MaxHeaderBytes: 16 << 10,
-		TLSConfig: tlsConfig,
+		TLSConfig:   tlsConfig,
+		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 	ended := make(chan error, 1)
 	go func() {
@@ -267,7 +267,9 @@ func serve(ctx context.Context, args []string) error {
 		}
 		return err
 	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		// Allow a newly accepted connection to reach its header deadline before
+		// net/http finishes draining idle connections.
+		shutdown, cancel := context.WithTimeout(context.Background(), srv.ReadHeaderTimeout+3*time.Second)
 		defer cancel()
 		if err := srv.Shutdown(shutdown); err != nil {
 			return errors.Join(err, srv.Close())
@@ -283,19 +285,4 @@ func main() {
 		slog.Error("control command failed", "err", err)
 		os.Exit(1)
 	}
-}
-
-func configuredTrustedProxies(raw string) ([]netip.Prefix, error) {
-	if strings.TrimSpace(raw) == "" {
-		return nil, nil
-	}
-	var proxies []netip.Prefix
-	for _, value := range strings.Split(raw, ",") {
-		prefix, err := netip.ParsePrefix(strings.TrimSpace(value))
-		if err != nil || prefix.Bits() == 0 {
-			return nil, errors.New("MOORI_TRUSTED_PROXY_CIDRS requires specific gateway addresses in CIDR notation")
-		}
-		proxies = append(proxies, prefix.Masked())
-	}
-	return proxies, nil
 }

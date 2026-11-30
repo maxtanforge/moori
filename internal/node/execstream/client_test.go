@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"io"
 	"net"
@@ -33,19 +34,12 @@ func mustURL(t *testing.T, raw string) *url.URL {
 	return u
 }
 
-// relayClient builds a client aimed at the test server. The production
-// constructor rejects relaxed TLS, so the test dials with the exported
-// constructor and then relaxes the dialer it owns.
 func relayClient(t *testing.T, server *httptest.Server) *Client {
 	t.Helper()
 	u := mustURL(t, server.URL)
-	u.Scheme = "wss"
-	client, err := NewClient(u, nil, "token")
-	if err != nil {
-		t.Fatal(err)
-	}
-	client.dialer.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
-	return client
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	return &Client{endpoint: *u, dialer: websocket.Dialer{TLSClientConfig: &tls.Config{RootCAs: roots}}}
 }
 
 // fakeSession is a scriptable exec session: writes are recorded, reads come
@@ -271,21 +265,6 @@ func TestServeRefusesInvalidParametersAndRedials(t *testing.T) {
 	}
 	if hits.Load() < 2 {
 		t.Fatalf("relay did not redial after a refused session: %d hits", hits.Load())
-	}
-}
-
-func TestNewClientValidatesEndpoint(t *testing.T) {
-	if _, err := NewClient(mustURL(t, "https://control.example"), nil, "token"); err == nil {
-		t.Fatal("https endpoint accepted")
-	}
-	if _, err := NewClient(mustURL(t, "wss://control.example"), nil, ""); err == nil {
-		t.Fatal("empty token accepted")
-	}
-	if _, err := NewClient(mustURL(t, "wss://control.example"), &tls.Config{InsecureSkipVerify: true}, "token"); err == nil {
-		t.Fatal("insecure TLS accepted")
-	}
-	if _, err := NewClient(nil, nil, "token"); err == nil {
-		t.Fatal("nil endpoint accepted")
 	}
 }
 

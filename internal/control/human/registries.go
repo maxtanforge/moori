@@ -4,14 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/netip"
 
 	"github.com/maxtanforge/moori/internal/control/storage"
 	"github.com/maxtanforge/moori/internal/core/registry"
 )
 
-func MountRegistries(mux *http.ServeMux, store *storage.Store, key storage.SecretKey, trustedProxies ...netip.Prefix) {
-	h := &handler{store: store, trustedProxies: trustedProxies}
+func MountRegistries(mux *http.ServeMux, store *storage.Store, key storage.SecretKey) {
+	h := &handler{store: store}
 	mux.HandleFunc("GET /api/v1/registries", h.guard(func(w http.ResponseWriter, r *http.Request) {
 		page, err := store.ListHumanRegistries(r.Context(), h.getSession(r), r.URL.Query().Get("after"))
 		if err != nil {

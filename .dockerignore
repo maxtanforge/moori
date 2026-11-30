@@ -12,6 +12,12 @@ web
 *.db-wal
 *.db-shm
 *.key
+**/*.authority
+**/*.identity
+**/.node-identity-*
+**/*.pre-upgrade-*.sqlite*
+**/.moori-backup-*.sqlite*
 .moori-key-*
 initial-admin-password.txt
 *.md
+.claude/

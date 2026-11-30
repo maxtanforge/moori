@@ -11,12 +11,12 @@ Moori 采用单实例主服务，主服务内置本机 Docker 执行器；管理
 | `moori` | HTTP API、控制台、身份权限、发布、调度、恢复与本机执行 | `cmd/moori`、`internal/control` |
 | `moori-agent` | 主动连接、持久化受理、Compose 执行、结果与诊断上报 | `cmd/moori-agent`、`internal/node` |
 | 领域模型 | 部署状态、发布编译、不可变快照和摘要 | `internal/core` |
-| 连接与入口 | AgentWire 消息、WebSocket 连接及可信网关传输判定 | `internal/transport/agentwire`、`internal/transport/httpproxy` |
+| 连接与入口 | 节点配对、端到端 TLS、WebSocket 和能力协商 | `internal/transport/nodeidentity`、`nodetunnel`、`agentwire` |
 | Docker 执行 | 资源采集、Docker Engine 操作和 Compose 调用 | `internal/node/localinv`、`internal/node/nodeops`、`internal/node/executor` |
 | 通用基础设施 | SQLite、受限日志存储与周期维护 | `internal/platform` |
 | CI 与 Webhook | 接收 Compose 发布及部署请求、独立容器版本更新，以及可选的 Gitea Release 事件 | `internal/control/ci`、`internal/control/integration/gitea` |
 
-主服务提供 HTTP 接口，浏览器和远程 Agent 可分别通过 HTTP 和 WebSocket 直接访问。Agent 主动连接，无需开放节点入站管理端口。浏览器会话、CI token 和 Agent 凭证分别认证，浏览器写请求采用 Go 标准库的跨站保护。经现有 TLS 网关时，主服务通过浏览器 HTTPS 来源或可信网关的转发协议选择 Secure Cookie。私有 Registry 凭证的远程发放使用可信传输检查。配置示例见[控制台网关](deployment.md#控制台网关)。
+主服务提供 HTTP 接口，浏览器和远程 Agent 可分别通过 HTTP 和 WebSocket 直接访问。Agent 主动连接，无需开放节点入站管理端口。浏览器会话、CI token 和 Agent 凭证分别认证，浏览器写请求采用 Go 标准库的跨站保护。主服务按浏览器的 TLS 连接、浏览器 HTTPS 来源及安全会话 Cookie 识别会话。远程 Agent 在 TLS 1.3 通道内使用节点身份和操作授权领取私有 Registry 凭证。配置示例见[控制台网关](deployment.md#控制台网关)。
 
 本机执行器和远程 Agent 共用资源采集与 Docker 执行代码。本机通过进程内通道使用保留身份 `@local`，远程 Agent 通过凭证认证的连接上报。开始执行服务时采集，建立或恢复连接后同步，并在运行期间定期刷新。控制台展示各节点当前代次的连接状态与最后一份资源快照。节点页轮询会分别更新连接状态和快照，并标出过期或部分采集失败的数据。资源清单持久化成功后，主服务才向节点确认这份有效快照。资源库暂时不可写时，节点重试最新清单；历史监控单独写入。
 
@@ -57,7 +57,7 @@ Moori 采用单实例主服务，主服务内置本机 Docker 执行器；管理
 | 操作 | 使用的模型 | 执行路径 |
 | --- | --- | --- |
 | 容器状态与日志快照、镜像、卷、网络 | 节点代次、资源标识、节点操作记录 | 主服务派发，节点使用 Docker Engine API |
-| 容器实时日志 | 节点代次、完整容器 ID、临时中继票据 | 本机直接跟随 Docker 日志，远程 WSS Agent 通过独立流中继 |
+| 容器实时日志 | 节点代次、完整容器 ID、临时中继票据 | 本机直接跟随 Docker 日志，远程 Agent 通过独立流中继 |
 | 独立容器配置更新或重部署 | 原容器完整 ID、配置变更、替换容器 ID | 节点读取当前容器配置并创建替换容器，按结果切换或尝试恢复 |
 | 独立容器 CI 或 Webhook 更新 | 节点代次、稳定容器名、镜像仓库和摘要 | 同一节点操作队列派发，节点校验容器和仓库后复用替换流程 |
 | 从节点页面新建 Compose 项目 | 节点代次、项目名、单文件 YAML | 节点保存在本机数据目录，校验并启动 Compose，后续编辑使用源文件版本校验 |
@@ -79,6 +79,8 @@ Moori 采用单实例主服务，主服务内置本机 Docker 执行器；管理
 控制台源码位于 `internal/control/web`，随主服务编译；页面为无构建步骤的 ES 模块（`app.js` 为入口，`api.js` 提供请求与提示等无状态服务，`ui-components.js` 提供视图构件），第三方库以单文件形式随 `vendor/` 目录内嵌（xterm.js、uPlot），URL 采用 History API 路径路由，服务端对非 API、非资源的 GET 路径回退到控制台页面以支持深链接。Docker 访问和执行代码位于 `internal/node`，供本机执行器和远程 Agent 共用。
 
 控制台行为冒烟测试位于 `internal/control/web/testdata/frontend-smoke`：用 esbuild 打包模块图后在 jsdom 中加载真实页面，覆盖启动、导航、深链接与后退。安装其 npm 依赖（`npm install`）后 `go test` 会自动运行；未安装时该测试跳过，Go 测试保持离线自洽。
+
+全新部署的节点身份、通信边界、能力扩展和恢复契约见 [Agent 通信架构 · 第一版](agent-protocol.md)。
 
 ## 当前边界
 

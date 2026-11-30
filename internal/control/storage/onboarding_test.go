@@ -42,7 +42,7 @@ func TestTargetOnboardingAuthorizationRetryAndIsolation(t *testing.T) {
 	if err := s.ProvisionHumanTarget(ctx, admin, in); err != nil {
 		t.Fatal("retry", err)
 	}
-	id, g, err := s.AuthenticateAgentCredential(ctx, issued.Token)
+	id, g, err := s.unpairedInvitationOwner(ctx, issued.Token)
 	if err != nil || id != in.Agent || g != 1 {
 		t.Fatal(id, g, err)
 	}
@@ -55,7 +55,7 @@ func TestTargetOnboardingAuthorizationRetryAndIsolation(t *testing.T) {
 	if err := s.ProvisionHumanTarget(ctx, admin, replacement); !errors.Is(err, ErrConflict) {
 		t.Fatal("accepted invalid generation", err)
 	}
-	if _, _, err := s.AuthenticateAgentCredential(ctx, issued.Token); err != nil {
+	if _, _, err := s.unpairedInvitationOwner(ctx, issued.Token); err != nil {
 		t.Fatal(err)
 	}
 	existing := in

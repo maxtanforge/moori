@@ -4,12 +4,14 @@ package agentwire
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
+	"crypto/rand"
+
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
+
 	"regexp"
 	"slices"
 	"strings"
@@ -17,14 +19,19 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/version"
 )
 
+// SessionHeader identifies a control incarnation inside the authenticated TLS tunnel.
+const SessionHeader = "X-Moori-Control-Session"
+
 const (
-	protocol     = "moori.agent.v1"
-	maxFrame     = 1 << 20
-	readTimeout  = 45 * time.Second
-	writeTimeout = 10 * time.Second
+	capabilityHeader = "X-Moori-Capabilities"
+	protocol         = "moori.agent.v1"
+	maxFrame         = 1 << 20
+	readTimeout      = 45 * time.Second
+	writeTimeout     = 10 * time.Second
 )
 
 var buildVersion = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,95}$`)
@@ -40,7 +47,9 @@ type Message struct {
 }
 
 type Channel struct {
+	sessionID       string
 	reportedVersion string
+	capabilities    []string
 	conn            *websocket.Conn
 	writer          sync.Mutex
 }
@@ -50,7 +59,11 @@ func channel(c *websocket.Conn) *Channel {
 	return &Channel{conn: c}
 }
 
+func (c *Channel) SessionID() string { return c.sessionID }
+
 func (c *Channel) ReportedVersion() string { return c.reportedVersion }
+
+func (c *Channel) Capabilities() []string { return slices.Clone(c.capabilities) }
 
 func (c *Channel) Close() error { return c.conn.Close() }
 
@@ -114,7 +127,11 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Agent service unavailable", 503)
 		return
 	}
-	if r.Header.Get("Origin") != "" || !slices.Contains(websocket.Subprotocols(r), protocol) {
+	if !slices.Contains(websocket.Subprotocols(r), protocol) {
+		http.Error(w, "incompatible Agent protocol major", http.StatusUpgradeRequired)
+		return
+	}
+	if r.Header.Get("Origin") != "" {
 		http.Error(w, "unsupported Agent connection", 400)
 		return
 	}
@@ -124,8 +141,16 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Agent identity rejected", 401)
 		return
 	}
+	selected, err := nodecaps.Negotiate(strings.Join(r.Header.Values(capabilityHeader), ","))
+	if err != nil {
+		http.Error(w, "incompatible Agent control protocol or capabilities", http.StatusUpgradeRequired)
+		return
+	}
 	upgrader := websocket.Upgrader{Subprotocols: []string{protocol}, HandshakeTimeout: writeTimeout}
-	c, err := upgrader.Upgrade(w, r, nil)
+	var random [24]byte
+	rand.Read(random[:])
+	sessionID := base64.RawURLEncoding.EncodeToString(random[:])
+	c, err := upgrader.Upgrade(w, r, http.Header{capabilityHeader: {strings.Join(selected, ",")}, SessionHeader: {sessionID}})
 	if err != nil {
 		return
 	}
@@ -133,35 +158,26 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer stop()
 	ch := channel(c)
+	ch.sessionID = sessionID
+	ch.capabilities = selected
 	if value := r.Header.Get("X-Moori-Agent-Version"); buildVersion.MatchString(value) {
 		ch.reportedVersion = value
 	}
 	h.Serve(ctx, peer, ch)
 }
 
-// DialCredential connects using a bearer credential. WS is for trusted private networks;
-// WSS verifies the gateway certificate using system roots unless cfg overrides them.
-func DialCredential(ctx context.Context, target string, cfg *tls.Config, token string) (*Channel, error) {
-	u, err := url.Parse(target)
-	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "ws" && u.Scheme != "wss") || token == "" || strings.ContainsAny(token, " \r\n\t") || cfg != nil && cfg.InsecureSkipVerify {
-		return nil, errors.New("invalid Agent endpoint or credential")
-	}
-	if cfg == nil {
-		cfg = &tls.Config{}
-	} else {
-		cfg = cfg.Clone()
-	}
-	cfg.MinVersion = max(cfg.MinVersion, tls.VersionTLS12)
-	d := websocket.Dialer{TLSClientConfig: cfg, HandshakeTimeout: writeTimeout, Subprotocols: []string{protocol}}
-	header := http.Header{}
+func dialChannel(ctx context.Context, d *websocket.Dialer, target string, header http.Header, offered []string) (*Channel, error) {
+	header.Set(capabilityHeader, strings.Join(offered, ","))
 	if buildVersion.MatchString(version.Version) {
 		header.Set("X-Moori-Agent-Version", version.Version)
 	}
-	header.Set("Authorization", "Bearer "+token)
 	c, resp, err := d.DialContext(ctx, target, header)
 	if err != nil {
 		if resp != nil && resp.Body != nil {
 			resp.Body.Close()
+		}
+		if resp != nil && resp.StatusCode == http.StatusUpgradeRequired {
+			return nil, nodecaps.ErrIncompatible
 		}
 		return nil, err
 	}
@@ -169,5 +185,19 @@ func DialCredential(ctx context.Context, target string, cfg *tls.Config, token s
 		c.Close()
 		return nil, errors.New("control plane did not negotiate the Agent protocol")
 	}
-	return channel(c), nil
+	selected, err := nodecaps.Negotiate(strings.Join(resp.Header.Values(capabilityHeader), ","))
+	if err != nil || slices.ContainsFunc(selected, func(id string) bool { return !slices.Contains(offered, id) }) {
+		c.Close()
+		return nil, nodecaps.ErrIncompatible
+	}
+	sessionID := resp.Header.Get(SessionHeader)
+	raw, err := base64.RawURLEncoding.DecodeString(sessionID)
+	if err != nil || len(raw) != 24 {
+		c.Close()
+		return nil, errors.New("invalid Agent control session")
+	}
+	ch := channel(c)
+	ch.sessionID = sessionID
+	ch.capabilities = selected
+	return ch, nil
 }

@@ -12,8 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/maxtanforge/moori/internal/core/agenttoken"
 )
 
 type IssuedAgentToken struct {
@@ -85,7 +83,7 @@ func (s *Store) CreateHumanAgentToken(ctx context.Context, session, id, requestK
 		}
 		return IssuedAgentToken{ID: id, Generation: generation, Token: token}, tx.Commit()
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO agent_credentials(agent,generation,token_hash,expires_ms) VALUES(?,?,?,?)", id, generation, hash[:], now.Add(browserAgentTokenLifetime).UnixMilli()); err != nil {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO agent_credentials(agent,generation,token_hash,expires_ms,enrollment_until_ms) VALUES(?,?,?,?,?)", id, generation, hash[:], now.Add(browserAgentTokenLifetime).UnixMilli(), now.Add(enrollmentLifetime).UnixMilli()); err != nil {
 		return issued, err
 	}
 	if requestKey != "" {
@@ -135,7 +133,7 @@ func generateAgentToken() (string, [32]byte, error) {
 }
 
 // IssueAgentCredential rotates the identity generation atomically with its token.
-// The first offline-restore reissue preserves the inventoried generation; all
+// The first reissue after restore or an authorized migration handoff preserves placement; all
 // subsequent issuance rotates it. Only the SHA-256 digest is persisted; callers must securely deliver the token.
 func (s *Store) IssueAgentCredential(ctx context.Context, agent string, lifetime time.Duration) (string, int64, error) {
 	if !enrollmentAgentID.MatchString(agent) || lifetime <= 0 || lifetime > 10*365*24*time.Hour {
@@ -154,14 +152,15 @@ func (s *Store) IssueAgentCredential(ctx context.Context, agent string, lifetime
 	err = tx.QueryRowContext(ctx, `INSERT INTO agent_certificates(agent,generation,fingerprint) VALUES (?,`+nextAgentGeneration+`,?) ON CONFLICT(agent) DO UPDATE SET generation=CASE WHEN EXISTS (
  SELECT 1 FROM agent_credentials c WHERE c.agent=agent_certificates.agent
  AND c.generation=agent_certificates.generation AND c.token_hash=agent_certificates.fingerprint
- AND c.recovery_pending=1 AND c.revoked=1
- AND EXISTS (SELECT 1 FROM recovery_state WHERE singleton=1 AND epoch<>'')
+ AND c.revoked=1 AND (
+ (c.pairing_handoff=1 AND c.recovery_pending=0) OR
+ (c.recovery_pending=1 AND EXISTS (SELECT 1 FROM recovery_state WHERE singleton=1 AND epoch<>'')))
  ) THEN agent_certificates.generation ELSE agent_certificates.generation+1 END,
  fingerprint=excluded.fingerprint RETURNING generation`, agent, agent, hash[:]).Scan(&generation)
 	if err != nil {
 		return "", 0, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO agent_credentials(agent,generation,token_hash,expires_ms) VALUES (?,?,?,?) ON CONFLICT(agent) DO UPDATE SET generation=excluded.generation,token_hash=excluded.token_hash,expires_ms=excluded.expires_ms,revoked=0,recovery_pending=0,reported_version=''`, agent, generation, hash[:], time.Now().Add(lifetime).UnixMilli())
+	_, err = tx.ExecContext(ctx, `INSERT INTO agent_credentials(agent,generation,token_hash,expires_ms,enrollment_until_ms) VALUES (?,?,?,?,?) ON CONFLICT(agent) DO UPDATE SET generation=excluded.generation,token_hash=excluded.token_hash,expires_ms=excluded.expires_ms,revoked=0,recovery_pending=0,pairing_handoff=0,reported_version='',reported_capabilities='[]',enrollment_until_ms=excluded.enrollment_until_ms,node_spki=NULL,node_certificate=NULL`, agent, generation, hash[:], time.Now().Add(lifetime).UnixMilli(), time.Now().Add(enrollmentLifetime).UnixMilli())
 	if err != nil {
 		return "", 0, err
 	}
@@ -180,7 +179,7 @@ func (s *Store) RecordAgentVersion(ctx context.Context, agent string, generation
 
 func (s *Store) RevokeAgentCredential(ctx context.Context, agent string) error {
 	var generation int64
-	err := s.db.QueryRowContext(ctx, `UPDATE agent_credentials SET revoked=1 WHERE agent=? RETURNING generation`, agent).Scan(&generation)
+	err := s.db.QueryRowContext(ctx, `UPDATE agent_credentials SET revoked=1,pairing_handoff=0 WHERE agent=? RETURNING generation`, agent).Scan(&generation)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrForbidden
 	}
@@ -188,17 +187,4 @@ func (s *Store) RevokeAgentCredential(ctx context.Context, agent string) error {
 		s.cancelAgentSessions(agent, generation)
 	}
 	return err
-}
-func (s *Store) AuthenticateAgentCredential(ctx context.Context, token string) (string, int64, error) {
-	if !agenttoken.Valid(token) {
-		return "", 0, ErrForbidden
-	}
-	hash := sha256.Sum256([]byte(token))
-	var agent string
-	var generation int64
-	err := s.db.QueryRowContext(ctx, `SELECT c.agent,c.generation FROM agent_credentials c JOIN agent_certificates a ON a.agent=c.agent AND a.generation=c.generation AND a.fingerprint=c.token_hash WHERE c.token_hash=? AND c.revoked=0 AND c.expires_ms>?`, hash[:], time.Now().UnixMilli()).Scan(&agent, &generation)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = ErrForbidden
-	}
-	return agent, generation, err
 }

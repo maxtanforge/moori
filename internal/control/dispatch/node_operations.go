@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/maxtanforge/moori/internal/control/storage"
 	"github.com/maxtanforge/moori/internal/core/nodeops"
 	"github.com/maxtanforge/moori/internal/transport/agentwire"
 )
@@ -39,10 +40,8 @@ func (s Session) operationResult(ctx context.Context, peer agentwire.Peer, m age
 	if err := agentwire.Decode(m, agentwire.KindNodeOperationResult, &report); err != nil {
 		return agentwire.Message{}, err
 	}
-	// A pruned operation or an operation missing from a restored database
-	// cannot accept a result. Acknowledge it so the node can keep polling.
 	err := s.Store.CompleteNodeOperation(ctx, peer.ID, peer.Generation, report.ID, report.State, report.Error, report.Result, time.Now())
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err != nil && !errors.Is(err, storage.ErrRetiredReceipt) {
 		return agentwire.Message{}, err
 	}
 	if err == nil && report.State != nodeops.Succeeded && s.AbortArchive != nil {

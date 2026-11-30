@@ -20,6 +20,7 @@ type Offer struct {
 func (s *Store) Offer(ctx context.Context, execution string) (Offer, error) {
 	return scanOffer(s.db.QueryRowContext(ctx, offerQuery+` WHERE d.execution_id=? AND d.expires_ms IS NOT NULL
  AND NOT EXISTS (SELECT 1 FROM deployment_cancellations c WHERE c.deployment_id=d.id)
+ AND `+deploymentCapabilitiesSQL("d.agent", "d.generation")+`
  AND NOT (d.state='dispatching' AND `+invalidExternalAssignment+`)
  AND `+canDispatchTarget+` AND d.dispatch_epoch=coalesce((SELECT epoch FROM recovery_state WHERE singleton=1),'')`, execution))
 }

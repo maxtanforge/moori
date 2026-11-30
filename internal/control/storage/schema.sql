@@ -260,7 +260,12 @@ CREATE TABLE project_audit (
 );
 
 CREATE TABLE agent_credentials (
- agent TEXT PRIMARY KEY,
+    agent TEXT PRIMARY KEY,
+    reported_version TEXT NOT NULL DEFAULT '',
+    reported_capabilities TEXT NOT NULL DEFAULT '[]',
+    enrollment_until_ms INTEGER NOT NULL DEFAULT 0,
+    node_spki BLOB,
+    node_certificate BLOB,
     generation INTEGER NOT NULL CHECK(generation>0),
     token_hash BLOB NOT NULL UNIQUE CHECK(length(token_hash)=32),
     expires_ms INTEGER NOT NULL,

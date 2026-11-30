@@ -1,15 +1,25 @@
 package identity
 
 import (
+	"github.com/maxtanforge/moori/internal/transport/nodeidentity"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
+func invitation(t *testing.T) string {
+	t.Helper()
+	authority, err := nodeidentity.LoadAuthority(filepath.Join(t.TempDir(), "authority"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return authority.Invitation(strings.Repeat("A", 43))
+}
+
 func TestReadCredential(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "credential")
-	want := strings.Repeat("A", 43)
+	want := invitation(t)
 	if e := os.WriteFile(p, []byte(want+"\n"), 0600); e != nil {
 		t.Fatal(e)
 	}
@@ -24,16 +34,11 @@ func TestReadCredential(t *testing.T) {
 }
 
 func TestReadAgentToken(t *testing.T) {
-	token := strings.Repeat("A", 43)
+	token := invitation(t)
 	if got, err := ParseAgentToken(" " + token + "\n"); got != token || err != nil {
 		t.Fatal("valid token rejected")
 	}
-	for _, valid := range []string{"moori_agent_" + token, "moori_agent_" + strings.Repeat("A", 31)} {
-		if got, err := ParseAgentToken(valid); err != nil || got != valid {
-			t.Fatal("valid token representation rejected")
-		}
-	}
-	for _, malformed := range []string{"", "https://example.com", token + "A", token[:len(token)-1] + "B"} {
+	for _, malformed := range []string{"", strings.Repeat("A", 43), "https://example.com", token + "A", token[:len(token)-1] + "B"} {
 		if got, err := ParseAgentToken(malformed); got != "" || err == nil || malformed != "" && strings.Contains(err.Error(), malformed) {
 			t.Fatal("malformed token accepted or echoed")
 		}

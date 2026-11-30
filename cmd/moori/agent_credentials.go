@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/maxtanforge/moori/internal/control/storage"
+	"github.com/maxtanforge/moori/internal/transport/nodeidentity"
 	"io"
 	"time"
 )
@@ -31,6 +32,10 @@ func agentCredentialCommand(ctx context.Context, command string, args []string, 
 	defer s.Close()
 	switch command {
 	case "issue-agent-credential":
+		authority, err := nodeidentity.LoadAuthority(*db + ".authority")
+		if err != nil {
+			return err
+		}
 		token, generation, err := s.IssueAgentCredential(ctx, *agent, ttl)
 		if err != nil {
 			return err
@@ -38,7 +43,7 @@ func agentCredentialCommand(ctx context.Context, command string, args []string, 
 		if _, err := fmt.Fprintf(diagnostics, "Agent %s generation %d; credential is written to stdout once.\n", *agent, generation); err != nil {
 			return err
 		}
-		_, err = fmt.Fprintln(out, token)
+		_, err = fmt.Fprintln(out, authority.Invitation(token))
 		return err
 	case "revoke-agent-credential":
 		return s.RevokeAgentCredential(ctx, *agent)

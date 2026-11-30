@@ -15,6 +15,7 @@ import (
 
 	"github.com/maxtanforge/moori/internal/control/storage"
 	"github.com/maxtanforge/moori/internal/core/deployment"
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/platform/execlog"
 )
 
@@ -87,6 +88,8 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "required secret version is missing or revoked", http.StatusConflict)
 	case errors.Is(err, storage.ErrInvalid):
 		http.Error(w, "release is incompatible with the current target configuration", http.StatusBadRequest)
+	case errors.Is(err, nodecaps.ErrIncompatible):
+		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, storage.ErrRecovery):
 		http.Error(w, "deployment submission is paused for recovery", http.StatusServiceUnavailable)
 	case errors.Is(err, sql.ErrNoRows):

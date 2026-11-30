@@ -3,15 +3,17 @@ package secrets
 
 import (
 	"context"
-	"crypto/tls"
+
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/url"
 	"regexp"
-	"strings"
+
 	"time"
+
+	"github.com/maxtanforge/moori/internal/transport/agentwire"
 )
 
 var ErrDenied = errors.New("required secret versions were denied or unavailable")
@@ -19,7 +21,6 @@ var ErrRetry = errors.New("secret provider temporarily unavailable")
 var executionID = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`)
 
 type Client struct {
-	token    string
 	endpoint url.URL
 	http     *http.Client
 }
@@ -37,9 +38,6 @@ func (c *Client) Fetch(ctx context.Context, execution, digest string) (map[strin
 		return nil, ErrRetry
 	}
 	req.Header.Set("X-Moori-Snapshot-Digest", digest)
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
-	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, ErrRetry
@@ -68,20 +66,6 @@ func (c *Client) Fetch(ctx context.Context, execution, digest string) (map[strin
 	return result, nil
 }
 
-func NewCredentialClient(endpoint *url.URL, cfg *tls.Config, token string) (*Client, error) {
-	if endpoint == nil || endpoint.Host == "" || endpoint.User != nil || (endpoint.Scheme != "ws" && endpoint.Scheme != "wss") || token == "" || strings.ContainsAny(token, " \r\n\t") || cfg != nil && cfg.InsecureSkipVerify {
-		return nil, errors.New("invalid Agent endpoint or credential")
-	}
-	if cfg == nil {
-		cfg = &tls.Config{}
-	} else {
-		cfg = cfg.Clone()
-	}
-	cfg.MinVersion = max(cfg.MinVersion, tls.VersionTLS12)
-	scheme := "https"
-	if endpoint.Scheme == "ws" {
-		scheme = "http"
-	}
-	client := &http.Client{Transport: &http.Transport{TLSClientConfig: cfg, MaxIdleConnsPerHost: 1, ResponseHeaderTimeout: 5 * time.Second}, Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return &Client{endpoint: url.URL{Scheme: scheme, Host: endpoint.Host}, http: client, token: token}, nil
+func NewTunnelClient(dial agentwire.TunnelDial) *Client {
+	return &Client{endpoint: dial.Endpoint(), http: dial.HTTP(8*time.Second, 5*time.Second)}
 }

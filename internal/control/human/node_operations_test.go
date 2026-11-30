@@ -16,6 +16,7 @@ import (
 
 	"github.com/maxtanforge/moori/internal/control/dispatch"
 	"github.com/maxtanforge/moori/internal/control/storage"
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/nodeops"
 	"github.com/maxtanforge/moori/internal/core/registry"
 	"github.com/maxtanforge/moori/internal/node/ledger"
@@ -30,6 +31,9 @@ func TestContainerImageCredentialFollowsSubmittedAndClaimedScope(t *testing.T) {
 	admin := adminSession(t, server)
 	const agent = "edge"
 	if _, _, err := store.IssueAgentCredential(ctx, agent, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordAgentCapabilities(ctx, agent, 1, nodecaps.Supported()); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.RegisterAssignedTarget(ctx, "team", "prod", agent, 1); err != nil {

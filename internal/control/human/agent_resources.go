@@ -15,18 +15,19 @@ import (
 )
 
 type agentResourcesView struct {
-	Available   bool               `json:"available"`
-	Agent       string             `json:"agent,omitempty"`
-	Version     string             `json:"version,omitempty"`
-	DisplayName string             `json:"display_name,omitempty"`
-	Contact     string             `json:"contact,omitempty"`
-	LastContact *time.Time         `json:"last_contact,omitempty"`
-	Management  bool               `json:"management_available"`
-	Generation  int64              `json:"generation,omitempty"`
-	UpdatedAt   *time.Time         `json:"updated_at,omitempty"`
-	Stale       bool               `json:"stale"`
-	Message     string             `json:"message,omitempty"`
-	Overview    *localinv.Overview `json:"overview,omitempty"`
+	Capabilities []string           `json:"capabilities,omitempty"`
+	Available    bool               `json:"available"`
+	Agent        string             `json:"agent,omitempty"`
+	Version      string             `json:"version,omitempty"`
+	DisplayName  string             `json:"display_name,omitempty"`
+	Contact      string             `json:"contact,omitempty"`
+	LastContact  *time.Time         `json:"last_contact,omitempty"`
+	Management   bool               `json:"management_available"`
+	Generation   int64              `json:"generation,omitempty"`
+	UpdatedAt    *time.Time         `json:"updated_at,omitempty"`
+	Stale        bool               `json:"stale"`
+	Message      string             `json:"message,omitempty"`
+	Overview     *localinv.Overview `json:"overview,omitempty"`
 }
 
 func (h *handler) agentResources(w http.ResponseWriter, r *http.Request) {
@@ -74,6 +75,11 @@ func (h *handler) agentResources(w http.ResponseWriter, r *http.Request) {
 			view.Message = "节点未登记或凭证已失效。"
 			break
 		}
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		view.Capabilities, err = h.store.AgentCapabilities(ctx, id, generation)
 		if err != nil {
 			writeError(w, err)
 			return

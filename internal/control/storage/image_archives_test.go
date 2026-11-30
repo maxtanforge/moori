@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/nodeops"
 )
 
@@ -30,6 +31,9 @@ func TestImageTransferBindsOwnerAndActiveNodeGeneration(t *testing.T) {
 	must(err)
 	now := time.Now()
 	must(s.RecordNodeOperationCapability(ctx, "remote", gen, now))
+	if err := s.RecordAgentCapabilities(ctx, "remote", gen, nodecaps.Supported()); err != nil {
+		t.Fatal(err)
+	}
 	req := nodeops.Request{Action: nodeops.ImageExport, ImageID: "sha256:" + strings.Repeat("a", 64)}
 	op, err := s.QueueNodeOperation(ctx, owner, "remote", gen, req, now)
 	must(err)

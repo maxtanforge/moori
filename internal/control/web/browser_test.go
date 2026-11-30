@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
+	"github.com/maxtanforge/moori/internal/transport/nodeidentity"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -141,7 +143,11 @@ func testBrowserSession(t *testing.T, viaProxy bool) {
 	}
 	mux := http.NewServeMux()
 	Mount(mux)
-	human.Mount(mux, store, human.ViewOptions{})
+	authority, err := nodeidentity.LoadAuthority(filepath.Join(t.TempDir(), "authority"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	human.Mount(mux, store, human.ViewOptions{AgentInvitation: authority.Invitation})
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	address, mode := server.URL, "direct-http"
@@ -193,6 +199,10 @@ func TestBrowserSetup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := store.RecordAgentCapabilities(ctx, "test-worker", gen, nodecaps.Supported()); err != nil {
+		t.Fatal(err)
+	}
+
 	sampled := time.Now().UTC().Add(-3 * time.Second).Format(time.RFC3339Nano)
 	local := fmt.Appendf(nil, `{"available":true,"generated_at":%q,"container_count":2,"running_count":2,"host":{"sampled_at":%q,"hostname":"local-machine","cpu_model":"Test CPU","cpu_percent":24,"memory_total_bytes":1048576,"memory_available_bytes":262144},"engine":{"version":"28.5.2"},"containers":[{"name":"test-web","full_id":%q,"state":"running","image":"test-app:v1","image_id":"sha256:1111111111111111111111111111111111111111111111111111111111111111","compose_project":"test-stack","compose_service":"web","networks":["test-net"],"mounts":[{"type":"volume","name":"test-data","source":"/docker/volumes/test-data/_data","destination":"/data"}],"stats":{"cpu_percent":15.5,"memory_bytes":1048576}},{"name":"edge-proxy","full_id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","state":"running","image":"nginx:stable","mounts":[{"type":"bind","source":"/srv/site","destination":"/site","read_only":true}]}],"compose_projects":[{"name":"test-stack","services":["web"]}],"network_count":1,"networks":[{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"test-net","driver":"bridge"}],"volume_count":1,"volumes":[{"name":"test-data","driver":"local","mountpoint":"/docker/volumes/test-data/_data","ref_count":1}],"image_count":1,"images":[{"full_id":"sha256:1111111111111111111111111111111111111111111111111111111111111111","id":"test-app","tags":["test-app:v1","registry.example.test/team/app:stable"]}]}`, sampled, sampled, strings.Repeat("a", 64))
 	mux.HandleFunc("POST /_test/report-version/{version}", func(w http.ResponseWriter, r *http.Request) {
@@ -218,7 +228,11 @@ func TestBrowserSetup(t *testing.T) {
 	if err := health.RecordContact(ctx, "test-worker", gen, time.Now().Add(-3*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	human.Mount(mux, store, human.ViewOptions{LocalExecution: true, Health: health})
+	authority, err := nodeidentity.LoadAuthority(filepath.Join(t.TempDir(), "authority"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	human.Mount(mux, store, human.ViewOptions{AgentInvitation: authority.Invitation, LocalExecution: true, Health: health})
 	human.MountRegistries(mux, store, storage.SecretKey{})
 	ci.MountContainerDeployments(mux, store)
 	pipeline := ci.Handler{Store: store}

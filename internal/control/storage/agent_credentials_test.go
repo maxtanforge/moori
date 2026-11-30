@@ -3,7 +3,9 @@ package storage
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"errors"
+	"github.com/maxtanforge/moori/internal/core/agenttoken"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,7 +23,7 @@ func TestAgentCredentialLifecycle(t *testing.T) {
 	if e != nil || g != 1 {
 		t.Fatalf("issue %d %v", g, e)
 	}
-	id, got, e := s.AuthenticateAgentCredential(ctx, token)
+	id, got, e := s.unpairedInvitationOwner(ctx, token)
 	if e != nil || id != "node" || got != g {
 		t.Fatalf("authenticate %s %d %v", id, got, e)
 	}
@@ -29,7 +31,7 @@ func TestAgentCredentialLifecycle(t *testing.T) {
 	if e != nil || g != 2 {
 		t.Fatalf("rotate %d %v", g, e)
 	}
-	if _, _, e = s.AuthenticateAgentCredential(ctx, token); !errors.Is(e, ErrForbidden) {
+	if _, _, e = s.unpairedInvitationOwner(ctx, token); !errors.Is(e, ErrForbidden) {
 		t.Fatal("old credential accepted", e)
 	}
 	if e = s.ValidateAgent(ctx, "node", 1); e == nil {
@@ -38,7 +40,7 @@ func TestAgentCredentialLifecycle(t *testing.T) {
 	if e = s.RevokeAgentCredential(ctx, "node"); e != nil {
 		t.Fatal(e)
 	}
-	if _, _, e = s.AuthenticateAgentCredential(ctx, next); !errors.Is(e, ErrForbidden) {
+	if _, _, e = s.unpairedInvitationOwner(ctx, next); !errors.Is(e, ErrForbidden) {
 		t.Fatal("revoked accepted", e)
 	}
 	if e = s.ValidateAgent(ctx, "node", 2); e == nil {
@@ -51,36 +53,13 @@ func TestAgentCredentialLifecycle(t *testing.T) {
 	if _, e = s.db.Exec("UPDATE agent_credentials SET expires_ms=0 WHERE agent='node'"); e != nil {
 		t.Fatal(e)
 	}
-	if _, _, e = s.AuthenticateAgentCredential(ctx, expired); !errors.Is(e, ErrForbidden) {
+	if _, _, e = s.unpairedInvitationOwner(ctx, expired); !errors.Is(e, ErrForbidden) {
 		t.Fatal("expired accepted", e)
 	}
 	if e = s.ValidateAgent(ctx, "node", g); e == nil {
 		t.Fatal("expired session accepted")
 	}
 }
-func TestExistingPrefixedAgentTokenKeepsItsIdentity(t *testing.T) {
-	ctx := context.Background()
-	s := openTestStore(t, filepath.Join(t.TempDir(), "db"))
-	token, _, err := s.IssueAgentCredential(ctx, "node", time.Hour)
-	if err != nil || len(token) != 43 {
-		t.Fatal("expected a 43-character Agent token", err)
-	}
-	old := "moori_agent_" + token
-	hash := sha256.Sum256([]byte(old))
-	if _, err := s.db.Exec("UPDATE agent_credentials SET token_hash=? WHERE agent='node'", hash[:]); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec("UPDATE agent_certificates SET fingerprint=? WHERE agent='node'", hash[:]); err != nil {
-		t.Fatal(err)
-	}
-	if id, _, err := s.AuthenticateAgentCredential(ctx, old); err != nil || id != "node" {
-		t.Fatal("existing Agent could not reconnect", err)
-	}
-	if _, _, err := s.AuthenticateAgentCredential(ctx, token); !errors.Is(err, ErrForbidden) {
-		t.Fatal("modified credential accepted")
-	}
-}
-
 func TestAgentCredentialRejectsNoncanonicalEncoding(t *testing.T) {
 	ctx := context.Background()
 	s := openTestStore(t, filepath.Join(t.TempDir(), "db"))
@@ -97,8 +76,22 @@ func TestAgentCredentialRejectsNoncanonicalEncoding(t *testing.T) {
 		if _, err := s.db.Exec("UPDATE agent_certificates SET fingerprint=? WHERE agent='node'", hash[:]); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := s.AuthenticateAgentCredential(ctx, bad); !errors.Is(err, ErrForbidden) {
+		if _, _, err := s.unpairedInvitationOwner(ctx, bad); !errors.Is(err, ErrForbidden) {
 			t.Fatalf("noncanonical credential accepted: %v", err)
 		}
 	}
+}
+
+func (s *Store) unpairedInvitationOwner(ctx context.Context, token string) (string, int64, error) {
+	if !agenttoken.Valid(token) {
+		return "", 0, ErrForbidden
+	}
+	hash := sha256.Sum256([]byte(token))
+	var agent string
+	var generation int64
+	err := s.db.QueryRowContext(ctx, `SELECT c.agent,c.generation FROM agent_credentials c JOIN agent_certificates a ON a.agent=c.agent AND a.generation=c.generation AND a.fingerprint=c.token_hash WHERE c.token_hash=? AND c.node_certificate IS NULL AND c.revoked=0 AND c.expires_ms>? AND c.enrollment_until_ms>?`, hash[:], time.Now().UnixMilli(), time.Now().UnixMilli()).Scan(&agent, &generation)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrForbidden
+	}
+	return agent, generation, err
 }

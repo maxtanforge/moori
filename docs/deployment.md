@@ -2,11 +2,29 @@
 
 主服务为 `moori`，可直接部署本机 Docker，无需单独安装 Agent。其他机器运行 `moori-agent`，主动连接主服务。下列命令在 Linux 上执行，示例使用可信内网中的主服务地址直连。需持续保留主库、本机执行账本及远程 Agent 的数据目录。
 
-升级至 0.3.2 时，先停止提交新任务并核对未完成的执行，保留主服务和 Agent 原有的数据卷、密钥和启动参数，替换镜像后启动。已发布的 0.1.x、0.2.x 旧格式控制库会自动原地升级。主服务先在库文件旁写入并校验 `<数据库路径>.pre-0.3.1-*.backup`，再在一个事务中升级。已有账号、节点凭证、CI 令牌及其授权和发布记录会继续使用。已有 0.3.0 格式的控制库直接打开。
+全新安装时，使用同版本的主服务和 Agent 镜像，分别挂载空的 Moori 数据卷。主服务首次启动创建主库和服务签名密钥，独占数据库所在的本地目录。远程节点完成配对后持久化节点密钥和证书。备份和恢复按[备份恢复](backup-recovery.md)执行。
 
-如果 0.3.0 已报 `unsupported database identity 1297043299`，使用 0.3.2 挂载报错时的原数据卷即可。如果已经换用新库，先确认原库位置，再在停机状态下将主服务指回原库。升级失败时查看主服务日志，解决错误后可重试。保留原数据及密钥，恢复升级前快照请按[备份恢复](backup-recovery.md)执行。
+## 从旧主库迁移
 
-主服务首次启动会创建 `moori.db` 及其初始结构。
+升级已有实例时，**替换主服务镜像，继续挂载原来的 `/data`**。默认的 `moori serve` 会识别主库格式，支持 v0.2.0 和 v0.3.2 使用的两种旧格式（各自的 schema 1–4），也支持当前格式的早期 schema。
+
+1. 暂停新部署，等部署和节点操作结束，停止旧主服务及对应 Agent。保留原有卷、外部密钥、镜像版本和启动参数。
+2. 用新版主服务挂载原卷启动。需要升级时，服务先在主库旁保存并校验 `moori.db.pre-upgrade-<摘要>.sqlite`，日志会输出完整路径。快照包含 WAL 中已提交的数据。服务随后在同一个 SQLite 写事务内升级并检查完整性和外键，通过后提交，再启动 HTTP 和执行器。预留快照和事务日志所需的磁盘空间。已是当前版本时，直接启动。
+3. 跨旧主库格式升级后，用原账号重新登录。远程节点按原标识执行 `moori issue-agent-credential -agent <原节点标识>` 签发配对邀请，用新版 Agent 挂回各自原有的 `/data` 完成配对。迁移时仍有效的节点首次重签保留原代次和部署绑定。确认节点在线、仓库和项目可用后恢复部署。
+
+遇到未完成任务、未知格式、空间不足或校验失败时，服务会停止启动并记录原因。事务失败保留旧格式，可处理问题后重启。相同数据重试复用相同的快照。若在升级前先执行用户、目标或凭证管理命令，遇到待升级的主库时命令会退出。启动一次新版主服务完成升级后再执行即可。
+
+**回退**：停止新版主服务和 Agent。在独立目录准备好原密钥、账本等配套数据，把升级日志指明的快照复制为该目录的 `moori.db`，以旧镜像启动。该文件是独立的旧运行主库，须与原卷的 `-wal`、`-shm`、`-journal` 文件隔离。快照只覆盖主库。若升级后已派发任务，先核对 Docker 资源、节点账本和部署记录，再决定回退。
+
+### 迁移到另一个卷
+
+希望预演升级或完整保留原卷时，仍可使用离线工具。在旧实例已停止的 Docker 宿主机执行，参数依次是原卷、空的目标卷、包含迁移命令的新镜像。
+
+```sh
+sh scripts/migrate-volume.sh moori-old-data moori-new-data ghcr.io/maxtanforge/moori:0.4.0
+```
+
+脚本保留主库及其目录的属主、属组和权限位，只读挂载旧卷，同时复制主库、密钥、本机账本、指标、日志和受管 Compose 文件。完成后把新主服务的 `/data` 指向新卷。自定义数据库路径可用 `moori migrate-db -from /old/moori.db -out /new/moori.db` 生成新主库，并另行复制上述配套文件。
 
 ## 数据目录
 
@@ -51,7 +69,7 @@ moori serve
 
 在远程机器设置 `MOORI_AGENT_TOKEN` 和从该机器可达的 `MOORI_ENDPOINT`，启动 `moori-agent` 后由它主动连接主服务。也可下载仅引用这两个变量的 Compose 配置。连接成功后，在「系统设置 → 流水线接入 → 部署记录」创建部署目标并选择该远程 Agent。同一 Agent 可绑定多个部署目标。
 
-`-addr` 默认监听所有 IPv4 接口。浏览器使用 `http://主服务地址:8080`，Agent 使用 `ws://主服务地址:8080/agent/v1/connect`。两者可以直接访问同一个端口。仅供本机使用时，可设置 `-addr 127.0.0.1:8080`。HTTP 和 WS 本身不加密，直连应限定在可信网络。
+`-addr` 默认监听所有 IPv4 接口。浏览器使用 `http://主服务地址:8080`，Agent 使用 `ws://主服务地址:8080/agent/v1/tunnel`。两者可以直接访问同一个端口。仅供本机使用时，可设置 `-addr 127.0.0.1:8080`。浏览器通过 HTTP 直连时，使用可信网络。Agent 在 WebSocket 内建立端到端 TLS 1.3。
 
 健康检查为 `GET /healthz`，会检查主数据库可用性。日志目录 `moori.db.logs` 和健康库 `moori.db.metrics` 默认与主库放在一起。主服务自动装载或首次创建加密主密钥，见[密钥管理](secrets.md)。
 
@@ -64,9 +82,9 @@ umask 077
 moori issue-agent-credential -agent node-1 > node-1.credential
 ```
 
-标准输出只有 Token，诊断输出提供 Agent generation。默认有效期一年，CLI 可用 `-ttl` 调整，最长十年。
+标准输出只有 Token，诊断输出提供 Agent generation。首次配对窗口为 30 分钟。节点身份授权默认有效期一年，CLI 可用 `-ttl` 调整，最长十年。
 
-将控制台签发的 43 个字符原样填入 `MOORI_AGENT_TOKEN`。已接入的 Agent 继续使用原有完整 Token。
+首次接入时将完整邀请原样填入 `MOORI_AGENT_TOKEN`。邀请包含服务信任锚和注册秘密。成功后保留 `agent.db.identity/` 即可重连，环境变量可移除。
 
 也可将 Token 放在节点运行用户拥有、权限为 0600 的私有文件中，通过 `-credential-file` 加载。使用此方式时，省略 `MOORI_AGENT_TOKEN`。节点用户需能访问 Docker socket 并写入数据目录。
 
@@ -75,7 +93,7 @@ sudo install -d -m 0700 -o "$(id -u)" -g "$(id -g)" /data/moori-agent
 # 将签发的凭证放入上述目录后执行：
 cd /data/moori-agent
 chmod 0600 credential
-moori-agent -endpoint ws://moori.internal:8080/agent/v1/connect -credential-file credential
+moori-agent -endpoint ws://moori.internal:8080/agent/v1/tunnel -credential-file credential
 ```
 
 将 `moori.internal:8080` 替换为节点实际可达的主服务 IP 或域名及端口。Agent 默认在当前目录保存 `agent.db`、`agent.db.logs` 和 `agent.db.secrets`。每份凭证和账本仅运行一个 Agent 进程。
@@ -84,7 +102,7 @@ moori-agent -endpoint ws://moori.internal:8080/agent/v1/connect -credential-file
 
 平台管理员可在「运行环境」的节点列表中找到远程节点，点击行末的垃圾桶图标，在确认窗口核对节点名称和标识。删除成功后，该节点从目录移除，已建立的 Agent 连接会断开，原 Token 随即失效。节点仍有排队或执行中的任务时，先等待任务结束再删除。本机 Docker 是内置节点，页面和接口均禁止删除。
 
-删除只影响 Moori 中的接入关系，宿主机上的容器、卷和 Agent 数据目录会保留。若以后重新接入同一台机器，须签发新 Token。单纯升级 Agent 时应保留原节点及 Token，按下文升级步骤操作。
+删除只影响 Moori 中的接入关系，宿主机上的容器、卷和 Agent 数据目录会保留。若以后重新接入同一台机器，须签发新 Token。单纯升级 Agent 时应保留原节点和身份目录，按下文升级步骤操作。
 
 ## 绑定部署目标
 
@@ -108,11 +126,13 @@ moori revoke-agent-credential -agent node-1
 
 ## 容器部署
 
-在仓库根目录构建：
+Compose 示例默认拉取 0.4.0 发布镜像。如需从源码部署，可在仓库根目录构建，并通过环境变量选择本地镜像。
 
 ```bash
-docker build -f deploy/Dockerfile -t moori:latest .
-docker build -f deploy/Dockerfile.agent -t moori-agent:latest .
+export MOORI_SERVER_IMAGE=moori:0.4.0
+export MOORI_AGENT_IMAGE=moori-agent:0.4.0
+docker build --build-arg VERSION=0.4.0 -f deploy/Dockerfile -t "$MOORI_SERVER_IMAGE" .
+docker build --build-arg VERSION=0.4.0 -f deploy/Dockerfile.agent -t "$MOORI_AGENT_IMAGE" .
 ```
 
 主服务使用 `deploy/compose.example.yml`，只需这一个服务即可部署本机应用。主服务镜像包含 Docker CLI 和 Compose 插件。服务在容器内监听 `0.0.0.0:8080`。宿主端口默认发布到 `0.0.0.0:8080`，浏览器和 Agent 可使用可达的宿主地址直连。通过 `MOORI_BIND_IP` 可限定为私网地址或回环地址。首次初始化前限制端口访问范围。
@@ -133,7 +153,7 @@ docker compose -f deploy/compose.example.yml up -d
 只有管理其他机器时才启动 Agent。使用网页下载的配置，或使用 `deploy/compose.agent.example.yml`。在远程主机为 Compose 准备权限为 0600 的 `.env`，填入实际连接地址和 Token：
 
 ```dotenv
-MOORI_ENDPOINT=ws://moori.internal:8080/agent/v1/connect
+MOORI_ENDPOINT=ws://moori.internal:8080/agent/v1/tunnel
 MOORI_AGENT_TOKEN=<控制台创建的 Token>
 ```
 
@@ -141,13 +161,13 @@ MOORI_AGENT_TOKEN=<控制台创建的 Token>
 docker compose --env-file .env -f deploy/compose.agent.example.yml up -d
 ```
 
-Agent 容器默认以 root 访问宿主 Docker socket。示例通过独立命名卷 `moori-agent-data:/data` 保存账本和日志。已有宿主目录的节点可使用 `/data/moori-agent:/data`，重建后继续使用原有的 `agent.db`。
+Agent 容器默认以 root 访问宿主 Docker socket。示例通过独立命名卷 `moori-agent-data:/data` 保存账本、节点身份和日志。已有宿主目录的节点可使用 `/data/moori-agent:/data`，重建后继续使用原有的 `agent.db`。
 
 使用 Moori 文件型部署密钥时，可将专用密钥目录按相同绝对路径挂给 Agent，例如 `/srv/moori-secrets:/srv/moori-secrets`，并设置 `command: ["-secret-dir", "/srv/moori-secrets"]`。这样宿主 Docker 可以按 Agent 写入的路径读取文件。已有部署使用旧密钥目录时，保留其宿主路径，并将该目录按原路径挂载，启动和运行 `gc-secrets` 时均用 `-secret-dir` 指向该位置。
 
 ## 升级远程 Agent
 
-升级远程节点时使用 `moori-agent` 镜像。升级前确认当前节点没有正在执行的操作，并保留 Docker socket 和 Agent 的 `/data` 挂载。主服务沿用原控制库时可复用原 Token。主服务换用新控制库时，请使用新签发的 Token。使用凭证文件的节点，将新签发的 Token 写入 Agent 挂载的凭证文件。
+升级远程节点时使用 `moori-agent` 镜像。升级前确认当前节点没有正在执行的操作，并保留 Docker socket 和 Agent 的 `/data` 挂载。主服务沿用原数据库和服务身份时，保留 Agent 的身份目录即可重新连接。主服务换用新控制库时，请使用新签发的 Token。使用凭证文件的节点，将新签发的 Token 写入 Agent 挂载的凭证文件。
 
 请在远程宿主机按原部署方式升级 Agent。若让 Agent 通过控制台替换自身容器，旧进程停止时可能中断后续改名、启动和验证步骤。
 
@@ -156,12 +176,12 @@ Agent 容器默认以 root 访问宿主 Docker socket。示例通过独立命名
 以容器名 `moori-agent` 为例，提前备好原来的 `docker run` 命令，保留其中的环境变量、挂载、网络和启动参数。若旧命令带 `--rm`，停止容器会自动删除它，需保留旧镜像标签和原启动参数以便回退。
 
 ```bash
-docker pull ghcr.io/maxtanforge/moori-agent:0.3.2
+docker pull "$MOORI_AGENT_IMAGE"
 docker rename moori-agent moori-agent-old
 docker stop moori-agent-old
 ```
 
-随后执行原 `docker run` 命令，沿用原容器名，按上文核对 Token 并把镜像换为 `ghcr.io/maxtanforge/moori-agent:0.3.2`。在控制台确认**原节点恢复在线**后，用 `docker rm moori-agent-old` 清理保留的旧容器。若新 Agent 未能接入，先停止新容器，再用 `docker start moori-agent-old` 启动保留的旧实例。
+随后执行原 `docker run` 命令，沿用原容器名，按上文核对 Token 并使用已准备好的新 Agent 镜像。在控制台确认**原节点恢复在线**后，用 `docker rm moori-agent-old` 清理保留的旧容器。若新 Agent 未能接入，先停止新容器，再用 `docker start moori-agent-old` 启动保留的旧实例。
 
 ### 使用 Compose 的节点
 
@@ -197,16 +217,8 @@ docker inspect "$(docker compose -f deploy/compose.example.yml ps -aq moori)" \
 
 已有网关可选用 TLS 终止来提供加密访问。证书由网关管理，Moori 继续提供 HTTP 服务。网关与主服务部署在同一宿主机时，可使用回环端口或共享容器网络。
 
-现有 HTTPS 网关保留浏览器的 `Origin` 和 `Sec-Fetch-Site`。现代浏览器提供同源标头时，控制台可在代理改写后端 `Host` 的情况下访问。保留原始 `Host` 和端口可兼容缺少该标头的浏览器。Agent 路由还需保留 `Authorization` 和 WebSocket 升级，代理空闲超时至少 90 秒。
+已有网关可转发 WebSocket 升级到主服务的 `/agent/v1/tunnel`。例如网关公开 `/moori/agent/v1/tunnel` 时，把完整外部路径填入 `MOORI_ENDPOINT`；只填写主机和端口时，Agent 使用默认隧道路径。WS 和 WSS 都能传输控制消息、实时日志、终端、镜像归档和按任务发放的凭证。Agent 在内部 TLS 握手中验证服务身份，主服务按节点证书和当前授权核对业务请求。
 
-远程 Agent 使用现有 WSS 入口即可复用主服务保存的镜像仓库凭证，Traefik 可以部署在另一台机器。对于实时日志等依赖转发协议头的功能，在 Moori 进程或 Compose 环境中设置 `MOORI_TRUSTED_PROXY_CIDRS`，填写 Moori 实际看到的直连代理地址。宿主机进程间回环转发可使用 `127.0.0.1/32`。网关需覆盖客户端传入的 `X-Forwarded-Proto`，并限制后端端口仅供网关访问。
-
-[Nginx 示例](../deploy/nginx.example.conf) 使用 `https://moori.example.com` 作为浏览器入口，Agent 使用 `wss://moori.example.com/agent/v1/connect`。将示例中的域名、证书路径和上游地址换成实际值。通用请求体上限为 2 MiB；浏览器镜像导入和 Agent 档案上传路径单独使用 8 GiB 上限及流式转发。已有网关请同步更新两条路径，并用实际传输速率核对超时。[Nginx 请求体配置](https://nginx.org/en/docs/http/ngx_http_core_module.html#client_max_body_size)
-
-经网关中继实时容器日志时，`/agent/v1/log-stream/` 路径需要逐段转发请求体，容器的 `log-stream` 路径需要逐段转发响应。示例为这两条路径留出了最长 30 分钟的日志流所需的空闲超时。[Nginx 代理缓冲配置](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_request_buffering)
-
-已有 Traefik 可用带 TLS 的 HTTP 路由转发到 `http://moori:8080`。Agent 使用 `wss://Moori域名/agent/v1/connect`，Traefik 自动处理升级。后端使用 Moori 在 Traefik 网络中可达的地址。[Traefik WebSocket 文档](https://doc.traefik.io/traefik/master/user-guides/websocket/)
-
-远程 Agent 需要从 Moori 领取私有仓库凭证时，另见 [Registry 凭证转发](docker-management.md#registry)。
+浏览器入口保留 `Origin` 和 `Sec-Fetch-Site`。保留原始 `Host` 和端口也能兼容缺少浏览器来源元数据的客户端。浏览器上传镜像时，网关需要流式转发请求体，大小和超时须覆盖实际传输；查看实时日志需要流式转发响应。[Nginx 配置示例](../deploy/nginx.example.conf)
 
 完成后按 [Linux 验收清单](linux-deployment-acceptance.md) 核对真实部署、断线重连和恢复。

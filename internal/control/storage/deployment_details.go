@@ -12,6 +12,7 @@ import (
 type DeploymentDetails struct {
 	ID             string           `json:"id"`
 	State          deployment.State `json:"state"`
+	Error          string           `json:"error,omitempty"`
 	Release        string           `json:"release"`
 	Digest         string           `json:"digest"`
 	Snapshot       json.RawMessage  `json:"snapshot"`
@@ -28,12 +29,12 @@ func (s *Store) ReadHumanDeployment(ctx context.Context, token, project, id stri
 	}
 	var item DeploymentDetails
 	var document string
-	err = s.db.QueryRowContext(ctx, `SELECT d.id,d.state,d.release_id,d.digest,p.document,coalesce(d.rollback_of,''),d.rollback_reason,coalesce(d.execution_id,'') FROM deployments d
+	err = s.db.QueryRowContext(ctx, `SELECT d.id,d.state,CASE WHEN d.state='failed' THEN d.last_reason ELSE '' END,d.release_id,d.digest,p.document,coalesce(d.rollback_of,''),d.rollback_reason,coalesce(d.execution_id,'') FROM deployments d
  JOIN snapshots p ON p.deployment_id=d.id
  JOIN human_sessions u ON u.token_hash=? AND u.expires_ms>?
  LEFT JOIN project_members m ON m.project=d.project AND m.user_id=u.user_id
  WHERE d.project=? AND d.id=? AND `+projectReadGrant,
-		hash[:], time.Now().UnixMilli(), project, id).Scan(&item.ID, &item.State, &item.Release, &item.Digest, &document, &item.RollbackOf, &item.RollbackReason, &item.Execution)
+		hash[:], time.Now().UnixMilli(), project, id).Scan(&item.ID, &item.State, &item.Error, &item.Release, &item.Digest, &document, &item.RollbackOf, &item.RollbackReason, &item.Execution)
 	if err != nil {
 		return DeploymentDetails{}, err
 	}

@@ -60,7 +60,7 @@ wait_ready curl -fsS --max-time 3 "$base/healthz"
 MOORI_AGENT_TOKEN=$(admin issue-agent-credential -agent smoke-agent)
 export MOORI_AGENT_TOKEN
 docker run -d --name "$agent" --network "$network" -e MOORI_AGENT_TOKEN \
-  -e "MOORI_ENDPOINT=ws://$control:8080/agent/v1/connect" \
+  -e "MOORI_ENDPOINT=ws://$control:8080/agent/v1/tunnel" \
   -v "$socket:/var/run/docker.sock" "$agent_image" >/dev/null
 unset MOORI_AGENT_TOKEN
 

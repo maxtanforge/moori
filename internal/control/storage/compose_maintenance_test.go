@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/maxtanforge/moori/internal/core/deployment"
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/release"
 )
 
@@ -26,6 +27,9 @@ func TestComposeMaintenanceQueuesAndRejectsStaleRequests(t *testing.T) {
 	must(s.RegisterTarget(ctx, "project", "target"))
 	_, _, err = s.IssueAgentCredential(ctx, "agent", time.Hour)
 	must(err)
+	if err := s.RecordAgentCapabilities(ctx, "agent", 1, nodecaps.Supported()); err != nil {
+		t.Fatal(err)
+	}
 	must(s.AssignTarget(ctx, "target", "agent", 1))
 	snapshot := testSnapshot(t, s, "initial")
 	_, err = s.AdmitSnapshot(ctx, Admission{ID: "source", Project: "project", Caller: "operator", Key: "source", Target: "target", Release: "release"}, snapshot)

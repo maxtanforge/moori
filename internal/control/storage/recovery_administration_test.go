@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/maxtanforge/moori/internal/core/deployment"
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/nodeops"
 	"github.com/maxtanforge/moori/internal/core/release"
 )
@@ -307,6 +308,9 @@ func TestRecoveryReleaseRebindsRotatedPlacementAfterCurrentInventory(t *testing.
 	}
 	_, generation, err := s.IssueAgentCredential(ctx, "remote", time.Hour)
 	must(err)
+	if err := s.RecordAgentCapabilities(ctx, "remote", generation, nodecaps.Supported()); err != nil {
+		t.Fatal(err)
+	}
 	must(s.RegisterAssignedTarget(ctx, "project", "target", "remote", generation))
 	snap := testSnapshot(t, s, "v1")
 	_, err = s.AdmitSnapshot(ctx, Admission{ID: "old", Project: "project", Caller: "ci", Key: "old", Target: "target", Release: "release"}, snap)
@@ -322,6 +326,9 @@ func TestRecoveryReleaseRebindsRotatedPlacementAfterCurrentInventory(t *testing.
 	r := openTestStore(t, restored)
 	_, recovered, err := r.IssueAgentCredential(ctx, "remote", time.Hour)
 	must(err)
+	if err := r.RecordAgentCapabilities(ctx, "remote", recovered, nodecaps.Supported()); err != nil {
+		t.Fatal(err)
+	}
 	if recovered != rotated {
 		t.Fatalf("credential restore changed generation: got %d, want %d", recovered, rotated)
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/maxtanforge/moori/internal/control/storage"
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/nodeops"
 	"github.com/maxtanforge/moori/internal/core/registry"
 )
@@ -81,6 +82,8 @@ func MountContainerDeployments(mux *http.ServeMux, store *storage.Store) {
 			http.NotFound(w, r)
 		case errors.Is(err, storage.ErrConflict), errors.Is(err, storage.ErrTargetBusy), errors.Is(err, storage.ErrNodeOperationsBusy), errors.Is(err, registry.ErrDenied):
 			http.Error(w, "container target or update conflicts with current state", http.StatusConflict)
+		case errors.Is(err, nodecaps.ErrIncompatible):
+			http.Error(w, err.Error(), http.StatusConflict)
 		case errors.Is(err, storage.ErrRecovery), errors.Is(err, storage.ErrNodeOperationsUnavailable):
 			http.Error(w, "node is unavailable for container updates", http.StatusServiceUnavailable)
 		case err != nil:

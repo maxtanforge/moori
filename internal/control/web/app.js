@@ -389,7 +389,7 @@ export async function openDeployment(id) {
   show('edit-deployment', maintainable);
   show('redeploy', maintainable);
   element('detail-title').textContent = item.id;
-  element('detail-status').textContent = `${deploymentState(item.state)} · ${item.release}`;
+  element('detail-status').textContent = [deploymentState(item.state), item.release, item.error].filter(Boolean).join(' · ');
   element('detail-digest').textContent = item.digest;
   element('snapshot').textContent = JSON.stringify(item.snapshot, null, 2);
   element('diagnostics').textContent = '';
@@ -446,7 +446,7 @@ async function boot() {
   element('local-status').textContent = localExecution ? '直接使用主服务所在机器的 Docker，无需 Agent。' : (account.local_message || '本机执行未启用，可先接入远程 Agent。');
   element('execution-mode').querySelector('[value=local]').disabled = !localExecution;
   element('execution-mode').value = localExecution ? 'local' : 'existing';
-  element('agent-endpoint').value = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/agent/v1/connect';
+  element('agent-endpoint').value = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/agent/v1/tunnel';
   updateExecutionMode();
   element('password-form').elements.username.value = account.username;
   show('login-panel', false);
@@ -618,6 +618,8 @@ export async function loadNodeResources(refreshAfterPending = false) {
   const pending = {id, version, finished};
   pendingNodeRead = pending;
   const status = element('resource-status');
+  const capabilities = element('node-capabilities');
+  if (nodeSnapshot?.agent !== id) capabilities.hidden = true;
   if (!nodeSnapshot) status.textContent = '正在读取节点资源…';
   try {
     const result = await requestNodeResources('/api/v1/nodes/' + enc(id) + '/resources',nodeSnapshotETag(),
@@ -627,6 +629,8 @@ export async function loadNodeResources(refreshAfterPending = false) {
     if (result.unchanged) data.last_contact = result.lastContact;
     else data.etag = result.etag;
     const view = data.overview;
+    capabilities.hidden = !data.capabilities?.length;
+    capabilities.querySelector('p').textContent = (data.capabilities || []).join(', ');
     if (nameRevision === nodeNameRevision && (nodeDisplayNames.get(id) || '') !== (data.display_name || '')) {
       rememberNodeDisplayName(id,data.display_name);
       renderNodeHeading();
@@ -875,7 +879,7 @@ action('download-credential', () => {
 });
 action('download-compose', () => {
   if (!issuedAgentID) return;
-  const compose = `services:\n  moori-agent:\n    image: \${MOORI_AGENT_IMAGE:-ghcr.io/maxtanforge/moori-agent:0.3.2}\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock\n      - moori-agent-data:/data\n      - /proc:/host/proc:ro\n      - /sys:/host/sys:ro\n      - /etc/os-release:/host/etc/os-release:ro\n      - /etc/hostname:/host/etc/hostname:ro\n    environment:\n      MOORI_ENDPOINT: "\${MOORI_ENDPOINT:?set Agent WebSocket endpoint}"\n      MOORI_AGENT_TOKEN: "\${MOORI_AGENT_TOKEN:?set Agent token}"\n      MOORI_HOST_ROOT: /host\n    restart: unless-stopped\nvolumes:\n  moori-agent-data:\n`;
+  const compose = `services:\n  moori-agent:\n    image: \${MOORI_AGENT_IMAGE:-ghcr.io/maxtanforge/moori-agent:0.4.0}\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock\n      - moori-agent-data:/data\n      - /proc:/host/proc:ro\n      - /sys:/host/sys:ro\n      - /etc/os-release:/host/etc/os-release:ro\n      - /etc/hostname:/host/etc/hostname:ro\n    environment:\n      MOORI_ENDPOINT: "\${MOORI_ENDPOINT:?set Agent WebSocket endpoint}"\n      MOORI_AGENT_TOKEN: "\${MOORI_AGENT_TOKEN:-}"\n      MOORI_HOST_ROOT: /host\n    restart: unless-stopped\nvolumes:\n  moori-agent-data:\n`;
   download('compose.' + issuedAgentID + '.yml', compose);
 });
 window.addEventListener('beforeunload', event => {

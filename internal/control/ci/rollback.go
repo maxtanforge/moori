@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/maxtanforge/moori/internal/control/storage"
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
 )
 
 func (h Handler) Rollback(w http.ResponseWriter, r *http.Request) {
@@ -63,6 +64,8 @@ func (h Handler) Rollback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "rollback requires an unchanged, successful source deployment", http.StatusConflict)
 	case errors.Is(err, storage.ErrSecretUnavailable):
 		http.Error(w, "required historical secret version is missing or revoked", http.StatusConflict)
+	case errors.Is(err, nodecaps.ErrIncompatible):
+		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, storage.ErrRecovery):
 		http.Error(w, "deployment is held for recovery", http.StatusServiceUnavailable)
 	case err != nil:

@@ -2,6 +2,7 @@ package human
 
 import (
 	"encoding/json"
+	"github.com/maxtanforge/moori/internal/transport/nodeidentity"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -31,7 +32,11 @@ func TestCreateAgentTokenWithoutDeploymentTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	Mount(mux, s, ViewOptions{})
+	authority, err := nodeidentity.LoadAuthority(filepath.Join(t.TempDir(), "authority"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	Mount(mux, s, ViewOptions{AgentInvitation: authority.Invitation})
 	call := func(method, path, session, origin, body string, want int, keys ...string) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, "https://control"+path, strings.NewReader(body))
@@ -66,8 +71,16 @@ func TestCreateAgentTokenWithoutDeploymentTarget(t *testing.T) {
 		w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("invalid token creation response", err)
 	}
+	if !nodeidentity.ValidInvitation(issued.Token) {
+		t.Fatal("missing service identity")
+	}
+	rawToken := strings.Split(issued.Token, ".")[2]
 	call("POST", agents, admin, "https://control", body, 409)
-	if id, generation, err := s.AuthenticateAgentCredential(ctx, issued.Token); err != nil || id != issued.ID || generation != issued.Generation {
+	cert, err := s.BindAgentCertificate(ctx, rawToken, []byte("node public key"), []byte("node certificate"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, generation, err := s.AuthenticateAgentCertificate(ctx, cert); err != nil || id != issued.ID || generation != issued.Generation {
 		t.Fatal("issued token could not authenticate after a duplicate request", err)
 	}
 	w = call("GET", agents, admin, "https://control", "", 200)
@@ -108,7 +121,7 @@ func TestCreateAgentTokenWithoutDeploymentTarget(t *testing.T) {
 	}
 	call("DELETE", agents+"/edge-2", admin, "https://control", precondition, 409)
 	call("DELETE", agents+"/edge-1", admin, "https://control", precondition, 204)
-	if _, _, err := s.AuthenticateAgentCredential(ctx, issued.Token); err == nil {
+	if _, _, err := s.AuthenticateAgentCertificate(ctx, cert); err == nil {
 		t.Fatal("deleted Agent token authenticated")
 	}
 	if _, _, err := s.ReadHumanTargetAgent(ctx, admin, "app", "prod"); err == nil {

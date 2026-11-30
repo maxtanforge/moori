@@ -2,14 +2,10 @@ package dispatch_test
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httputil"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,15 +13,16 @@ import (
 	"time"
 
 	"github.com/maxtanforge/moori/internal/control/dispatch"
+	"github.com/maxtanforge/moori/internal/control/dispatch/dispatchtest"
 	"github.com/maxtanforge/moori/internal/control/storage"
 	"github.com/maxtanforge/moori/internal/core/deployment"
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/release"
 	"github.com/maxtanforge/moori/internal/node/executor"
 	"github.com/maxtanforge/moori/internal/node/ledger"
 	"github.com/maxtanforge/moori/internal/node/secrets"
 	"github.com/maxtanforge/moori/internal/node/session"
 	"github.com/maxtanforge/moori/internal/platform/execlog"
-	"github.com/maxtanforge/moori/internal/transport/agentwire"
 )
 
 func TestAgentCredentialGatewaySecretDelivery(t *testing.T) {
@@ -39,6 +36,9 @@ func TestAgentCredentialGatewaySecretDelivery(t *testing.T) {
 	defer control.Close()
 	agentToken, _, err := control.IssueAgentCredential(ctx, "agent", time.Hour)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := control.RecordAgentCapabilities(ctx, "agent", 1, nodecaps.Supported()); err != nil {
 		t.Fatal(err)
 	}
 	if err := control.RegisterAssignedTarget(ctx, "project", "target", "agent", 1); err != nil {
@@ -73,29 +73,13 @@ func TestAgentCredentialGatewaySecretDelivery(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.Handle("GET /agent/v1/connect", dispatch.Endpoint(ctx, control, dispatch.EndpointOptions{}))
 	mux.Handle("POST /agent/v1/executions/{execution}/secrets", dispatch.CredentialSecretEndpoint(control, key))
-	backend := httptest.NewServer(mux)
-	defer backend.Close()
-	u, _ := url.Parse(backend.URL)
-	srv := httptest.NewTLSServer(httputil.NewSingleHostReverseProxy(u))
-	defer srv.Close()
-	anonymous, err := srv.Client().Post(srv.URL+"/agent/v1/executions/deploy/secrets", "", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	anonymous.Body.Close()
-	if anonymous.StatusCode != http.StatusUnauthorized {
-		t.Fatal("anonymous secret fetch was accepted")
-	}
-	serverRoots := x509.NewCertPool()
-	serverRoots.AddCert(srv.Certificate())
-	tlsConfig := &tls.Config{RootCAs: serverRoots}
-	endpoint, err := url.Parse("wss" + strings.TrimPrefix(srv.URL, "https") + "/agent/v1/connect")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fetch, err := secrets.NewCredentialClient(endpoint, tlsConfig, agentToken)
-	if err != nil {
-		t.Fatal(err)
+	srv := dispatchtest.New(t, control, mux)
+	dial := srv.Pair(t, agentToken)
+	fetch := secrets.NewTunnelClient(dial)
+	unauth := httptest.NewRecorder()
+	dispatch.RequirePairedNode(control, mux).ServeHTTP(unauth, httptest.NewRequest("POST", "/agent/v1/executions/deploy/secrets", nil))
+	if unauth.Code != http.StatusUnauthorized {
+		t.Fatal("anonymous secret fetch accepted")
 	}
 	defer fetch.Close()
 	book, err := ledger.Open(ctx, filepath.Join(dir, "agent.db"))
@@ -136,10 +120,7 @@ func TestAgentCredentialGatewaySecretDelivery(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		other, e := secrets.NewCredentialClient(endpoint, tlsConfig, otherToken)
-		if e != nil {
-			t.Fatal(e)
-		}
+		other := secrets.NewTunnelClient(srv.Pair(t, otherToken))
 		defer other.Close()
 		runner.FetchSecrets = func(ctx context.Context, execution, digest string) (map[string][]byte, error) {
 			if _, e := other.Fetch(ctx, execution, digest); !errors.Is(e, secrets.ErrDenied) {
@@ -154,9 +135,7 @@ func TestAgentCredentialGatewaySecretDelivery(t *testing.T) {
 		}
 	}
 	client := session.Client{Session: session.Session{Ledger: book}, Execute: runner.RunAccepted, Interval: 20 * time.Millisecond,
-		Dial: func(ctx context.Context) (*agentwire.Channel, error) {
-			return agentwire.DialCredential(ctx, endpoint.String(), tlsConfig, agentToken)
-		}}
+		Dial: dial.Control}
 	done := make(chan error, 1)
 	go func() { done <- client.Run(ctx) }()
 	defer func() { cancel(); <-done }()

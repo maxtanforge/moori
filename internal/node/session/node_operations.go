@@ -52,6 +52,12 @@ func (q *nodeOperationQueue) offer(result completedNodeOperation) {
 	}
 }
 
+func (q *nodeOperationQueue) hasResults() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.items) > 0
+}
+
 func (q *nodeOperationQueue) take() (completedNodeOperation, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()

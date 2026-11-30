@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/nodeops"
 )
 
@@ -147,6 +148,9 @@ func (s *Store) queueNodeOperation(ctx context.Context, tx *sql.Tx, actor, agent
 	if !ready {
 		return op, ErrNodeOperationsUnavailable
 	}
+	if err := requireNodeCapability(ctx, tx, agent, generation, nodecaps.Operation(req.Action)); err != nil {
+		return op, err
+	}
 	if req.Action.Mutates() {
 		var placementReady, oldWorkActive bool
 		if err := tx.QueryRowContext(ctx, "SELECT "+restoredNodeMutationAllowed+","+nodeHasActiveRecoveryEvidence+
@@ -276,6 +280,8 @@ func (s *Store) claimNodeOperation(ctx context.Context, tx *sql.Tx, agent string
 	var raw []byte
 	err := tx.QueryRowContext(ctx, `SELECT q.id,q.action,q.request FROM node_operations q
  WHERE q.agent=? AND q.generation=? AND q.state='queued' AND q.expires_ms>?
+ AND NOT EXISTS (SELECT 1 FROM agent_credentials c WHERE c.agent=q.agent AND c.generation=q.generation
+ AND NOT EXISTS(SELECT 1 FROM json_each(c.reported_capabilities) WHERE value=q.action||'/1'))
  AND `+activeOperationNode+`
  AND NOT `+recoveryAwaitingRelease+`
  AND NOT EXISTS (SELECT 1 FROM node_operations b WHERE b.agent=q.agent AND (b.state='running' OR b.restore_fenced=1) AND b.expires_ms>?)
@@ -381,6 +387,16 @@ func (s *Store) CompleteNodeOperation(ctx context.Context, agent string, generat
  mutation=1 AND restore_fenced=0 AND completed_ms IS NULL AND error=?
  FROM node_operations WHERE id=? AND agent=? AND generation=?`,
 		nodeResultNotConfirmed, id, agent, generation).Scan(&old, &action, &timedOut); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			err = disposeRetiredReceipt(ctx, tx, "operation", id, agent, generation, string(state))
+			if errors.Is(err, ErrConflict) {
+				err = observeRecoveryOperation(ctx, tx, id, agent, generation, string(state))
+			}
+			if err != nil {
+				return err
+			}
+			return ErrRetiredReceipt
+		}
 		return err
 	}
 	var transient []byte

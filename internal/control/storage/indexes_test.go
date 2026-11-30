@@ -3,25 +3,11 @@ package storage
 import (
 	"path/filepath"
 	"testing"
-
-	"github.com/maxtanforge/moori/internal/platform/sqlite"
 )
 
-// The secondary indexes must reach databases initialized before the migration,
-// not only fresh installs.
-func TestSecondaryIndexMigrationCoversExistingDatabases(t *testing.T) {
+func TestInitialSchemaContainsSecondaryIndexes(t *testing.T) {
 	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "upgrade.db")
-	old, err := sqlite.Open(ctx, path, controlApplicationID, schema)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := old.ExecContext(ctx, "INSERT INTO targets(id,project) VALUES ('app-production','app')"); err != nil {
-		t.Fatal(err)
-	}
-	if err := old.Close(); err != nil {
-		t.Fatal(err)
-	}
+	path := filepath.Join(t.TempDir(), "moori.db")
 	s := openTestStore(t, path)
 	defer s.Close()
 	var count int
@@ -30,7 +16,7 @@ func TestSecondaryIndexMigrationCoversExistingDatabases(t *testing.T) {
 		t.Fatal(err)
 	}
 	if count != 2 {
-		t.Fatalf("expected both secondary indexes after migration, found %d", count)
+		t.Fatalf("expected both secondary indexes, found %d", count)
 	}
 	if _, err := s.PageCIPipelineRuns(ctx, "unused-token", "app-production", "", 20); err == nil {
 		t.Fatal("expected authentication failure, not a query error")

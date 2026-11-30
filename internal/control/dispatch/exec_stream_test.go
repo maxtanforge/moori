@@ -1,4 +1,4 @@
-package dispatch
+package dispatch_test
 
 import (
 	"crypto/tls"
@@ -13,7 +13,10 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/maxtanforge/moori/internal/control/dispatch"
+	"github.com/maxtanforge/moori/internal/control/dispatch/dispatchtest"
 	"github.com/maxtanforge/moori/internal/control/storage"
+	"github.com/maxtanforge/moori/internal/transport/agentwire"
 	"github.com/maxtanforge/moori/internal/transport/execstream"
 )
 
@@ -32,7 +35,7 @@ func TestExecStreamEndpointGuards(t *testing.T) {
 	}
 	broker := new(execstream.Broker)
 	mux := http.NewServeMux()
-	mux.Handle("GET /agent/v1/exec-stream", ExecStreamEndpoint(store, broker))
+	mux.Handle("GET /agent/v1/exec-stream", dispatch.ExecStreamEndpoint(store, broker))
 	tlsServer := httptest.NewTLSServer(mux)
 	defer tlsServer.Close()
 	plain := httptest.NewServer(mux)
@@ -66,10 +69,34 @@ func TestExecStreamEndpointGuards(t *testing.T) {
 
 	// A connected relay must lose its idle socket and its ability to
 	// reconnect when the administrator deletes this node.
-	conn, _, err := (&websocket.Dialer{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, HandshakeTimeout: 5 * time.Second}).
-		Dial("wss"+strings.TrimPrefix(tlsServer.URL, "https")+"/agent/v1/exec-stream", http.Header{"Authorization": {"Bearer " + token}})
+	mux.Handle("GET /agent/v1/connect", dispatch.Endpoint(ctx, store, dispatch.EndpointOptions{}))
+	paired := dispatchtest.New(t, store, mux).Pair(t, token)
+	sessionID := dispatchtest.Connect(t, paired).SessionID()
+	header := http.Header{agentwire.SessionHeader: {sessionID}}
+	dialer := paired.WebSocket(5 * time.Second)
+	for _, invalid := range []http.Header{nil, {agentwire.SessionHeader: {"stale-session"}}} {
+		if c, _, err := dialer.Dial("wss://moori.internal/agent/v1/exec-stream", invalid); err == nil {
+			c.Close()
+			t.Fatal("accepted stale or missing control session")
+		}
+	}
+	conn, _, err := dialer.Dial("wss://moori.internal/agent/v1/exec-stream", header)
 	if err != nil {
 		t.Fatalf("authenticated dial: %v", err)
+	}
+	defer conn.Close()
+	// A replacement control connection fences the previous incarnation, even
+	// when both use the same valid certificate and generation.
+	replacement := dispatchtest.Connect(t, paired)
+	requireDisconnected(t, conn)
+	if c, _, err := dialer.Dial("wss://moori.internal/agent/v1/exec-stream", header); err == nil {
+		c.Close()
+		t.Fatal("replaced control session admitted another relay")
+	}
+	header.Set(agentwire.SessionHeader, replacement.SessionID())
+	conn, _, err = dialer.Dial("wss://moori.internal/agent/v1/exec-stream", header)
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer conn.Close()
 	session, err := store.InitializeAdmin(ctx, "admin", "initial password", time.Hour)
@@ -79,13 +106,18 @@ func TestExecStreamEndpointGuards(t *testing.T) {
 	if err := store.DeleteHumanAgent(ctx, session, "remote", generation); err != nil {
 		t.Fatal(err)
 	}
-	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
-	_, _, err = conn.ReadMessage()
+	requireDisconnected(t, conn)
+	if _, _, err := dialer.Dial("wss://moori.internal/agent/v1/exec-stream", header); err == nil {
+		t.Fatal("deleted node reconnected with original certificate")
+	}
+}
+
+func requireDisconnected(t *testing.T, conn *websocket.Conn) {
+	t.Helper()
+	conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	_, _, err := conn.ReadMessage()
 	var timeout net.Error
 	if err == nil || errors.As(err, &timeout) && timeout.Timeout() {
-		t.Fatalf("deleted node's existing relay stayed open: %v", err)
-	}
-	if err := dial(tlsServer, http.Header{"Authorization": {"Bearer " + token}}); err == nil {
-		t.Fatal("deleted node reconnected with original token")
+		t.Fatalf("expected immediate relay disconnect, got %v", err)
 	}
 }

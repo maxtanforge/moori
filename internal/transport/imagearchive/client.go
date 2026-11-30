@@ -2,39 +2,21 @@ package imagearchive
 
 import (
 	"context"
-	"crypto/tls"
-	"errors"
+
 	"io"
 	"net/http"
 	"net/url"
 	"regexp"
-	"strings"
+
+	"github.com/maxtanforge/moori/internal/transport/agentwire"
 )
 
 var operationID = regexp.MustCompile("^[a-f0-9]{32}$")
 
 type Client struct {
 	endpoint url.URL
-	token    string
-	http     *http.Client
-}
 
-func NewClient(endpoint *url.URL, config *tls.Config, token string) (*Client, error) {
-	if endpoint == nil || endpoint.Host == "" || endpoint.User != nil || endpoint.Scheme != "wss" ||
-		token == "" || strings.ContainsAny(token, " \r\n\t") || config != nil && config.InsecureSkipVerify {
-		return nil, errors.New("remote image archives require a verified WSS Agent endpoint")
-	}
-	if config == nil {
-		config = &tls.Config{}
-	} else {
-		config = config.Clone()
-	}
-	config.MinVersion = max(config.MinVersion, tls.VersionTLS12)
-	return &Client{
-		endpoint: url.URL{Scheme: "https", Host: endpoint.Host}, token: token,
-		http: &http.Client{Transport: &http.Transport{TLSClientConfig: config}, Timeout: Timeout,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-	}, nil
+	http *http.Client
 }
 
 func (c *Client) Close() { c.http.CloseIdleConnections() }
@@ -49,7 +31,6 @@ func (c *Client) request(ctx context.Context, method, id string, body io.Reader)
 	if err != nil {
 		return nil, ErrUnavailable
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/x-tar")
 	}
@@ -84,4 +65,8 @@ func (c *Client) Receive(ctx context.Context, id string, consume func(io.Reader)
 	}
 	defer resp.Body.Close()
 	return consumeArchive(resp.Body, consume)
+}
+
+func NewTunnelClient(dial agentwire.TunnelDial) *Client {
+	return &Client{endpoint: dial.Endpoint(), http: dial.HTTP(Timeout, 0)}
 }

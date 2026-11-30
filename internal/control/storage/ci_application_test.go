@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/nodeops"
 	"github.com/maxtanforge/moori/internal/core/registry"
 	"github.com/maxtanforge/moori/internal/core/release"
@@ -264,6 +265,9 @@ func TestCIBindingMoveKeepsHistoryAndTokenScope(t *testing.T) {
 	must(err)
 	must(s.RecordNodeOperationCapability(ctx, LocalExecutorID, 1, time.Now()))
 	must(s.RecordNodeOperationCapability(ctx, "edge", g, time.Now()))
+	if err := s.RecordAgentCapabilities(ctx, "edge", g, nodecaps.Supported()); err != nil {
+		t.Fatal(err)
+	}
 	old, err := s.CreateCIPipelineTarget(ctx, admin, CIPipelineTarget{Target: "prod", Project: "team", Node: LocalExecutorID, Generation: 1, Container: "web", Repository: "registry.example/team/web"})
 	must(err)
 	next := old

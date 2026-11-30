@@ -24,11 +24,13 @@ func (w *workerState) begin(id string, cancel context.CancelFunc) {
 
 func (w *workerState) end() { w.begin("", nil) }
 
-func (w *workerState) busy() bool {
+func (w *workerState) current() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.id != ""
+	return w.id
 }
+
+func (w *workerState) busy() bool { return w.current() != "" }
 
 func (w *workerState) signal(id string) bool {
 	w.mu.Lock()

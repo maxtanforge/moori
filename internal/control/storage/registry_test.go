@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/nodeops"
 	"github.com/maxtanforge/moori/internal/core/registry"
 	"github.com/maxtanforge/moori/internal/core/release"
@@ -24,6 +25,9 @@ func TestRegistryCredentialsFollowExecutionScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, generation, err := s.IssueAgentCredential(ctx, "agent", time.Hour); err != nil || generation != 1 {
+		t.Fatal(err)
+	}
+	if err := s.RecordAgentCapabilities(ctx, "agent", 1, nodecaps.Supported()); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RegisterAssignedTarget(ctx, "team", "target", "agent", 1); err != nil {

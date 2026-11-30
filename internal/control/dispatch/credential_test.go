@@ -2,20 +2,17 @@ package dispatch_test
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+
 	"github.com/maxtanforge/moori/internal/control/dispatch"
+	"github.com/maxtanforge/moori/internal/control/dispatch/dispatchtest"
 	"github.com/maxtanforge/moori/internal/control/storage"
 	"github.com/maxtanforge/moori/internal/transport/agentwire"
 	"github.com/maxtanforge/moori/internal/version"
-	"net/http"
-	"net/http/httptest"
-	"net/http/httputil"
-	"net/url"
-	"path/filepath"
-	"strings"
-	"testing"
-	"time"
 )
 
 func TestCredentialRotationAndRevocationFenceLiveGatewaySession(t *testing.T) {
@@ -34,18 +31,11 @@ func TestCredentialRotationAndRevocationFenceLiveGatewaySession(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	backend := httptest.NewServer(dispatch.Endpoint(ctx, s, dispatch.EndpointOptions{Authenticate: dispatch.AuthenticateCredential(s)}))
-	defer backend.Close()
-	u, _ := url.Parse(backend.URL)
-	gateway := httptest.NewTLSServer(httputil.NewSingleHostReverseProxy(u))
-	defer gateway.Close()
-	roots := x509.NewCertPool()
-	roots.AddCert(gateway.Certificate())
-	cfg := &tls.Config{RootCAs: roots}
-	target := "wss" + strings.TrimPrefix(gateway.URL, "https")
+	srv := dispatchtest.New(t, s, dispatch.Endpoint(ctx, s, dispatch.EndpointOptions{}))
+	dial := srv.Pair(t, token)
 	heartbeat, _ := agentwire.Encode(agentwire.KindHeartbeat, struct{}{})
 	for _, rotate := range []bool{true, false} {
-		c, e := agentwire.DialCredential(ctx, target, cfg, token)
+		c, e := dial.Control(ctx)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -59,9 +49,13 @@ func TestCredentialRotationAndRevocationFenceLiveGatewaySession(t *testing.T) {
 		if err != nil || len(nodes.Items) != 1 || nodes.Items[0].Version != version.Version {
 			t.Fatalf("reported Agent version: %+v, %v", nodes, err)
 		}
-		old := token
+		old := dial
 		if rotate {
 			token, _, e = s.IssueAgentCredential(ctx, "node", time.Hour)
+
+			if e == nil {
+				dial = srv.Pair(t, token)
+			}
 		} else {
 			e = s.RevokeAgentCredential(ctx, "node")
 		}
@@ -74,14 +68,14 @@ func TestCredentialRotationAndRevocationFenceLiveGatewaySession(t *testing.T) {
 			}
 		}
 		c.Close()
-		if c, e := agentwire.DialCredential(ctx, target, cfg, old); e == nil {
+		if c, e := old.Control(ctx); e == nil {
 			c.Close()
 			t.Fatal("invalidated credential reconnected")
 		}
 	}
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.Header.Set("X-Forwarded-Client-Cert", "fake")
-	if _, e := dispatch.AuthenticateCredential(s)(r); e == nil {
+	if _, e := dispatch.PairedPeer(r); e == nil {
 		t.Fatal("forwarded identity accepted")
 	}
 }

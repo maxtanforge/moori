@@ -27,6 +27,26 @@ func (s *Store) AgentContext(ctx context.Context, agent string, generation int64
 	live, cancel := context.WithCancel(ctx)
 	session := &agentSession{agent, generation, cancel}
 	s.agentSessions[session] = struct{}{}
+	// A CLI process uses its own Store. Also observe database revocation and
+	// expiry while an idle channel has no new traffic to authenticate.
+	go func() {
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-live.Done():
+				return
+			case <-ticker.C:
+				check, release := context.WithTimeout(live, 2*time.Second)
+				err := s.ValidateAgent(check, agent, generation)
+				release()
+				if err != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
 	return live, func() {
 		cancel()
 		s.agentSessionsMu.Lock()

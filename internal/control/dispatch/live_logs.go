@@ -6,20 +6,18 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/maxtanforge/moori/internal/control/storage"
-	"github.com/maxtanforge/moori/internal/transport/agentwire"
 	"github.com/maxtanforge/moori/internal/transport/logstream"
 )
 
-func LiveLogEndpoint(store *storage.Store, broker *logstream.Broker, proxies ...netip.Prefix) http.Handler {
-	return relayEndpoint(store, proxies, "remote log streams require verified HTTPS", func(w http.ResponseWriter, r *http.Request, peer agentwire.Peer) {
+func LiveLogEndpoint(store *storage.Store, broker *logstream.Broker) http.Handler {
+	return streamRelayEndpoint(store, func(w http.ResponseWriter, r *http.Request, sessionID string, generation int64) {
 		if r.Method == http.MethodGet {
-			ticket, err := broker.Next(r.Context(), peer.ID, peer.Generation)
+			ticket, err := broker.Next(r.Context(), sessionID, generation)
 			if err == nil {
 				w.Header().Set("Content-Type", "application/json")
 				_ = json.NewEncoder(w).Encode(ticket)
@@ -38,7 +36,7 @@ func LiveLogEndpoint(store *storage.Store, broker *logstream.Broker, proxies ...
 		_ = rc.EnableFullDuplex()
 		_ = rc.SetReadDeadline(time.Now().Add(logstream.StreamTimeout))
 		body := &liveLogBody{ReadCloser: r.Body, controller: rc}
-		if err := broker.Send(r.Context(), peer.ID, peer.Generation, r.PathValue("ticket"), body); err != nil {
+		if err := broker.Send(r.Context(), sessionID, generation, r.PathValue("ticket"), body); err != nil {
 			http.Error(w, "log stream is no longer available", http.StatusGone)
 			return
 		}

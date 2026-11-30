@@ -46,7 +46,7 @@ func TestRestoreReissuesCredentialOnceWithoutLosingTargetGeneration(t *testing.T
 				t.Fatal(err)
 			}
 			restored := openTestStore(t, recovery)
-			if _, _, err := restored.AuthenticateAgentCredential(ctx, old); !errors.Is(err, ErrForbidden) {
+			if _, _, err := restored.unpairedInvitationOwner(ctx, old); !errors.Is(err, ErrForbidden) {
 				t.Fatalf("backup credential revived: %v", err)
 			}
 			if err := restored.ValidateAgent(ctx, "node", g); err == nil {
@@ -56,13 +56,13 @@ func TestRestoreReissuesCredentialOnceWithoutLosingTargetGeneration(t *testing.T
 			if err != nil || newGeneration != g {
 				t.Fatalf("recovery reissue changed generation: %d want %d, %v", newGeneration, g, err)
 			}
-			if _, got, err := restored.AuthenticateAgentCredential(ctx, token); err != nil || got != g {
+			if _, got, err := restored.unpairedInvitationOwner(ctx, token); err != nil || got != g {
 				t.Fatalf("replacement authentication: %d %v", got, err)
 			}
-			if _, _, err := restored.AuthenticateAgentCredential(ctx, old); !errors.Is(err, ErrForbidden) {
+			if _, _, err := restored.unpairedInvitationOwner(ctx, old); !errors.Is(err, ErrForbidden) {
 				t.Fatal("old token accepted after reissue", err)
 			}
-			if _, _, err := restored.AuthenticateAgentCredential(ctx, otherToken); !errors.Is(err, ErrForbidden) {
+			if _, _, err := restored.unpairedInvitationOwner(ctx, otherToken); !errors.Is(err, ErrForbidden) {
 				t.Fatal("other Agent revived", err)
 			}
 			if err := restored.ValidateAgent(ctx, "other-node", otherGeneration); err == nil {
@@ -91,7 +91,7 @@ func TestRestoreReissuesCredentialOnceWithoutLosingTargetGeneration(t *testing.T
 					t.Fatalf("normal rotation %d: %d %v", i, next, err)
 				}
 			}
-			if _, _, err := restored.AuthenticateAgentCredential(ctx, token); !errors.Is(err, ErrForbidden) {
+			if _, _, err := restored.unpairedInvitationOwner(ctx, token); !errors.Is(err, ErrForbidden) {
 				t.Fatal("replacement token survived rotation", err)
 			}
 		})
@@ -117,7 +117,7 @@ func TestRecoveryCredentialReissueRequiresMatchingRegistryAndEpoch(t *testing.T)
 			if err != nil || next != g+1 {
 				t.Fatalf("unsafe pending state reused generation: %d %v", next, err)
 			}
-			if _, _, err := s.AuthenticateAgentCredential(ctx, old); !errors.Is(err, ErrForbidden) {
+			if _, _, err := s.unpairedInvitationOwner(ctx, old); !errors.Is(err, ErrForbidden) {
 				t.Fatal("old credential accepted", err)
 			}
 		})

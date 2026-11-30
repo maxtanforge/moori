@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -15,13 +17,20 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/maxtanforge/moori/internal/control/dispatch"
+	"github.com/maxtanforge/moori/internal/control/dispatch/dispatchtest"
 	"github.com/maxtanforge/moori/internal/control/storage"
+	"github.com/maxtanforge/moori/internal/transport/agentwire"
 	"github.com/maxtanforge/moori/internal/transport/execstream"
 )
 
 const terminalContainer = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
-func terminalServer(t *testing.T, starters ...execstream.StartTerminal) (*httptest.Server, *storage.Store, *http.Cookie, *execstream.Broker, string, int64) {
+type terminalAgent struct {
+	agentwire.TunnelDial
+	sessionID string
+}
+
+func terminalServer(t *testing.T, starters ...execstream.StartTerminal) (*httptest.Server, *storage.Store, *http.Cookie, *execstream.Broker, terminalAgent, int64) {
 	t.Helper()
 	ctx := t.Context()
 	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "control.db"))
@@ -52,7 +61,11 @@ func terminalServer(t *testing.T, starters ...execstream.StartTerminal) (*httpte
 		}
 	}
 	MountContainerTerminal(mux, store, broker, starter)
-	mux.Handle("GET /agent/v1/exec-stream", dispatch.ExecStreamEndpoint(store, broker))
+	services := http.NewServeMux()
+	services.Handle("GET /agent/v1/connect", dispatch.Endpoint(ctx, store, dispatch.EndpointOptions{}))
+	services.Handle("GET /agent/v1/exec-stream", dispatch.ExecStreamEndpoint(store, broker))
+	dial := dispatchtest.New(t, store, services).Pair(t, token)
+	agent := terminalAgent{dial, dispatchtest.Connect(t, dial).SessionID()}
 	server := httptest.NewTLSServer(mux)
 	t.Cleanup(server.Close)
 
@@ -64,13 +77,13 @@ func terminalServer(t *testing.T, starters ...execstream.StartTerminal) (*httpte
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("admin login: %d %s", rec.Code, rec.Body)
 	}
-	return server, store, rec.Result().Cookies()[0], broker, token, generation
+	return server, store, rec.Result().Cookies()[0], broker, agent, generation
 }
 
 // The terminal joins a browser WebSocket to the node relay WebSocket and
 // records open and close audit events for the platform view.
 func TestTerminalRelayWritesAudit(t *testing.T) {
-	server, store, cookie, _, token, generation := terminalServer(t)
+	server, store, cookie, _, agent, generation := terminalServer(t)
 	dialer := websocket.Dialer{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, HandshakeTimeout: 5 * time.Second}
 	base := "wss" + strings.TrimPrefix(server.URL, "https")
 
@@ -84,7 +97,8 @@ func TestTerminalRelayWritesAudit(t *testing.T) {
 	}
 	defer browserConn.Close()
 
-	agentConn, _, err := dialer.Dial(base+"/agent/v1/exec-stream", http.Header{"Authorization": {"Bearer " + token}})
+	agentDialer := agent.WebSocket(5 * time.Second)
+	agentConn, _, err := agentDialer.Dial("wss://moori.internal/agent/v1/exec-stream", http.Header{agentwire.SessionHeader: {agent.sessionID}})
 	if err != nil {
 		t.Fatalf("agent dial: %v", err)
 	}
@@ -234,7 +248,7 @@ func TestTerminalCap(t *testing.T) {
 
 // A node that rejects the exec surfaces its error in the browser handshake.
 func TestTerminalAckFailure(t *testing.T) {
-	server, _, cookie, _, token, generation := terminalServer(t)
+	server, _, cookie, _, agent, generation := terminalServer(t)
 	dialer := websocket.Dialer{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, HandshakeTimeout: 5 * time.Second}
 	base := "wss" + strings.TrimPrefix(server.URL, "https")
 	browserConn, _, err := dialer.Dial(base+"/api/v1/nodes/remote/containers/"+terminalContainer+"/terminal?generation="+itoa(generation), http.Header{"Cookie": {cookie.Name + "=" + cookie.Value}})
@@ -242,7 +256,8 @@ func TestTerminalAckFailure(t *testing.T) {
 		t.Fatalf("browser dial: %v", err)
 	}
 	defer browserConn.Close()
-	agentConn, _, err := dialer.Dial(base+"/agent/v1/exec-stream", http.Header{"Authorization": {"Bearer " + token}})
+	agentDialer := agent.WebSocket(5 * time.Second)
+	agentConn, _, err := agentDialer.Dial("wss://moori.internal/agent/v1/exec-stream", http.Header{agentwire.SessionHeader: {agent.sessionID}})
 	if err != nil {
 		t.Fatalf("agent dial: %v", err)
 	}
@@ -320,5 +335,52 @@ func TestLocalContainerTerminalUsesDockerStarterAndAudits(t *testing.T) {
 			t.Fatalf("terminal audit missing: %+v", page.Items)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestBrowserTerminalThroughProxy(t *testing.T) {
+	server, _, admin, _, _, _ := terminalServer(t, func(context.Context, string, int, int) (execstream.Terminal, error) {
+		return completedLocalTerminal{strings.NewReader("from container")}, nil
+	})
+	upstream := httptest.NewServer(server.Config.Handler)
+	t.Cleanup(upstream.Close)
+	target, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httptest.NewTLSServer(&httputil.ReverseProxy{Rewrite: func(req *httputil.ProxyRequest) {
+		req.SetURL(target)
+		req.SetXForwarded()
+	}})
+	t.Cleanup(proxy.Close)
+	dialer := websocket.Dialer{TLSClientConfig: proxy.Client().Transport.(*http.Transport).TLSClientConfig, HandshakeTimeout: 5 * time.Second}
+	path := "/api/v1/nodes/@local/containers/" + terminalContainer + "/terminal?generation=1"
+
+	for _, tc := range []struct {
+		name, endpoint, origin, site string
+		want                         int
+	}{
+		{"direct browser without fetch metadata", server.URL, server.URL, "", http.StatusSwitchingProtocols},
+		{"same origin through proxy", proxy.URL, proxy.URL, "same-origin", http.StatusSwitchingProtocols},
+		{"different site through proxy", proxy.URL, "https://another.example", "cross-site", http.StatusForbidden},
+		{"same site different origin", proxy.URL, "https://another.example", "same-site", http.StatusForbidden},
+		{"mismatched origin without fetch metadata", proxy.URL, "https://another.example", "", http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			headers := http.Header{"Cookie": {admin.Name + "=" + admin.Value}, "Origin": {tc.origin}}
+			if tc.site != "" {
+				headers.Set("Sec-Fetch-Site", tc.site)
+			}
+			conn, res, err := dialer.Dial("wss"+strings.TrimPrefix(tc.endpoint, "https")+path, headers)
+			if conn != nil {
+				defer conn.Close()
+			}
+			if res != nil && res.Body != nil {
+				defer res.Body.Close()
+			}
+			if res == nil || res.StatusCode != tc.want {
+				t.Fatalf("expected upgrade status %d, got %v (%v)", tc.want, res, err)
+			}
+		})
 	}
 }

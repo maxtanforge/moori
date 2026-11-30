@@ -8,14 +8,18 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"sync"
 	"syscall"
 	"time"
 
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/node/execstream"
 	"github.com/maxtanforge/moori/internal/node/executor"
 	"github.com/maxtanforge/moori/internal/node/hostmetrics"
@@ -32,6 +36,8 @@ import (
 	"github.com/maxtanforge/moori/internal/platform/sqlite"
 	"github.com/maxtanforge/moori/internal/transport/agentwire"
 	"github.com/maxtanforge/moori/internal/transport/imagearchive"
+	"github.com/maxtanforge/moori/internal/transport/nodeidentity"
+	"github.com/maxtanforge/moori/internal/transport/nodetunnel"
 )
 
 func run(ctx context.Context, args []string) error {
@@ -44,9 +50,9 @@ func run(ctx context.Context, args []string) error {
 	f := flag.NewFlagSet("moori-agent", flag.ContinueOnError)
 	retention := f.Duration("ledger-retention", 30*24*time.Hour, "acknowledged terminal ledger retention; 0 disables pruning")
 	endpoint := f.String("endpoint", os.Getenv("MOORI_ENDPOINT"), "WS or WSS Agent endpoint (defaults to MOORI_ENDPOINT)")
-	credentialPath := f.String("credential-file", "", "private Agent bearer credential file")
+	credentialPath := f.String("credential-file", "", "private Agent enrollment invitation file")
 	db := f.String("db", sqlite.DefaultPath("agent.db"), "Agent ledger")
-	ca := f.String("control-ca", "", "PEM CA for the control plane")
+	ca := f.String("control-ca", "", "PEM CA for the outer WSS gateway")
 	docker := f.String("docker", "docker", "trusted Docker executable")
 	logDir := f.String("log-dir", "", "deployment output spool (default: <db>.logs)")
 	logBudget := f.Int64("log-budget", 16<<20, "deployment output spool budget in bytes, or 0 to disable")
@@ -62,7 +68,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	u, err := url.Parse(*endpoint)
 
-	if err != nil || u.Host == "" || u.User != nil || f.NArg() != 0 || (u.Scheme != "ws" && u.Scheme != "wss") {
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || f.NArg() != 0 || (u.Scheme != "ws" && u.Scheme != "wss") {
 		return errors.New("requires a WS or WSS -endpoint")
 	}
 	token := os.Getenv("MOORI_AGENT_TOKEN")
@@ -81,8 +87,6 @@ func run(ctx context.Context, args []string) error {
 		// Docker and Compose subprocesses do not need the control-plane token.
 		_ = os.Unsetenv("MOORI_AGENT_TOKEN")
 		credential, err = identity.ParseAgentToken(token)
-	} else {
-		return errors.New("requires MOORI_AGENT_TOKEN or -credential-file")
 	}
 	if err != nil {
 		return err
@@ -100,7 +104,23 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	defer lock.Close()
-	cfg := &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	outerTLS := &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	paired, err := nodeidentity.LoadClient(*db+".identity", credential)
+	if err != nil {
+		return err
+	}
+	dialWith := func(innerTLS *tls.Config) agentwire.TunnelDial {
+		return func(ctx context.Context) (net.Conn, error) { return nodetunnel.DialTLS(ctx, u, outerTLS, innerTLS) }
+	}
+	if paired.NeedsEnrollment() {
+		bootstrap := dialWith(paired.TLSConfig()).HTTP(30*time.Second, 15*time.Second)
+		err := paired.EnrollWithRetry(ctx, bootstrap)
+		bootstrap.CloseIdleConnections()
+		if err != nil {
+			return fmt.Errorf("Agent enrollment: %w", err)
+		}
+	}
+	dial := dialWith(paired.TLSConfig())
 	book, err := ledger.Open(ctx, *db)
 	if err != nil {
 		return err
@@ -124,10 +144,7 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	defer imageEngine.Close()
-	registries, err := noderegistry.NewCredentialClient(u, cfg, credential)
-	if err != nil {
-		return err
-	}
+	registries := noderegistry.NewTunnelClient(dial)
 	defer registries.Close()
 	operations, err := management.Open(imageEngine, registries.FetchOperation)
 	if err != nil {
@@ -139,20 +156,12 @@ func run(ctx context.Context, args []string) error {
 		return fmt.Errorf("resolve Compose project directory: %w", err)
 	}
 	operations.EnableComposeSources(dockerPath, projectRoot)
-	if u.Scheme == "wss" {
-		archives, err := imagearchive.NewClient(u, cfg, credential)
-		if err != nil {
-			return err
-		}
-		defer archives.Close()
-		operations.Archives = archives
-	}
+	archives := imagearchive.NewTunnelClient(dial)
+	defer archives.Close()
+	operations.Archives = archives
 	runner := executor.Runner{Ledger: book, Apply: executor.LocalCompose(dockerPath), Logs: logs, PullImage: imageEngine.Pull, FetchRegistry: registries.Fetch}
 	if *secretBudget > 0 {
-		fetcher, err := secrets.NewCredentialClient(u, cfg, credential)
-		if err != nil {
-			return err
-		}
+		fetcher := secrets.NewTunnelClient(dial)
 		defer fetcher.Close()
 		if *secretDir == "" {
 			*secretDir = *db + ".secrets"
@@ -161,10 +170,14 @@ func run(ctx context.Context, args []string) error {
 		runner.SecretRoot = *secretDir
 		runner.SecretBudget = *secretBudget
 	}
+	capabilities := nodecaps.Supported()
+	if runner.FetchSecrets == nil {
+		capabilities = slices.DeleteFunc(capabilities, func(c string) bool { return c == nodecaps.Secrets })
+	}
 	client := session.Client{
 		Session: session.Session{Ledger: book}, Execute: runner.RunAccepted, Logs: logs, NodeOperation: operations.Run,
 		Dial: func(ctx context.Context) (*agentwire.Channel, error) {
-			return agentwire.DialCredential(ctx, u.String(), cfg, credential)
+			return dial.ControlWithCapabilities(ctx, capabilities)
 		},
 	}
 	if *metricsEnabled {
@@ -182,48 +195,34 @@ func run(ctx context.Context, args []string) error {
 		client.InventoryLists = inventory.RefreshLists
 		client.WatchInventory = inventory.WatchChanges
 	}
-	if u.Scheme == "wss" {
-		streams, err := logstream.NewClient(u, cfg, credential)
-		if err != nil {
-			return err
+	terminalDocker, closeDocker, err := localinv.DialClient()
+	if err != nil {
+		capabilities = slices.DeleteFunc(capabilities, func(c string) bool { return c == nodecaps.Terminal })
+		slog.Warn("container terminals unavailable", "err", err)
+	} else {
+		defer closeDocker()
+	}
+	client.Streams = func(ctx context.Context, ch *agentwire.Channel) {
+		selected := ch.Capabilities()
+		var workers sync.WaitGroup
+		if slices.Contains(selected, nodecaps.Logs) {
+			workers.Go(func() {
+				logs := logstream.NewTunnelClient(dial, ch.SessionID())
+				defer logs.Close()
+				if err := logs.Run(ctx, operations.FollowLogs); err != nil && ctx.Err() == nil {
+					slog.Debug("Agent log streaming ended", "err", err)
+				}
+			})
 		}
-		defer streams.Close()
-		streamCtx, stopStreams := context.WithCancel(ctx)
-		streamsDone := make(chan struct{})
-		go func() {
-			defer close(streamsDone)
-			if err := streams.Run(streamCtx, operations.FollowLogs); err != nil && streamCtx.Err() == nil {
-				slog.Debug("Agent log streaming ended", "err", err)
-			}
-		}()
-		defer func() {
-			stopStreams()
-			<-streamsDone
-		}()
-
-		// Container terminals ride the same verified WSS endpoint.
-		docker, closeDocker, err := localinv.DialClient()
-		if err != nil {
-			slog.Warn("container terminals unavailable", "err", err)
-		} else {
-			defer closeDocker()
-			terminals, err := execstream.NewClient(u, cfg, credential)
-			if err != nil {
-				return err
-			}
-			termCtx, stopTerminals := context.WithCancel(ctx)
-			terminalsDone := make(chan struct{})
-			go func() {
-				defer close(terminalsDone)
-				if err := terminals.Run(termCtx, execstream.DockerStarter(docker)); err != nil && termCtx.Err() == nil {
+		if terminalDocker != nil && slices.Contains(selected, nodecaps.Terminal) {
+			workers.Go(func() {
+				terminals := execstream.NewTunnelClient(dial, ch.SessionID())
+				if err := terminals.Run(ctx, execstream.DockerStarter(terminalDocker)); err != nil && ctx.Err() == nil {
 					slog.Debug("Agent terminal streaming ended", "err", err)
 				}
-			}()
-			defer func() {
-				stopTerminals()
-				<-terminalsDone
-			}()
+			})
 		}
+		workers.Wait()
 	}
 	return client.Run(ctx)
 }

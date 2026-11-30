@@ -60,6 +60,7 @@ func createServiceToken(ctx context.Context, tx *sql.Tx, id string, expires time
 type ServiceDeployment struct {
 	ID         string           `json:"id"`
 	State      deployment.State `json:"state"`
+	Error      string           `json:"error,omitempty"`
 	Target     string           `json:"target"`
 	Release    string           `json:"release"`
 	RollbackOf string           `json:"rollback_of,omitempty"`
@@ -73,10 +74,10 @@ func (s *Store) ReadServiceDeployment(ctx context.Context, token, id string) (Se
 		return ServiceDeployment{}, err
 	}
 	var item ServiceDeployment
-	err = s.db.QueryRowContext(ctx, `SELECT d.id,d.state,d.target,d.release_id,coalesce(d.rollback_of,''),coalesce(d.execution_id,'') FROM deployments d
+	err = s.db.QueryRowContext(ctx, `SELECT d.id,d.state,CASE WHEN d.state='failed' THEN d.last_reason ELSE '' END,d.target,d.release_id,coalesce(d.rollback_of,''),coalesce(d.execution_id,'') FROM deployments d
  JOIN service_credentials c ON c.id=d.credential_id JOIN ci_credential_grants g ON g.credential=c.id AND g.target=d.target
  WHERE d.id=? AND c.token_hash=? AND c.revoked=0 AND c.expires_ms>?`,
-		id, hash[:], time.Now().UnixMilli()).Scan(&item.ID, &item.State, &item.Target, &item.Release, &item.RollbackOf, &item.Execution)
+		id, hash[:], time.Now().UnixMilli()).Scan(&item.ID, &item.State, &item.Error, &item.Target, &item.Release, &item.RollbackOf, &item.Execution)
 	return item, err
 }
 

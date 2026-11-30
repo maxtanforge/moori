@@ -2,11 +2,8 @@ package dispatch_test
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"database/sql"
 	"errors"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,16 +11,17 @@ import (
 	"time"
 
 	"github.com/maxtanforge/moori/internal/control/dispatch"
+	"github.com/maxtanforge/moori/internal/control/dispatch/dispatchtest"
 	"github.com/maxtanforge/moori/internal/control/observability"
 	"github.com/maxtanforge/moori/internal/control/storage"
 	"github.com/maxtanforge/moori/internal/core/deployment"
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/release"
 	"github.com/maxtanforge/moori/internal/core/telemetry"
 	"github.com/maxtanforge/moori/internal/node/executor"
 	"github.com/maxtanforge/moori/internal/node/ledger"
 	"github.com/maxtanforge/moori/internal/node/session"
 	"github.com/maxtanforge/moori/internal/platform/execlog"
-	"github.com/maxtanforge/moori/internal/transport/agentwire"
 )
 
 func TestRunningCancellationSignalPreservesUncertainTarget(t *testing.T) {
@@ -37,6 +35,9 @@ func TestRunningCancellationSignalPreservesUncertainTarget(t *testing.T) {
 	defer s.Close()
 	agentToken, _, err := s.IssueAgentCredential(ctx, "agent", time.Hour)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordAgentCapabilities(ctx, "agent", 1, nodecaps.Supported()); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RegisterAssignedTarget(ctx, "project", "target", "agent", 1); err != nil {
@@ -75,11 +76,8 @@ func TestRunningCancellationSignalPreservesUncertainTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer health.Close()
-	srv := httptest.NewUnstartedServer(dispatch.Endpoint(ctx, s, dispatch.EndpointOptions{Logs: controlLogs, Health: health}))
-	srv.StartTLS()
-	defer srv.Close()
-	serverRoots := x509.NewCertPool()
-	serverRoots.AddCert(srv.Certificate())
+	srv := dispatchtest.New(t, s, dispatch.Endpoint(ctx, s, dispatch.EndpointOptions{Logs: controlLogs, Health: health}))
+	dial := srv.Pair(t, agentToken)
 	started := make(chan struct{}, 1)
 	interrupted := make(chan struct{}, 1)
 	runner := executor.Runner{Ledger: book, Logs: nodeLogs, Apply: func(runCtx context.Context, plan executor.Plan) error {
@@ -93,9 +91,7 @@ func TestRunningCancellationSignalPreservesUncertainTarget(t *testing.T) {
 		Collect: func() (telemetry.Sample, error) {
 			return telemetry.Sample{MemoryBytes: 100, MemoryAvailableBytes: 50, DiskBytes: 100, DiskAvailableBytes: 5}, nil
 		},
-		Dial: func(ctx context.Context) (*agentwire.Channel, error) {
-			return agentwire.DialCredential(ctx, "wss"+strings.TrimPrefix(srv.URL, "https"), &tls.Config{RootCAs: serverRoots}, agentToken)
-		},
+		Dial: dial.Control,
 	}
 	done := make(chan error, 1)
 	go func() { done <- client.Run(ctx) }()

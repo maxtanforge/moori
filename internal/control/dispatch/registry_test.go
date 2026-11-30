@@ -1,26 +1,20 @@
 package dispatch_test
 
 import (
-	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
-	"github.com/maxtanforge/moori/internal/core/nodeops"
-	"github.com/maxtanforge/moori/internal/transport/registrywire"
-	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httputil"
-	"net/netip"
-	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/maxtanforge/moori/internal/control/dispatch"
+	"github.com/maxtanforge/moori/internal/control/dispatch/dispatchtest"
 	"github.com/maxtanforge/moori/internal/control/storage"
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
+	"github.com/maxtanforge/moori/internal/core/nodeops"
 	core "github.com/maxtanforge/moori/internal/core/registry"
 	"github.com/maxtanforge/moori/internal/core/release"
 	node "github.com/maxtanforge/moori/internal/node/registry"
@@ -39,6 +33,9 @@ func TestRegistryCredentialsRequireTrustedNodeTransport(t *testing.T) {
 	}
 	agent, generation, err := store.IssueAgentCredential(ctx, "edge", time.Hour)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordAgentCapabilities(ctx, "edge", generation, nodecaps.Supported()); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.RegisterAssignedTarget(ctx, "team", "prod", "edge", generation); err != nil {
@@ -69,77 +66,23 @@ func TestRegistryCredentialsRequireTrustedNodeTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	untrusted := http.NewServeMux()
-	untrusted.Handle("POST /agent/v1/executions/{execution}/registry", dispatch.CredentialRegistryEndpoint(store, key))
-	direct := httptest.NewServer(untrusted)
-	defer direct.Close()
-	endpoint := direct.URL + "/agent/v1/executions/" + offer.Execution + "/registry"
-	req, err := http.NewRequest(http.MethodPost, endpoint, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer "+agent)
-	req.Header.Set("X-Moori-Snapshot-Digest", offer.Digest)
-	req.Header.Set("X-Forwarded-Proto", "https")
-	resp, err := direct.Client().Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusUpgradeRequired {
-		t.Fatalf("untrusted forwarded proto was accepted: %d", resp.StatusCode)
-	}
-
-	trusted := http.NewServeMux()
-	trusted.Handle("POST /agent/v1/executions/{execution}/registry", dispatch.CredentialRegistryEndpoint(store, key, netip.MustParsePrefix("127.0.0.1/32")))
-	legacy := httptest.NewRecorder()
-	req.RemoteAddr = "127.0.0.1:1234"
-	trusted.ServeHTTP(legacy, req)
-	if legacy.Code != http.StatusOK {
-		t.Fatalf("trusted legacy gateway: %d", legacy.Code)
-	}
-
-	untrusted.Handle("POST /agent/v1/operations/{operation}/registry", dispatch.CredentialRegistryOperationEndpoint(store, key))
-	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.TLS != nil || r.Header.Get("Authorization") != "" || r.Header.Get("X-Forwarded-Proto") != "" {
-			t.Error("unexpected cleartext bearer, TLS, or proxy header at origin")
-		}
-		raw, err := io.ReadAll(r.Body)
-		if err != nil || bytes.Contains(raw, []byte(agent)) {
-			t.Error("invalid request or exposed token")
-		}
-		r.Body = io.NopCloser(bytes.NewReader(raw))
-		rec := httptest.NewRecorder()
-		untrusted.ServeHTTP(rec, r)
-		if rec.Code == http.StatusOK && (rec.Header().Get("Content-Type") != registrywire.MediaType || strings.Contains(rec.Body.String(), "test-only-password")) {
-			t.Error("registry response was not sealed on the origin hop")
-		}
-		for name, values := range rec.Header() {
-			for _, v := range values {
-				w.Header().Add(name, v)
-			}
-		}
-		w.WriteHeader(rec.Code)
-		_, _ = w.Write(rec.Body.Bytes())
-	}))
-	defer origin.Close()
-	originURL, _ := url.Parse(origin.URL)
-	proxy := &httputil.ReverseProxy{Rewrite: func(req *httputil.ProxyRequest) {
-		req.SetURL(originURL)
-	}}
-	gateway := httptest.NewTLSServer(proxy)
-	defer gateway.Close()
-	roots := x509.NewCertPool()
-	roots.AddCert(gateway.Certificate())
-	target, _ := url.Parse("wss" + strings.TrimPrefix(gateway.URL, "https"))
-	client, err := node.NewCredentialClient(target, &tls.Config{RootCAs: roots}, agent)
-	if err != nil {
-		t.Fatal(err)
+	mux := http.NewServeMux()
+	mux.Handle("POST /agent/v1/executions/{execution}/registry", dispatch.CredentialRegistryEndpoint(store, key))
+	mux.Handle("POST /agent/v1/operations/{operation}/registry", dispatch.CredentialRegistryOperationEndpoint(store, key))
+	srv := dispatchtest.New(t, store, mux)
+	client := node.NewTunnelClient(srv.Pair(t, agent))
+	forged := httptest.NewRequest("POST", "/agent/v1/executions/"+offer.Execution+"/registry", nil)
+	forged.Header.Set("Authorization", "Bearer "+agent)
+	forged.Header.Set("X-Forwarded-Proto", "https")
+	rejected := httptest.NewRecorder()
+	mux.ServeHTTP(rejected, forged)
+	if rejected.Code != http.StatusUnauthorized {
+		t.Fatalf("raw bearer on a proxy hop: %d", rejected.Code)
 	}
 	defer client.Close()
 	result, err := client.Fetch(ctx, offer.Execution, offer.Digest)
 	if err != nil || result[image].Password != "test-only-password" {
-		t.Fatalf("WSS gateway with no proxy configuration did not deliver credential: %v", err)
+		t.Fatalf("paired node did not receive credential: %v", err)
 	}
 	if _, err := client.Fetch(ctx, offer.Execution, "sha256:"+strings.Repeat("0", 64)); !errors.Is(err, core.ErrDenied) {
 		t.Fatalf("different digest was not denied: %v", err)
@@ -161,19 +104,10 @@ func TestRegistryCredentialsRequireTrustedNodeTransport(t *testing.T) {
 	if err != nil || cred.Password != "test-only-password" {
 		t.Fatal("remote operation did not receive shared credential", err)
 	}
-	plainURL, _ := url.Parse("ws" + strings.TrimPrefix(direct.URL, "http"))
-	plain, err := node.NewCredentialClient(plainURL, nil, agent)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer plain.Close()
-	if _, err := plain.Fetch(ctx, offer.Execution, offer.Digest); !errors.Is(err, core.ErrSecureTransport) {
-		t.Fatalf("plain Agent with private registry: %v", err)
-	}
 	if err := store.SetHumanRegistryEnabled(ctx, admin, item.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	anonymous, err := plain.Fetch(ctx, offer.Execution, offer.Digest)
+	anonymous, err := client.Fetch(ctx, offer.Execution, offer.Digest)
 	if err != nil || len(anonymous) != 0 {
 		t.Fatalf("anonymous execution was rejected or got credentials: %v", err)
 	}

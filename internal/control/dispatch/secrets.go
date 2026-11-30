@@ -4,15 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/maxtanforge/moori/internal/transport/agentwire"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/maxtanforge/moori/internal/control/storage"
+	"github.com/maxtanforge/moori/internal/transport/agentwire"
+	"github.com/maxtanforge/moori/internal/transport/nodetunnel"
 )
 
-func secretEndpoint(s *storage.Store, key storage.SecretKey, authenticate func(*http.Request) (agentwire.Peer, error)) http.Handler {
+func CredentialSecretEndpoint(s *storage.Store, key storage.SecretKey) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 
@@ -22,7 +22,7 @@ func secretEndpoint(s *storage.Store, key storage.SecretKey, authenticate func(*
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		peer, err := authenticate(r.WithContext(ctx))
+		peer, err := PairedPeer(r)
 		if err != nil {
 			http.Error(w, "Agent identity rejected", 401)
 			return
@@ -48,16 +48,39 @@ func secretEndpoint(s *storage.Store, key storage.SecretKey, authenticate func(*
 	})
 }
 
-func AuthenticateCredential(s *storage.Store) func(*http.Request) (agentwire.Peer, error) {
-	return func(r *http.Request) (agentwire.Peer, error) {
-		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !ok || len(r.Header.Values("Authorization")) != 1 || r.Header.Get("Origin") != "" {
-			return agentwire.Peer{}, storage.ErrForbidden
+type pairedPeerKey struct{}
+
+// RequirePairedNode is the boundary shared by every Agent business route.
+// The TLS handshake proves key possession. Storage decides whether this exact
+// certificate still represents an active generation.
+func RequirePairedNode(s *storage.Store, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil || len(r.TLS.PeerCertificates) != 1 || len(r.Header.Values("Authorization")) != 0 || r.Header.Get("Origin") != "" {
+			http.Error(w, "paired node required", http.StatusUnauthorized)
+			return
 		}
-		id, g, err := s.AuthenticateAgentCredential(r.Context(), token)
-		return agentwire.Peer{ID: id, Generation: g}, err
-	}
+		id, generation, err := s.AuthenticateAgentCertificate(r.Context(), r.TLS.PeerCertificates[0].Raw)
+		if err != nil {
+			http.Error(w, "node identity rejected", http.StatusUnauthorized)
+			return
+		}
+		if !nodetunnel.AdmitPaired(r.Context(), id, r.URL.Path == "/agent/v1/connect") {
+			w.Header().Set("Connection", "close")
+			http.Error(w, "node tunnel capacity reached", http.StatusServiceUnavailable)
+			return
+		}
+		live, cancel := context.WithDeadline(r.Context(), r.TLS.PeerCertificates[0].NotAfter)
+		defer cancel()
+		ctx := context.WithValue(live, pairedPeerKey{}, agentwire.Peer{ID: id, Generation: generation})
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
-func CredentialSecretEndpoint(s *storage.Store, key storage.SecretKey) http.Handler {
-	return secretEndpoint(s, key, AuthenticateCredential(s))
+
+// PairedPeer returns the identity established by RequirePairedNode.
+func PairedPeer(r *http.Request) (agentwire.Peer, error) {
+	peer, ok := r.Context().Value(pairedPeerKey{}).(agentwire.Peer)
+	if !ok {
+		return agentwire.Peer{}, storage.ErrForbidden
+	}
+	return peer, nil
 }

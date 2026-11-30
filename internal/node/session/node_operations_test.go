@@ -187,3 +187,44 @@ func TestNodeOperationWaitWakesOnQueuedReport(t *testing.T) {
 		t.Fatalf("wait picked = %+v, want the second queued report", operations.pending)
 	}
 }
+
+func TestRecoveryHeartbeatsUntilQueuedOperationReceiptsDrain(t *testing.T) {
+	ctx := t.Context()
+	book, err := ledger.Open(ctx, filepath.Join(t.TempDir(), "node.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer book.Close()
+	c := Client{Session: Session{Ledger: book}}
+	w := nodeOperationWorker{}
+	for _, id := range []string{strings.Repeat("a", 32), strings.Repeat("b", 32)} {
+		w.results.offer(completedNodeOperation{report: agentwire.NodeOperationResult{ID: id, State: nodeops.Uncertain, Error: "interrupted"}})
+	}
+	msg := func(kind string, body any) agentwire.Message {
+		m, err := agentwire.Encode(kind, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	reply := msg(agentwire.KindRecovery, agentwire.Recovery{Epoch: "restore-test"})
+	ch := &scriptChannel{replies: []agentwire.Message{
+		msg(agentwire.KindNodeOperationResultAck, agentwire.Ack{ID: strings.Repeat("a", 32)}), reply,
+		msg(agentwire.KindNodeOperationResultAck, agentwire.Ack{ID: strings.Repeat("b", 32)}), reply,
+		msg(agentwire.KindInventoryAck, agentwire.Ack{ID: "restore-test"}),
+	}}
+	var active workerState
+	var progress inventoryProgress
+	var sample time.Time
+	for range 2 {
+		if err := w.flush(ctx, ch, nil, book); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.cycle(ctx, ch, &active, nil, &progress, &sample, &w); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !progress.complete || len(ch.sent) != 5 || ch.sent[1].Kind != agentwire.KindHeartbeat || ch.sent[4].Kind != agentwire.KindInventory {
+		t.Fatalf("unexpected replay sequence: %+v", ch.sent)
+	}
+}

@@ -20,24 +20,14 @@ const markRestoredTargets = `UPDATE targets SET restore_epoch=(SELECT epoch FROM
    OR EXISTS (SELECT 1 FROM target_slots s WHERE s.target=targets.id))`
 
 func PrepareRestore(ctx context.Context, backup, destination string) error {
-	prepare := func(path string) error {
-		s, err := Open(ctx, path)
-		if err != nil {
-			return err
-		}
-		err = s.enterRecovery(ctx)
-		return errors.Join(err, s.Close())
-	}
-	err := sqlite.PrepareRestore(ctx, backup, destination, controlBackupID, controlApplicationID, controlApplicationID, controlSchemaVersion, prepare)
-	if hasFormat(err, previousBackupID) {
-		return sqlite.PrepareRestore(ctx, backup, destination, previousBackupID, previousControlID, controlApplicationID, 4, func(stage string) error {
-			if err := upgradeControl(ctx, stage, false); err != nil {
+	return withControlFormat(true, func(f controlFormat) error {
+		return sqlite.MigrateCopy(ctx, backup, destination, true, f.backup, f.maxVersion, controlApplicationID, controlSchemaVersion, func(tx *sql.Tx, version int) error {
+			if err := upgradeControlSchema(ctx, tx, f.live, version, true); err != nil {
 				return err
 			}
-			return prepare(stage)
+			return enterRecovery(ctx, tx)
 		})
-	}
-	return err
+	})
 }
 
 func (s *Store) enterRecovery(ctx context.Context) error {
@@ -46,6 +36,13 @@ func (s *Store) enterRecovery(ctx context.Context) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := enterRecovery(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func enterRecovery(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO recovery_state(singleton,epoch) VALUES (1,?)
  ON CONFLICT(singleton) DO UPDATE SET epoch=excluded.epoch,created_at=CURRENT_TIMESTAMP`, "restore-"+rand.Text()); err != nil {
 		return err
@@ -53,8 +50,11 @@ func (s *Store) enterRecovery(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO project_audit(project,action,actor,subject,detail)
  SELECT g.project,'ci_credential.revoked','system',c.id,g.target
  FROM service_credentials c JOIN ci_credential_grants g ON g.credential=c.id WHERE c.revoked=0;
+ DELETE FROM recovery_operation_nodes;
+ INSERT INTO recovery_operation_nodes(epoch,agent,generation)
+ SELECT r.epoch,a.agent,a.generation FROM recovery_state r CROSS JOIN agent_certificates a;
  UPDATE service_credentials SET revoked=1 WHERE revoked=0;
- UPDATE agent_credentials SET revoked=1,recovery_pending=1;
+ UPDATE agent_credentials SET revoked=1,recovery_pending=1,pairing_handoff=0;
  DELETE FROM human_sessions;
  DELETE FROM agent_enrollment_tokens;`); err != nil {
 		return err
@@ -68,7 +68,7 @@ func (s *Store) enterRecovery(ctx context.Context) error {
 	if err := restoreTransition(ctx, tx, deployment.Reconciling, "execution outcome requires recovery evidence", deployment.Dispatching, deployment.Executing, deployment.Verifying); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 func restoreTransition(ctx context.Context, tx *sql.Tx, to deployment.State, reason string, from ...deployment.State) error {

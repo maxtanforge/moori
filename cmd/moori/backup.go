@@ -25,6 +25,23 @@ func ensureDestinationDir(dest string) error {
 func backupCommand(ctx context.Context, command string, args []string) error {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	switch command {
+	case "migrate-db":
+		source := flags.String("from", "", "stopped service's control database requiring a schema upgrade")
+		dest := flags.String("out", "", "new control database path")
+		if err := parseFlags(flags, args); err != nil {
+			return err
+		}
+		if *source == "" || *dest == "" {
+			return errors.New("migrate-db requires -from and -out")
+		}
+		if err := ensureDestinationDir(*dest); err != nil {
+			return err
+		}
+		if err := storage.MigrateDatabase(ctx, *source, *dest); err != nil {
+			return fmt.Errorf("migrate control database: %w", err)
+		}
+		_, err := fmt.Fprintln(os.Stdout, "Verified new control database. Preserve the vault key, service identity and execution ledgers. When upgrading from the legacy Agent protocol, pair remote Agents with new invitations.")
+		return err
 	case "backup-db":
 		live := flags.String("db", defaultDB(), "existing control database")
 		dest := flags.String("out", "", "new destination on a local filesystem with hard-link support")

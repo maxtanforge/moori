@@ -8,7 +8,6 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"net/netip"
 	"strings"
 	"time"
 
@@ -16,8 +15,8 @@ import (
 
 	"github.com/maxtanforge/moori/internal/control/observability"
 	"github.com/maxtanforge/moori/internal/control/storage"
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/platform/execlog"
-	"github.com/maxtanforge/moori/internal/transport/httpproxy"
 	"github.com/maxtanforge/moori/internal/version"
 )
 
@@ -27,6 +26,7 @@ const sessionTTL = 8 * time.Hour
 var browserProtection http.CrossOriginProtection
 
 type handler struct {
+	agentInvitation   func(string) string
 	store             *storage.Store
 	passwordRate      *rate.Limiter
 	passwordWorkers   chan struct{}
@@ -36,21 +36,20 @@ type handler struct {
 	localExecution    bool
 	localMessage      string
 	runLocalOperation RunLocalNodeOperation
-	trustedProxies    []netip.Prefix
 }
 
 type ViewOptions struct {
+	AgentInvitation   func(string) string
 	Logs              *execlog.Store
 	Health            *observability.Store
 	NodeState         *observability.Store
 	LocalExecution    bool
 	LocalMessage      string
 	RunLocalOperation RunLocalNodeOperation
-	TrustedProxies    []netip.Prefix
 }
 
 func Mount(mux *http.ServeMux, store *storage.Store, views ViewOptions) {
-	h := &handler{store: store, passwordRate: rate.NewLimiter(2, 8), passwordWorkers: make(chan struct{}, 1), logs: views.Logs, health: views.Health, nodeState: views.NodeState, localExecution: views.LocalExecution, localMessage: views.LocalMessage, runLocalOperation: views.RunLocalOperation, trustedProxies: views.TrustedProxies}
+	h := &handler{store: store, agentInvitation: views.AgentInvitation, passwordRate: rate.NewLimiter(2, 8), passwordWorkers: make(chan struct{}, 1), logs: views.Logs, health: views.Health, nodeState: views.NodeState, localExecution: views.LocalExecution, localMessage: views.LocalMessage, runLocalOperation: views.RunLocalOperation}
 	mux.HandleFunc("GET /api/v1/auth/setup", h.guard(h.setupStatus))
 	mux.HandleFunc("POST /api/v1/auth/setup", h.guard(h.setup))
 	mux.HandleFunc("POST /api/v1/auth/account", h.guard(h.account))
@@ -218,14 +217,12 @@ func (h *handler) password(w http.ResponseWriter, r *http.Request) {
 func (h *handler) sessionCookieName(r *http.Request) string {
 	// A TLS-terminating proxy can forward plain HTTP. After the CSRF check,
 	// the browser's HTTPS Origin selects the same cookie for every write method.
-	if httpproxy.HTTPS(r, h.trustedProxies) || strings.HasPrefix(r.Header.Get("Origin"), "https://") {
+	if r.TLS != nil || strings.HasPrefix(r.Header.Get("Origin"), "https://") {
 		return cookieName
 	}
 	// Browsers omit Origin on same-origin reads and send this cookie over HTTPS.
-	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		if _, err := r.Cookie(cookieName); err == nil {
-			return cookieName
-		}
+	if _, err := r.Cookie(cookieName); err == nil {
+		return cookieName
 	}
 	return "moori-session"
 }
@@ -274,6 +271,8 @@ func writeError(w http.ResponseWriter, err error) {
 		code, message, status = "unauthorized", "invalid credentials", http.StatusUnauthorized
 	case errors.Is(err, storage.ErrInvalid):
 		code, message, status = "invalid", "invalid request", http.StatusBadRequest
+	case errors.Is(err, nodecaps.ErrIncompatible):
+		code, message, status = "incompatible_protocol", err.Error(), http.StatusConflict
 	case errors.Is(err, storage.ErrTargetBusy):
 		code, message, status = "target_busy", "the target already has an active execution", http.StatusConflict
 	case errors.Is(err, storage.ErrConflict), errors.Is(err, storage.ErrState):

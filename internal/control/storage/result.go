@@ -66,6 +66,16 @@ func (s *Store) ApplyEvent(ctx context.Context, e Event) error {
 			return err
 		}
 		if !fresh {
+			var retired bool
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM retired_work WHERE kind='execution' AND work=?)", e.Execution).Scan(&retired); err != nil {
+				return err
+			}
+			if retired {
+				if !agentState(e.State) {
+					return ErrInvalid
+				}
+				return disposeRetiredReceipt(ctx, tx, "execution", e.Execution, e.Agent, e.Generation, string(e.State))
+			}
 			if err := recordRecoveryReport(ctx, tx, epoch, e); err != nil {
 				return err
 			}
@@ -76,6 +86,12 @@ func (s *Store) ApplyEvent(ctx context.Context, e Event) error {
 	var from deployment.State
 	err = tx.QueryRowContext(ctx, `SELECT id,agent,generation,sequence,state,target,release_id
  FROM deployments WHERE execution_id=?`, e.Execution).Scan(&id, &agent, &generation, &sequence, &from, &target, &release)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && agent == e.Agent && generation < e.Generation {
+		if !agentState(e.State) {
+			return ErrInvalid
+		}
+		return disposeRetiredReceipt(ctx, tx, "execution", e.Execution, e.Agent, e.Generation, string(e.State))
+	}
 	if err != nil {
 		return err
 	}

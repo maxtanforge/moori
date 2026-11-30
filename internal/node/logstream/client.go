@@ -3,19 +3,20 @@ package logstream
 
 import (
 	"context"
-	"crypto/tls"
+
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
+
 	"net/http"
 	"net/url"
 	"regexp"
-	"strings"
+
 	"sync"
 	"time"
 
 	"github.com/maxtanforge/moori/internal/core/nodeops"
+	"github.com/maxtanforge/moori/internal/transport/agentwire"
 	wire "github.com/maxtanforge/moori/internal/transport/logstream"
 )
 
@@ -28,32 +29,10 @@ var (
 )
 
 type Client struct {
-	endpoint url.URL
-	token    string
-	http     *http.Client
-}
+	sessionID string
+	endpoint  url.URL
 
-func NewClient(endpoint *url.URL, config *tls.Config, token string) (*Client, error) {
-	if endpoint == nil || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.Scheme != "wss" ||
-		token == "" || strings.ContainsAny(token, " \r\n\t") || config != nil && config.InsecureSkipVerify {
-		return nil, errors.New("remote logs require a verified WSS Agent endpoint")
-	}
-	if config == nil {
-		config = &tls.Config{}
-	} else {
-		config = config.Clone()
-	}
-	config.MinVersion = max(config.MinVersion, tls.VersionTLS12)
-	transport := &http.Transport{
-		DialContext:       (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		ForceAttemptHTTP2: true, TLSClientConfig: config, TLSHandshakeTimeout: 5 * time.Second,
-		ResponseHeaderTimeout: wire.PollTimeout + 10*time.Second, IdleConnTimeout: 90 * time.Second,
-		MaxIdleConnsPerHost: maxStreams + 1,
-	}
-	return &Client{
-		endpoint: url.URL{Scheme: "https", Host: endpoint.Host}, token: token,
-		http: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-	}, nil
+	http *http.Client
 }
 
 func (c *Client) Close() { c.http.CloseIdleConnections() }
@@ -157,7 +136,9 @@ func (c *Client) request(ctx context.Context, method, suffix string, body io.Rea
 	if err != nil {
 		return nil, errUnavailable
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	if c.sessionID != "" {
+		req.Header.Set(agentwire.SessionHeader, c.sessionID)
+	}
 	if method == http.MethodPost {
 		req.Header.Set("Content-Type", "application/octet-stream")
 	}
@@ -175,4 +156,8 @@ func wait(ctx context.Context, duration time.Duration) {
 	case <-ctx.Done():
 	case <-timer.C:
 	}
+}
+
+func NewTunnelClient(dial agentwire.TunnelDial, sessionID string) *Client {
+	return &Client{sessionID: sessionID, endpoint: dial.Endpoint(), http: dial.HTTP(0, wire.PollTimeout+10*time.Second)}
 }

@@ -25,6 +25,10 @@ func (h *handler) createAgentToken(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
+	if h.agentInvitation == nil {
+		http.Error(w, "node enrollment unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	issued, err := h.store.CreateHumanAgentToken(r.Context(), h.getSession(r), in.ID, r.Header.Get("Idempotency-Key"))
 	if errors.Is(err, storage.ErrConflict) {
 		http.Error(w, "Agent 标识已被使用。请选择新标识。已有节点的 Token 可在主服务通过 CLI 轮换。", http.StatusConflict)
@@ -35,6 +39,8 @@ func (h *handler) createAgentToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
+	issued.Token = h.agentInvitation(issued.Token)
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(issued)
 }

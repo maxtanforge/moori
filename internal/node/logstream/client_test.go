@@ -2,8 +2,7 @@ package logstream
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
+
 	"encoding/json"
 	"errors"
 	"io"
@@ -28,11 +27,10 @@ func testIdleSource(t *testing.T, useHTTP2 bool) {
 	t.Helper()
 	id := strings.Repeat("a", 64)
 	const ticket = "abcdef0123456789"
-	const token = "fixture-agent-token"
 	var issued atomic.Bool
 	posted := make(chan string, 1)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer "+token {
+		if r.Header.Get("Authorization") != "" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -72,13 +70,7 @@ func testIdleSource(t *testing.T, useHTTP2 bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	endpoint.Scheme = "wss"
-	roots := x509.NewCertPool()
-	roots.AddCert(server.Certificate())
-	client, err := NewClient(endpoint, &tls.Config{RootCAs: roots}, token)
-	if err != nil {
-		t.Fatal(err)
-	}
+	client := &Client{endpoint: *endpoint, http: server.Client()}
 	defer client.Close()
 	reader, writer := io.Pipe()
 	source := &trackedSource{ReadCloser: reader, closed: make(chan struct{})}
@@ -118,20 +110,6 @@ func testIdleSource(t *testing.T, useHTTP2 bool) {
 	}
 }
 
-func TestClientRequiresVerifiedRemoteConnection(t *testing.T) {
-	address, err := url.Parse("ws://moori.example.invalid/agent/v1/connect")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := NewClient(address, nil, "fixture-agent-token"); err == nil {
-		t.Fatal("cleartext remote log stream enabled")
-	}
-	address.Scheme = "wss"
-	if _, err := NewClient(address, &tls.Config{InsecureSkipVerify: true}, "fixture-agent-token"); err == nil {
-		t.Fatal("remote log stream could disable certificate verification")
-	}
-}
-
 type trackedSource struct {
 	io.ReadCloser
 	closed chan struct{}
@@ -168,13 +146,7 @@ func TestClientBrokerCanCancelBeforeDockerOpensTheStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	address.Scheme = "wss"
-	roots := x509.NewCertPool()
-	roots.AddCert(server.Certificate())
-	client, err := NewClient(address, &tls.Config{RootCAs: roots}, "fixture-agent-token")
-	if err != nil {
-		t.Fatal(err)
-	}
+	client := &Client{endpoint: *address, http: server.Client()}
 	defer client.Close()
 	ctx, cancel := context.WithCancel(t.Context())
 	finished, openingCanceled := make(chan struct{}), make(chan struct{})

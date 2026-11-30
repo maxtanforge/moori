@@ -3,8 +3,7 @@ package imagearchive
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
+
 	"errors"
 	"io"
 	"net/http"
@@ -69,7 +68,7 @@ func TestTLSArchiveClientStreamsBothDirections(t *testing.T) {
 	data := bytes.Repeat([]byte("test archive bytes\n"), 64<<10)
 	relay := new(Relay)
 	gateway := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/agent/v1/operations/"+id+"/image-archive" || r.Header.Get("Authorization") != "Bearer test-agent-credential" {
+		if r.URL.Path != "/agent/v1/operations/"+id+"/image-archive" || r.Header.Get("Authorization") != "" {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
@@ -81,21 +80,11 @@ func TestTLSArchiveClientStreamsBothDirections(t *testing.T) {
 		}
 	}))
 	defer gateway.Close()
-	ca := x509.NewCertPool()
-	ca.AddCert(gateway.Certificate())
 	endpoint, err := url.Parse(gateway.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	endpoint.Scheme = "ws"
-	if _, err := NewClient(endpoint, nil, "test-agent-credential"); err == nil {
-		t.Fatal("unencrypted Agent endpoint could receive archive bytes")
-	}
-	endpoint.Scheme = "wss"
-	client, err := NewClient(endpoint, &tls.Config{RootCAs: ca}, "test-agent-credential")
-	if err != nil {
-		t.Fatal(err)
-	}
+	client := &Client{endpoint: *endpoint, http: gateway.Client()}
 	defer client.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()

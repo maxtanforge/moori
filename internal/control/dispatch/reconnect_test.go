@@ -2,16 +2,13 @@ package dispatch_test
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
-	"net/http/httptest"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/maxtanforge/moori/internal/control/dispatch"
+	"github.com/maxtanforge/moori/internal/control/dispatch/dispatchtest"
 	"github.com/maxtanforge/moori/internal/control/storage"
 	"github.com/maxtanforge/moori/internal/core/deployment"
 	"github.com/maxtanforge/moori/internal/core/release"
@@ -63,9 +60,13 @@ func TestReconnectReplaysResultWithoutExecutingAgain(t *testing.T) {
 	service := dispatch.Session{Store: control}
 	var lost atomic.Bool
 	var connections atomic.Int32
-	srv := httptest.NewUnstartedServer(agentwire.Handler{
-		Authenticate: dispatch.AuthenticateCredential(control),
+	srv := dispatchtest.New(t, control, agentwire.Handler{
+		Authenticate: dispatch.PairedPeer,
 		Serve: func(ctx context.Context, peer agentwire.Peer, ch *agentwire.Channel) {
+			if err := control.RecordAgentCapabilities(ctx, peer.ID, peer.Generation, ch.Capabilities()); err != nil {
+				t.Error(err)
+				return
+			}
 			connections.Add(1)
 			for {
 				m, err := ch.Receive()
@@ -87,16 +88,11 @@ func TestReconnectReplaysResultWithoutExecutingAgain(t *testing.T) {
 			}
 		},
 	})
-	srv.StartTLS()
-	defer srv.Close()
-	serverRoots := x509.NewCertPool()
-	serverRoots.AddCert(srv.Certificate())
+	dial := srv.Pair(t, agentToken)
 	var runs atomic.Int32
 	runner := executor.Runner{Ledger: node, Apply: func(context.Context, executor.Plan) error { runs.Add(1); return nil }}
 	client := session.Client{Session: session.Session{Ledger: node}, Execute: runner.RunAccepted, Interval: 20 * time.Millisecond,
-		Dial: func(ctx context.Context) (*agentwire.Channel, error) {
-			return agentwire.DialCredential(ctx, "wss"+strings.TrimPrefix(srv.URL, "https"), &tls.Config{RootCAs: serverRoots}, agentToken)
-		},
+		Dial: dial.Control,
 	}
 	done := make(chan error, 1)
 	go func() { done <- client.Run(ctx) }()

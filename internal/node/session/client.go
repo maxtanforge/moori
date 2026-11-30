@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/nodeops"
 	"github.com/maxtanforge/moori/internal/core/telemetry"
 	"github.com/maxtanforge/moori/internal/node/localinv"
@@ -16,6 +18,8 @@ import (
 )
 
 type Client struct {
+	// Streams runs the negotiated ephemeral relays for this control connection.
+	Streams     func(context.Context, *agentwire.Channel)
 	outputAfter *time.Time
 	Session     Session
 	Dial        func(context.Context) (*agentwire.Channel, error)
@@ -71,6 +75,7 @@ func (c Client) Run(ctx context.Context) error {
 	defer worker.Wait()
 	reconnect := c.Interval
 	wasConnected := false
+	incompatible := false
 	for ctx.Err() == nil {
 		var ch messageChannel
 		var err error
@@ -90,8 +95,16 @@ func (c Client) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			break
 		}
-		if err != nil {
-			c.Log.Debug("Agent channel disconnected", "err", err)
+		if errors.Is(err, nodecaps.ErrIncompatible) {
+			if !incompatible {
+				c.Log.Warn("Agent and control have no compatible control protocol", "err", err)
+			}
+			incompatible = true
+		} else {
+			incompatible = false
+			if err != nil {
+				c.Log.Debug("Agent channel disconnected", "err", err)
+			}
 		}
 		if !delay(ctx, reconnect) {
 			break
@@ -127,7 +140,13 @@ func (c Client) execute(ctx context.Context, active *workerState, wake <-chan st
 }
 
 func (c Client) connected(ctx context.Context, ch messageChannel, active *workerState, wake chan<- struct{}, machine *machineInventory, operations *nodeOperationWorker) error {
-	defer ch.Close()
+	var stopStreams func()
+	defer func() {
+		ch.Close()
+		if stopStreams != nil {
+			stopStreams()
+		}
+	}()
 	stop := context.AfterFunc(ctx, func() { ch.Close() })
 	defer stop()
 	var progress inventoryProgress
@@ -142,6 +161,14 @@ func (c Client) connected(ctx context.Context, ch messageChannel, active *worker
 		}
 		if err := machine.send(ch, &latest); err != nil {
 			return err
+		}
+		// The first successful control exchange confirms the server installed this
+		// session before any secondary relay attempts to attach.
+		if wire, ok := ch.(*agentwire.Channel); ok && c.Streams != nil && stopStreams == nil {
+			live, cancel := context.WithCancel(ctx)
+			done := make(chan struct{})
+			go func() { defer close(done); c.Streams(live, wire) }()
+			stopStreams = func() { cancel(); <-done }
 		}
 		if !operations.wait(ctx, c.Interval) {
 			break
@@ -174,7 +201,10 @@ func (c Client) cycle(ctx context.Context, ch messageChannel, active *workerStat
 	if len(pending) == batchSize {
 		return nil
 	}
-	busy := active.busy()
+	// A heartbeat still processes cancellation while previous receipts drain.
+	activeID := active.current()
+	queuedResults := operations.results.hasResults()
+	busy := activeID != "" || queuedResults
 	kind := operations.kind(busy, c.NodeOperation != nil, time.Now())
 	m, err := agentwire.Encode(kind, struct{}{})
 	if err != nil {
@@ -196,6 +226,11 @@ func (c Client) cycle(ctx context.Context, ch messageChannel, active *workerStat
 		return c.diagnostics(ch, nextSample)
 	}
 	if reply.Kind == agentwire.KindRecovery {
+		// Completion closes the server's window for post-backup receipts.
+		// A running operation enqueues its result before it clears activeID.
+		if queuedResults || strings.HasPrefix(activeID, "node-operation:") {
+			return nil
+		}
 		if err := c.sendLedgerInventory(ctx, ch, reply, progress); err != nil {
 			return err
 		}

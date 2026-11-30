@@ -14,11 +14,19 @@ import (
 	"time"
 
 	"github.com/maxtanforge/moori/internal/control/dispatch"
+	"github.com/maxtanforge/moori/internal/control/dispatch/dispatchtest"
 	"github.com/maxtanforge/moori/internal/control/storage"
+	"github.com/maxtanforge/moori/internal/transport/agentwire"
 	"github.com/maxtanforge/moori/internal/transport/logstream"
 )
 
 func TestLiveLogRelayStreamsBeforeEOFAndCancelsPublisher(t *testing.T) {
+	for _, reason := range []string{"disconnect", "logout"} {
+		t.Run(reason, func(t *testing.T) { testLiveLogCancellation(t, reason) })
+	}
+}
+
+func testLiveLogCancellation(t *testing.T, reason string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "control.db"))
@@ -35,8 +43,14 @@ func TestLiveLogRelayStreamsBeforeEOFAndCancelsPublisher(t *testing.T) {
 	broker := new(logstream.Broker)
 	MountLiveLogs(mux, store, broker, nil)
 	endpoint := dispatch.LiveLogEndpoint(store, broker)
-	mux.Handle("GET /agent/v1/log-stream/next", endpoint)
-	mux.Handle("POST /agent/v1/log-stream/{ticket}", endpoint)
+	agentMux := http.NewServeMux()
+	agentMux.Handle("GET /agent/v1/log-stream/next", endpoint)
+	agentMux.Handle("POST /agent/v1/log-stream/{ticket}", endpoint)
+	agentMux.Handle("GET /agent/v1/connect", dispatch.Endpoint(ctx, store, dispatch.EndpointOptions{}))
+	dial := dispatchtest.New(t, store, agentMux).Pair(t, token)
+	sessionID := dispatchtest.Connect(t, dial).SessionID()
+	publisherClient := dial.HTTP(8*time.Second, 5*time.Second)
+	defer publisherClient.CloseIdleConnections()
 	server := httptest.NewTLSServer(mux)
 	defer server.Close()
 	cookie := adminSession(t, server)
@@ -61,9 +75,9 @@ func TestLiveLogRelayStreamsBeforeEOFAndCancelsPublisher(t *testing.T) {
 
 	publisher := make(chan error, 1)
 	go func() {
-		r := newRequest(ctx, http.MethodGet, server.URL+"/agent/v1/log-stream/next", nil)
-		r.Header.Set("Authorization", "Bearer "+token)
-		resp, err := client.Do(r)
+		r := newRequest(ctx, http.MethodGet, "https://moori.internal/agent/v1/log-stream/next", nil)
+		r.Header.Set(agentwire.SessionHeader, sessionID)
+		resp, err := publisherClient.Do(r)
 		if err != nil {
 			publisher <- err
 			return
@@ -79,10 +93,10 @@ func TestLiveLogRelayStreamsBeforeEOFAndCancelsPublisher(t *testing.T) {
 		defer source.Close()
 		defer pipe.Close()
 		go func() { _, _ = io.WriteString(pipe, "first line\n") }()
-		r = newRequest(ctx, http.MethodPost, server.URL+"/agent/v1/log-stream/"+ticket.ID, source)
-		r.Header.Set("Authorization", "Bearer "+token)
+		r = newRequest(ctx, http.MethodPost, "https://moori.internal/agent/v1/log-stream/"+ticket.ID, source)
 		r.Header.Set("Content-Type", "application/octet-stream")
-		resp, err = client.Do(r)
+		r.Header.Set(agentwire.SessionHeader, sessionID)
+		resp, err = publisherClient.Do(r)
 		if err == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode != http.StatusGone {
@@ -109,8 +123,14 @@ func TestLiveLogRelayStreamsBeforeEOFAndCancelsPublisher(t *testing.T) {
 			t.Fatalf("unexpected stream response %d", resp.StatusCode)
 		}
 		line, err := bufio.NewReader(resp.Body).ReadString('\n')
-		stopBrowser()
-		_ = resp.Body.Close()
+		defer resp.Body.Close()
+		if reason == "logout" {
+			if err := store.LogoutHuman(ctx, cookie.Value); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			stopBrowser()
+		}
 		if err != nil || line != "first line\n" {
 			t.Fatalf("streamed line = %q, %v", line, err)
 		}

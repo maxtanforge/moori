@@ -1119,10 +1119,10 @@ button.primary:enabled:hover, .editor-link.primary:hover { border-color: var(--a
 .environment-list { list-style: none; padding: 0; margin: 0; }
 .environment-row {
   position: relative;
-  display: grid; grid-template-columns: minmax(138px,1.35fr) minmax(92px,.7fr) minmax(130px,1fr) minmax(95px,.65fr) auto;
+  display: grid; grid-template-columns: minmax(138px,1.35fr) minmax(92px,.7fr) minmax(130px,1fr) minmax(95px,.65fr) 44px;
   align-items: center; gap: 11px; padding: 10px 16px;
 }
-.environment-row [data-delete-node] { position: relative; z-index: 1; justify-self: end; }
+.environment-row [data-delete-node] { position: relative; z-index: 1; justify-self: center; }
 .environment-row:hover, .environment-row:focus-within { background: var(--hover); }
 .environment-link::after { content: ''; position: absolute; inset: 0; }
 .environment-link:focus-visible { outline: 0; }
@@ -1133,12 +1133,14 @@ button.primary:enabled:hover, .editor-link.primary:hover { border-color: var(--a
 .environment-name, .environment-metric { display: grid; gap: 2px; min-width: 0; }
 .environment-name .workspace-link { color: var(--ink); overflow-wrap: anywhere; }
 .environment-name .workspace-link:hover { color: var(--accent); }
+.environment-name small { overflow-wrap: anywhere; }
+.environment-metric { align-self: start; }
 .environment-name small, .environment-metric span { color: var(--muted); font-size: 12px; }
 .environment-metric strong { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums; }
 .environment-metric progress { width: min(100%,100px); height: 3px; accent-color: var(--accent); }
 .environment-row[data-contact=online] .environment-identity .workspace-glyph { background: var(--good-soft); color: var(--good); }
 .directory-enter {
-  display: inline-grid; place-items: center; width: 30px; height: 30px;
+  display: inline-grid; place-items: center; justify-self: center; width: 30px; height: 30px;
   border-radius: 8px; color: var(--accent); background: var(--accent-soft);
 }
 @media (max-width: 530px) {
@@ -1393,7 +1395,7 @@ button.primary:enabled:hover, .editor-link.primary:hover { border-color: var(--a
 .adopt-steps li { margin-block: 6px; }
 @media (max-width: 990px) {
   .environment-row {
-    grid-template-columns: minmax(0,1.3fr) minmax(0,1fr) auto;
+    grid-template-columns: minmax(0,1.3fr) minmax(0,1fr) 44px;
     grid-template-areas: 'identity state action' 'contact memory action';
     gap: 7px 11px;
   }
@@ -1407,13 +1409,8 @@ button.primary:enabled:hover, .editor-link.primary:hover { border-color: var(--a
   .node-overview, .container-detail-grid { grid-template-columns: minmax(0,1fr); }
 }
 @media (max-width: 530px) {
-  .environment-row {
-    grid-template-columns: minmax(0,1.2fr) minmax(0,1fr);
-    grid-template-areas: 'identity state' 'contact memory';
-  }
-  .environment-state { justify-self: end; }
-  .directory-enter { display: none; }
-  .environment-row:has([data-delete-node]) { grid-template-areas: 'identity state' 'contact memory' 'action action'; }
+  .environment-row { column-gap: 8px; }
+  .environment-metric strong { overflow-wrap: anywhere; }
 }
 @media (max-width: 480px) {
   .work-heading { margin-bottom: 12px; }

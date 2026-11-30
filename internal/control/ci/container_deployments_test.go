@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/maxtanforge/moori/internal/control/storage"
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/nodeops"
 	"github.com/maxtanforge/moori/internal/core/release"
 )
@@ -125,6 +126,9 @@ func TestOneCITokenDeploysLocalAndRemoteTargets(t *testing.T) {
 	must(err)
 	must(s.RecordNodeOperationCapability(ctx, storage.LocalExecutorID, 1, now))
 	must(s.RecordNodeOperationCapability(ctx, "remote", remoteGeneration, now))
+	if err := s.RecordAgentCapabilities(ctx, "remote", remoteGeneration, nodecaps.Supported()); err != nil {
+		t.Fatal(err)
+	}
 	const repo = "registry.example/team/app"
 	must(s.RegisterContainerTarget(ctx, "local-project", "local", storage.LocalExecutorID, 1, "app", repo, ""))
 	must(s.RegisterContainerTarget(ctx, "remote-project", "remote", "remote", remoteGeneration, "app", repo, ""))

@@ -6,7 +6,6 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/http/httputil"
-	"net/netip"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -36,7 +35,7 @@ func TestGatewaySessionUsesBrowserOrigin(t *testing.T) {
 	}}
 	gateway := httptest.NewTLSServer(proxy)
 	defer gateway.Close()
-	Mount(mux, s, ViewOptions{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}})
+	Mount(mux, s, ViewOptions{})
 	client := gateway.Client()
 	client.Jar, _ = cookiejar.New(nil)
 	invoke := func(origin, site string) *http.Response {
@@ -109,7 +108,7 @@ func TestBrowserTransportAndOrigin(t *testing.T) {
 				t.Fatal(err)
 			}
 			mux := http.NewServeMux()
-			Mount(mux, s, ViewOptions{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}})
+			Mount(mux, s, ViewOptions{})
 			invoke := func(method, path, body string, cookie *http.Cookie) *httptest.ResponseRecorder {
 				req := httptest.NewRequest(method, "http://"+tc.host+path, strings.NewReader(body))
 				req.RemoteAddr = tc.peer

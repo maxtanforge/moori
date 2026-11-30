@@ -70,7 +70,7 @@ func TestDeleteAgentFencesAllEnrollmentPaths(t *testing.T) {
 	if err != nil || fresh != gen+2 {
 		t.Fatal(fresh, err)
 	}
-	if _, _, err := s.AuthenticateAgentCredential(ctx, token); err == nil {
+	if _, _, err := s.unpairedInvitationOwner(ctx, token); err == nil {
 		t.Fatal("old bearer accepted")
 	}
 	var deletes, operations int

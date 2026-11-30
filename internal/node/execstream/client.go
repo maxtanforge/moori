@@ -5,7 +5,7 @@ package execstream
 import (
 	"bufio"
 	"context"
-	"crypto/tls"
+
 	"encoding/json"
 	"errors"
 	"net"
@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/maxtanforge/moori/internal/transport/agentwire"
 
 	wire "github.com/maxtanforge/moori/internal/transport/execstream"
 )
@@ -40,28 +41,10 @@ type Starter = wire.StartTerminal
 
 // A Client dials the terminal relay for wss Agent endpoints only.
 type Client struct {
-	endpoint url.URL
-	token    string
-	dialer   websocket.Dialer
-}
+	sessionID string
+	endpoint  url.URL
 
-// NewClient mirrors the live log client: terminals require a verified
-// WSS endpoint and a bearer credential.
-func NewClient(endpoint *url.URL, config *tls.Config, token string) (*Client, error) {
-	if endpoint == nil || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.Scheme != "wss" ||
-		token == "" || strings.ContainsAny(token, " \r\n\t") || config != nil && config.InsecureSkipVerify {
-		return nil, errors.New("remote terminals require a verified WSS Agent endpoint")
-	}
-	if config == nil {
-		config = &tls.Config{}
-	} else {
-		config = config.Clone()
-	}
-	config.MinVersion = max(config.MinVersion, tls.VersionTLS12)
-	return &Client{
-		endpoint: url.URL{Scheme: "https", Host: endpoint.Host}, token: token,
-		dialer: websocket.Dialer{TLSClientConfig: config, HandshakeTimeout: wire.WriteTimeout},
-	}, nil
+	dialer websocket.Dialer
 }
 
 // Run dials the relay until the context ends. Every accepted connection
@@ -93,7 +76,9 @@ func (c *Client) serve(ctx context.Context, start Starter) error {
 	target.Scheme = "wss"
 	target.Path = execPath
 	header := http.Header{}
-	header.Set("Authorization", "Bearer "+c.token)
+	if c.sessionID != "" {
+		header.Set(agentwire.SessionHeader, c.sessionID)
+	}
 	conn, reply, err := c.dialer.DialContext(ctx, target.String(), header)
 	if err != nil {
 		if reply != nil && reply.Body != nil {
@@ -102,6 +87,10 @@ func (c *Client) serve(ctx context.Context, start Starter) error {
 		return err
 	}
 	defer conn.Close()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 	conn.SetReadLimit(64 << 10)
 
 	var writer sync.Mutex
@@ -239,3 +228,7 @@ type execConn struct {
 func (c *execConn) Read(p []byte) (int, error)  { return c.reader.Read(p) }
 func (c *execConn) Write(p []byte) (int, error) { return c.conn.Write(p) }
 func (c *execConn) Close() error                { return c.conn.Close() }
+
+func NewTunnelClient(dial agentwire.TunnelDial, sessionID string) *Client {
+	return &Client{sessionID: sessionID, endpoint: dial.Endpoint(), dialer: dial.WebSocket(wire.WriteTimeout)}
+}
