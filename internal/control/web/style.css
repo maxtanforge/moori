@@ -1465,7 +1465,8 @@ tbody tr:has(.workspace-link[data-list-key]:focus-visible) { background: var(--a
 .container-list th:nth-child(7) { width: 74px; }
 .container-list th:nth-child(8) { width: 104px; }
 .container-list td:nth-child(8) { white-space: nowrap; }
-.container-list th:nth-child(9) { width: 144px; }
+.container-list th:nth-child(9) { width: calc(20ch + 2 * var(--panel-padding)); }
+.container-list td:nth-child(9) time { white-space: nowrap; }
 .inventory-created { font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: normal; }
 .container-project-inline, .inventory-created-inline { display: none; color: var(--muted); }
 @media (min-width: 861px) and (max-width: 1220px) {

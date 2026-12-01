@@ -477,6 +477,11 @@ try {
     console.log('Container first row at 1440 × 900:',unselectedY,'px');
     assert.ok(unselectedY <= 240, 'first container row starts at ' + unselectedY);
     assert.equal(await evaluate("document.querySelector('.container-bulk-bar').hidden"),true);
+    assert.ok(await evaluate(`(() => {
+      const cell = document.querySelector('.container-list tbody tr td:nth-child(9)');
+      const time = cell.querySelector('time');
+      return time.getClientRects().length === 1 && time.getBoundingClientRect().right <= cell.getBoundingClientRect().right;
+    })()`),'desktop creation time fits its column on one line');
     assert.ok(rowHeight <= 44, 'compact container rows: ' + rowHeight + ' px ' + JSON.stringify(rowCells));
     assert.ok(await evaluate("document.querySelector('.container-list button[aria-label=\"删除容器\"]')?.disabled"),'running and Compose containers explain why deletion is disabled');
     assert.ok(await evaluate(`[...document.querySelectorAll('.container-list input[type=checkbox]')].every(box => {
