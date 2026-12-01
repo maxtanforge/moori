@@ -1,4 +1,4 @@
-import {documentPreview,uiIcon,linkRoute,workspaceText,managementActions,actionIcon,resourceTable,option,workspaceLink,statusPill,routeHref,optionField,field,dateTime,download,row} from './ui-components.js';
+import {documentPreview,uiIcon,linkRoute,workspaceText,managementActions,actionIcon,tablePagination,resourceTable,option,workspaceLink,statusPill,routeHref,optionField,field,dateTime,download,row,readTablePage,tablePageControls} from './ui-components.js';
 import {listUsers} from './user-management.js';
 import {listContainerWebhooks,editContainerWebhook} from './webhook-management.js';
 import {listAlertSettings} from './alert-settings.js';
@@ -204,7 +204,7 @@ export function settingsSaved(path,message) {
   if (currentSettingsPath === path && status) status.textContent = message;
 }
 
-export function showSettingsList(title, create, headers, rows, empty, ...pagination) {
+export function showSettingsList(title, create, headers, rows, empty, pagination) {
   const bar = workspaceText('header','','work-panel-header settings-table-heading');
   const heading = workspaceText('h2',title);
   heading.id = 'settings-table-title';
@@ -216,19 +216,23 @@ export function showSettingsList(title, create, headers, rows, empty, ...paginat
   if (create) bar.append(create);
   const panel = element('settings-list');
   const restoreFocus = panel.contains(document.activeElement);
-  if (!rows.length) {
-    panel.replaceChildren(bar,workspaceText('p',empty,'work-empty'));
-    if (restoreFocus) heading.focus({preventScroll:true});
-    return;
+  panel.replaceChildren(bar);
+  if (rows.length) {
+    const wrap = resourceTable(headers,rows,true);
+    wrap.classList.add('settings-table');
+    wrap.classList.toggle('settings-table-readonly',!create);
+    wrap.firstElementChild.setAttribute('aria-labelledby',heading.id);
+    panel.append(wrap);
+  } else {
+    panel.append(workspaceText('p',empty,'work-empty'));
   }
-  const wrap = resourceTable(headers,rows,true);
-  wrap.classList.add('settings-table');
-  wrap.classList.toggle('settings-table-readonly',!create);
-  wrap.firstElementChild.setAttribute('aria-labelledby',heading.id);
-  const footer = workspaceText('footer','','settings-table-footer');
-  footer.append(workspaceText('span',`已显示 ${rows.length} 条`));
-  if (pagination.some(Boolean)) footer.append(managementActions(...pagination));
-  panel.replaceChildren(bar,wrap,footer);
+  if (pagination) {
+    const pager = tablePagination();
+    pager.update(pagination);
+    panel.append(pager.element);
+  } else if (rows.length) {
+    panel.append(workspaceText('footer',`已显示 ${rows.length} 条`,'settings-table-footer'));
+  }
   if (restoreFocus) heading.focus({preventScroll:true});
 }
 
@@ -365,19 +369,12 @@ export function renderNodeOperationHistory(route, body) {
   const content = document.createElement('div');
   if (route.operation) content.className = 'operation-history-detail';
   if (operationHistoryPaging?.node !== route.id || operationHistoryPaging.account !== accountEpoch) {
-    operationHistoryPaging = {node:route.id,account:accountEpoch,index:0,cursors:['']};
+    operationHistoryPaging = {node:route.id,account:accountEpoch,cursor:'',history:[]};
   }
   const paging = operationHistoryPaging;
-  const footer = workspaceText('div','','operation-history-footer');
-  const pageLabel = workspaceText('span','','work-note');
-  const previousPage = workspaceText('button','上一页');
-  const nextPage = workspaceText('button','下一页');
-  previousPage.type = nextPage.type = 'button';
-  previousPage.addEventListener('click',() => void reload(paging.index - 1));
-  nextPage.addEventListener('click',() => void reload(paging.index + 1));
-  footer.append(pageLabel,managementActions(previousPage,nextPage));
-  footer.hidden = true;
-  let nextCursor = '';
+  const pager = tablePagination();
+  pager.element.classList.add('operation-history-footer');
+  let controls = {page:paging.history.length + 1};
   const prior = operationHistoryView;
   const sameNode = prior?.paging === paging && body.contains(prior.panel);
   const origin = sameNode && route.operation && !prior.route.operation ? captureInventoryPosition(route.operation) : null;
@@ -386,25 +383,25 @@ export function renderNodeOperationHistory(route, body) {
   operationHistoryView = context;
   const visible = () => nodeRoute === route && operationHistoryView === context && panel.isConnected;
   let pending = false, timer, previous;
-  const reload = async (index = paging.index) => {
-    if (pending || !visible() || index < 0 || index > paging.index + 1 || index > paging.index && !nextCursor) return;
-    const cursor = index > paging.index ? nextCursor : paging.cursors[index];
+  const reload = async (cursor = paging.cursor, history = paging.history) => {
+    if (pending || !visible()) return;
     clearTimeout(timer);
     pending = true;
-    previousPage.disabled = nextPage.disabled = true;
-    footer.setAttribute('aria-busy','true');
+    pager.update({...controls,busy:true});
     if (!previous) status.textContent = '正在读取操作记录…';
     try {
-      const reply = await request(nodeOperationPath(route) + (route.operation ? '?id=' + enc(route.operation) :
-        '?limit=20' + (cursor ? '&after=' + enc(cursor) : '')));
-      if (!visible()) return;
-      const jobs = route.operation ? reply : reply.items;
-      if (!route.operation) {
-        paging.index = index;
-        paging.cursors[index] = cursor;
-        nextCursor = reply.next || '';
-        pageLabel.textContent = '第 ' + (index + 1) + ' 页 · ' + jobs.length + ' 条';
-        footer.hidden = index === 0 && !nextCursor;
+      let jobs;
+      if (route.operation) {
+        jobs = await request(nodeOperationPath(route) + '?id=' + enc(route.operation));
+        if (!visible()) return;
+      } else {
+        const result = await readTablePage(cursor,history,after => request(nodeOperationPath(route) +
+          '?limit=20' + (after ? '&after=' + enc(after) : '')),visible);
+        if (!result) return;
+        paging.cursor = result.cursor;
+        paging.history = result.history;
+        controls = tablePageControls(result,reload);
+        jobs = result.page.items;
       }
       const signature = JSON.stringify(jobs);
       status.textContent = '';
@@ -445,9 +442,7 @@ export function renderNodeOperationHistory(route, body) {
       if (visible()) status.textContent = '读取操作记录失败：' + error.message;
     } finally {
       pending = false;
-      footer.removeAttribute('aria-busy');
-      previousPage.disabled = paging.index === 0;
-      nextPage.disabled = !nextCursor;
+      pager.update(controls);
     }
   };
   const toolbar = workspaceText('header','','operation-history-toolbar');
@@ -456,7 +451,8 @@ export function renderNodeOperationHistory(route, body) {
   toolbar.append(route.operation ? workspaceLink(nodePath(route.id,'operations'),'返回操作记录','workspace-link') :
     workspaceText('p','当前账号的变更记录 · 保留 30 天','work-note'),
     refresh);
-  panel.append(toolbar,status,content,footer);
+  panel.append(toolbar,status,content);
+  if (!route.operation) panel.append(pager.element);
   body.replaceChildren(panel);
   void reload();
 }
@@ -1192,23 +1188,30 @@ export function createNodeResource(kind) {
 
 export const registriesPath = '/api/v1/registries';
 
-async function listRegistries(previous = [], after = '') {
+let registryListRequest = 0;
+
+async function listRegistries(after = '',history = [],knownHosts = new Set()) {
   if (currentSettingsPath !== registrySettingsPath) return;
   const version = settingsRevision;
-  const page = await request(registriesPath + (after ? '?after=' + enc(after) : ''));
-  if (version !== settingsRevision) return;
-  const items = [...previous, ...(page.items || [])];
+  const read = ++registryListRequest;
+  const result = await readTablePage(after,history,cursor => request(registriesPath +
+    (cursor ? '?after=' + enc(cursor) : '')),() => version === settingsRevision && read === registryListRequest);
+  if (!result) return;
+  const {page} = result;
+  const items = page.items || [];
+  const known = new Set([...knownHosts,...items.map(item => item.host.toLowerCase())]);
+  const load = (cursor,past) => listRegistries(cursor,past,known);
+  const reopen = () => listRegistries(result.cursor,result.history);
   cancelRegistryDiscovery?.();
   const rows = items.map(item => [
     settingsTableEntry(item.name,item.host,'settings-code'),
     settingsTableEntry(item.repository_prefix || '全部镜像',item.has_credential ? '凭证已配置' : '匿名访问'),
     statusPill(item.enabled ? '已启用' : '已停用',item.enabled ? 'good' : ''),
-    managementButton('管理', () => registryDetails(item,page.credentials_available))
+    managementButton('管理', () => registryDetails(item,page.credentials_available,reopen))
   ]);
   showSettingsList('镜像仓库',settingsCreateButton('添加仓库',() => registryEditor(undefined,page.credentials_available)),
     ['仓库','镜像范围','状态','操作'],rows,'尚未添加镜像仓库。',
-    page.next && managementButton('加载更多',() => listRegistries(items,page.next)));
-  const known = new Set(items.map(item => item.host.toLowerCase()));
+    tablePageControls(result,load));
   const node = optionField('registry-discovery-node','发现来源',[]);
   const select = node.lastElementChild;
   const panel = workspaceText('section','','resource-section registry-discovery');
@@ -1280,7 +1283,7 @@ async function listRegistries(previous = [], after = '') {
   void refreshRegistryDiscovery();
 }
 
-function registryEditor(item,credentialsAvailable,discoveredHost = '') {
+function registryEditor(item,credentialsAvailable,discoveredHost = '',reopen = listRegistries) {
   const inputs = item ? [] : [
     field('name', '名称', {required:true,maxLength:128,value:discoveredHost}),
     field('host', 'Registry 地址', {required:true,maxLength:255,value:discoveredHost,placeholder:'registry.example.com:5000'}),
@@ -1296,12 +1299,12 @@ function registryEditor(item,credentialsAvailable,discoveredHost = '') {
     form.elements.password.value = '';
     await request(url,body);
     element('management-dialog').close();
-    await listRegistries();
+    await reopen();
     settingsSaved(registrySettingsPath,item ? '仓库凭证已更新。' : '已添加共享仓库。');
   }));
 }
 
-function registryInfoEditor(item) {
+function registryInfoEditor(item,reopen) {
   const inputs = [
     field('name', '名称', {required:true,maxLength:128,value:item.name}),
     field('host', 'Registry 地址', {required:true,maxLength:255,value:item.host,placeholder:'registry.example.com:5000',readOnly:item.has_credential}),
@@ -1311,20 +1314,20 @@ function registryInfoEditor(item) {
   managementDialog('编辑信息 · ' + item.name, ...(help ? [help] : []), managedForm(inputs, '保存', async data => {
     await request(registriesPath + '/' + enc(item.id) + '/details',Object.fromEntries(data));
     element('management-dialog').close();
-    await listRegistries();
+    await reopen();
     settingsSaved(registrySettingsPath,'仓库信息已更新。');
   }));
 }
 
-function registryDetails(item,credentialsAvailable) {
+function registryDetails(item,credentialsAvailable,reopen) {
   const endpoint = registriesPath + '/' + enc(item.id);
-  const buttons = [managementButton('编辑信息', () => registryInfoEditor(item)),
-    managementButton('轮换凭证', () => registryEditor(item,credentialsAvailable)),
+  const buttons = [managementButton('编辑信息', () => registryInfoEditor(item,reopen)),
+    managementButton('轮换凭证', () => registryEditor(item,credentialsAvailable,'',reopen)),
     managementButton(item.enabled ? '停用' : '启用', async () => {
       if (item.enabled && !window.confirm('停用仓库「' + item.name + '」？本机和所有 Agent 将无法使用此仓库凭证。')) return;
       await request(endpoint + '/enabled',{enabled:!item.enabled});
       element('management-dialog').close();
-      await listRegistries();
+      await reopen();
     })];
   if (item.enabled) buttons.push(managementButton('验证或拉取',() => registryProbe(item)));
   managementDialog('镜像仓库 · ' + item.name,managementText('本机和所有 Agent 共用此仓库配置。'),

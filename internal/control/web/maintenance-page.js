@@ -40,6 +40,7 @@ export function renderMaintenancePage(route,key) {
   if (!route && !maintenancePage || route && maintenancePage?.key === key) return;
   const panel = element('maintenance-panel');
   maintenancePage?.cancelLoad?.();
+  panel.classList.toggle('deployment-history-page',route?.mode === 'deployments');
   panel.replaceChildren();
   maintenancePage = undefined;
   if (!route) return;
@@ -175,8 +176,8 @@ async function loadDeploymentHistory(page,route,snapshot) {
     const item = snapshot.overview?.containers?.find(candidate => (candidate.full_id || candidate.id) === route.container);
     if (!item?.name || item.compose_project) throw new Error('当前快照中没有此独立容器。');
     const query = new URLSearchParams({generation:String(snapshot.generation),container_id:route.container});
-    page.body.replaceChildren(workspaceText('h2',item.name),deploymentRunsPanel(
-      '/api/v1/nodes/' + enc(route.id) + '/container-deployment-runs/' + enc(item.name) + '?' + query));
+    page.body.replaceChildren(deploymentRunsPanel(
+      '/api/v1/nodes/' + enc(route.id) + '/container-deployment-runs/' + enc(item.name) + '?' + query,undefined,item.name));
     return;
   }
   const account = accountEpoch;

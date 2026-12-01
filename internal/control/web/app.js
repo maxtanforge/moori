@@ -1,4 +1,4 @@
-import {routeHref,option,field,row,joined,formatContainerPort,dateTime,percent,bytePair,formatBytes,download,deploymentState} from './ui-components.js';
+import {routeHref,option,field,row,joined,formatContainerPort,dateTime,percent,bytePair,formatBytes,download,deploymentState,tablePagination,readTablePage,tablePageControls} from './ui-components.js';
 import {element,enc,show,notice,request,requestNodeResources,trackPageRead,resetPageProgress,setUnauthorizedHandler} from './api.js';
 import {resolveSystemSettingsPath,renderSystemSettings,currentSettingsPath,registrySettingsPath,refreshRegistryDiscovery,templateHasUnsavedChanges,templateEditor,createNodeResource,pullNodeImage,nodeById,activeNode} from './management.js';
 import './terminal.js';
@@ -342,14 +342,14 @@ export async function selectProject() {
   selected = projects.find(project => project.id === element('project').value) || null;
   detail = null;
   for (const id of ['deployments', 'target', 'release', 'members', 'audit', 'snapshot', 'diagnostics']) element(id).replaceChildren();
-  for (const name of ['deployments', 'targets', 'releases', 'members', 'audit']) {
+  for (const table of [deploymentTable, memberTable, auditTable]) table.reset();
+  for (const name of ['targets', 'releases']) {
     delete cursors[name];
     show('more-' + name, false);
   }
   element('member-form').reset();
   element('action-form').reset();
   element('role').textContent = '';
-  show('empty-deployments', false);
   updateDeploymentButton();
   show('details', false);
   show('project-content', !!selected);
@@ -359,24 +359,63 @@ export async function selectProject() {
   show('administration', canAdminister());
   const jobs = [loadDeployments()];
   if (canOperate()) jobs.push(loadTargets());
-  if (canAdminister()) jobs.push(loadMembers(), loadAudit());
+  if (canAdminister()) jobs.push(memberTable.load(), auditTable.load());
   await Promise.all(jobs);
 }
 
-export async function loadDeployments(more = false) {
-  const version = epoch;
-  const page = await request(base() + '/deployments?after=' + enc(more ? cursors.deployments || '' : ''));
-  if (version !== epoch) return;
-  if (!more) element('deployments').replaceChildren();
-  for (const item of page.items) {
-    const button = document.createElement('button');
-    button.textContent = item.id;
-    button.addEventListener('click', () => openDeployment(item.id).catch(error => notice(error.message,'error')));
-    row('deployments', [button, item.target, item.release, deploymentStateCell(item)]);
+function projectTable(name, firstCursor, renderRow) {
+  let pager, controls = {page:1}, sequence = 0;
+
+  function reset() {
+    sequence++;
+    controls = {page:1};
+    show('empty-' + name, false);
+    pager?.update(controls);
   }
-  cursors.deployments = page.next;
-  show('more-deployments', !!page.next);
-  show('empty-deployments', element('deployments').children.length === 0);
+
+  async function load(cursor = firstCursor,history = [],navigating = false) {
+    if (!selected) return;
+    if (!pager) {
+      pager = tablePagination();
+      element('empty-' + name).after(pager.element);
+    }
+    const version = epoch;
+    const route = currentRoute();
+    const attempt = ++sequence;
+    const current = () => version === epoch && attempt === sequence;
+    const visible = () => current() && (!navigating || route === currentRoute());
+    pager.update({...controls,busy:true});
+    try {
+      const result = await readTablePage(cursor,history,after => request(base() + '/' + name + '?after=' + enc(after)),visible);
+      if (!result) return;
+      controls = tablePageControls(result,(after,starts) => load(after,starts,true));
+      element(name).replaceChildren();
+      result.page.items.forEach(renderRow);
+      show('empty-' + name,result.page.items.length === 0);
+    } catch (error) {
+      if (visible()) throw error;
+    } finally {
+      if (current()) pager.update(controls);
+    }
+  }
+
+  return {reset, load};
+}
+
+const deploymentTable = projectTable('deployments', '', item => {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'record-link';
+  button.textContent = item.id;
+  button.addEventListener('click', () => openDeployment(item.id).catch(error => notice(error.message,'error')));
+  row('deployments', [button, item.target, item.release, deploymentStateCell(item)]);
+});
+const memberTable = projectTable('members', '', member => row('members', [member.username, roles[member.role]]));
+const auditTable = projectTable('audit', 0, event =>
+  row('audit', [dateTime(event.created_at), event.action, event.actor, `${event.subject} ${event.detail}`]));
+
+export function loadDeployments() {
+  return deploymentTable.load();
 }
 
 // Failed and needs-attention deployments usually carry execution output; link
@@ -451,28 +490,6 @@ export async function openDeployment(id) {
   show('cancel-button', cancelable);
   show('rollback-button', item.state === 'succeeded');
   show('details', true);
-}
-
-async function loadMembers(more = false) {
-  const version = epoch;
-  const page = await request(base() + '/members?after=' + enc(more ? cursors.members || '' : ''));
-  if (version !== epoch) return;
-  if (!more) element('members').replaceChildren();
-  for (const member of page.items) row('members', [member.username, roles[member.role]]);
-  show('empty-members', element('members').children.length === 0);
-  cursors.members = page.next;
-  show('more-members', !!page.next);
-}
-
-async function loadAudit(more = false) {
-  const version = epoch;
-  const page = await request(base() + '/audit?after=' + (more ? cursors.audit || 0 : 0));
-  if (version !== epoch) return;
-  if (!more) element('audit').replaceChildren();
-  for (const event of page.items) row('audit', [dateTime(event.created_at), event.action, event.actor, `${event.subject} ${event.detail}`]);
-  show('empty-audit', element('audit').children.length === 0);
-  cursors.audit = page.next;
-  show('more-audit', !!page.next);
 }
 
 async function boot() {
@@ -936,7 +953,7 @@ action('download-credential', () => {
 });
 action('download-compose', () => {
   if (!issuedAgentID) return;
-  const compose = `services:\n  moori-agent:\n    image: \${MOORI_AGENT_IMAGE:-ghcr.io/maxtanforge/moori-agent:0.4.1}\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock\n      - moori-agent-data:/data\n      - /proc:/host/proc:ro\n      - /sys:/host/sys:ro\n      - /etc/os-release:/host/etc/os-release:ro\n      - /etc/hostname:/host/etc/hostname:ro\n    environment:\n      MOORI_ENDPOINT: "\${MOORI_ENDPOINT:?set Agent WebSocket endpoint}"\n      MOORI_AGENT_TOKEN: "\${MOORI_AGENT_TOKEN:-}"\n      MOORI_HOST_ROOT: /host\n    restart: unless-stopped\nvolumes:\n  moori-agent-data:\n`;
+  const compose = `services:\n  moori-agent:\n    image: \${MOORI_AGENT_IMAGE:-ghcr.io/maxtanforge/moori-agent:0.4.2}\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock\n      - moori-agent-data:/data\n      - /proc:/host/proc:ro\n      - /sys:/host/sys:ro\n      - /etc/os-release:/host/etc/os-release:ro\n      - /etc/hostname:/host/etc/hostname:ro\n    environment:\n      MOORI_ENDPOINT: "\${MOORI_ENDPOINT:?set Agent WebSocket endpoint}"\n      MOORI_AGENT_TOKEN: "\${MOORI_AGENT_TOKEN:-}"\n      MOORI_HOST_ROOT: /host\n    restart: unless-stopped\nvolumes:\n  moori-agent-data:\n`;
   download('compose.' + issuedAgentID + '.yml', compose);
 });
 window.addEventListener('beforeunload', event => {
@@ -1019,9 +1036,6 @@ element('container-state-filter').addEventListener('change', renderWorkspaceBody
 action('more-projects', () => loadProjects(true));
 action('more-targets', () => loadTargets(true));
 action('more-releases', () => loadReleases(true));
-action('more-deployments', () => loadDeployments(true));
-action('more-members', () => loadMembers(true));
-action('more-audit', () => loadAudit(true));
 action('refresh-detail', () => detail && openDeployment(detail.id));
 action('edit-deployment', () => detail && goToConsoleView(deploymentEditorPath(selected.id,detail.id,'edit')));
 action('redeploy', () => detail && goToConsoleView(deploymentEditorPath(selected.id,detail.id,'redeploy')));

@@ -48,6 +48,10 @@ func (s *Store) ListHumanRegistries(ctx context.Context, session, after string) 
 	if _, err := platformActor(ctx, tx, session); err != nil {
 		return page, err
 	}
+	page.TotalPages, err = countPages(ctx, tx, 50, `FROM registries`)
+	if err != nil {
+		return page, err
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT id,name,host,repository_prefix,enabled,ciphertext IS NOT NULL
       FROM registries WHERE id>? ORDER BY id LIMIT 51`, after)
 	if err != nil {

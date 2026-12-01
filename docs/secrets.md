@@ -15,7 +15,7 @@ moori set-target-secrets -project team -target prod \
   -version config-v1 -file bindings.json
 ```
 
-`put-secret` 使用主服务加载的同一密钥文件，并按原样读取标准输入，包括末尾的换行。
+`put-secret` 要求显式传入 `-secret-key`。将示例的 `/data/moori.key` 替换为该实例实际加载的主密钥路径。标准输入会逐字节保存，包括末尾的换行。
 
 `bindings.json` 示例
 

@@ -3,31 +3,32 @@ package storage
 import (
 	"context"
 	"database/sql"
-	"fmt"
+
 	"strconv"
 	"strings"
 	"time"
 )
 
-const containerRunsQuery = `SELECT q.id,q.state,q.error,q.created_ms,q.agent,coalesce(json_extract(q.request,'$.name'),q.history_target,''),
+const containerRunsProjection = `SELECT q.id,q.state,q.error,q.created_ms,q.agent,coalesce(json_extract(q.request,'$.name'),q.history_target,''),
  coalesce(c.image,w.image,json_extract(q.request,'$.history_image'),json_extract(q.result,'$.container.image'),''),
  coalesce(c.credential,w.webhook,''),
- CASE WHEN c.operation IS NOT NULL THEN 'ci' WHEN w.operation IS NOT NULL THEN 'webhook' ELSE 'manual' END
- FROM node_operations q LEFT JOIN ci_container_deliveries c ON c.operation=q.id
+ CASE WHEN c.operation IS NOT NULL THEN 'ci' WHEN w.operation IS NOT NULL THEN 'webhook' ELSE 'manual' END`
+
+const containerRunsScope = ` FROM node_operations q LEFT JOIN ci_container_deliveries c ON c.operation=q.id
  LEFT JOIN container_webhook_deliveries w ON w.operation=q.id
  WHERE q.action IN ('container.create','container.replace','container.release')
- AND %s
- AND (?=0 OR (q.created_ms,q.id)<(?,?)) ORDER BY q.created_ms DESC,q.id DESC LIMIT ?`
+ AND `
 
 const containerRunsByName = `(q.history_target=? OR (q.action='container.replace' AND json_extract(q.result,'$.container.name')=?))`
 
 const containerRunsByInstance = `json_extract(q.result,'$.container.full_id')=?`
 
 type DeploymentRunPage struct {
-	Items   []CIPipelineRun `json:"items"`
-	Next    string          `json:"next,omitempty"`
-	Project string          `json:"project,omitempty"`
-	Target  string          `json:"target,omitempty"`
+	TotalPages int             `json:"total_pages"`
+	Items      []CIPipelineRun `json:"items"`
+	Next       string          `json:"next,omitempty"`
+	Project    string          `json:"project,omitempty"`
+	Target     string          `json:"target,omitempty"`
 }
 
 func (s *Store) PageCIPipelineRuns(ctx context.Context, session, target, after string, limit int) (DeploymentRunPage, error) {
@@ -87,6 +88,11 @@ func (s *Store) PageManagedComposeDeploymentRuns(ctx context.Context, session, a
 
 func pageComposeDeploymentRuns(ctx context.Context, tx *sql.Tx, target, after string, limit int) (DeploymentRunPage, error) {
 	page := DeploymentRunPage{Items: []CIPipelineRun{}}
+	var err error
+	page.TotalPages, err = countPages(ctx, tx, limit, `FROM deployments WHERE target=?`, target)
+	if err != nil {
+		return page, err
+	}
 	// The first audit event can age out independently of the deployment. Use
 	// the boundary deployment ID to resolve its insertion order when paging.
 	rows, err := tx.QueryContext(ctx, `WITH recent AS (
@@ -163,16 +169,23 @@ func pageContainerDeploymentRuns(ctx context.Context, tx *sql.Tx, agent string, 
 	// container (failures before creation) cannot be attributed to an
 	// instance and only appear in the name view.
 	scope := "q.agent=? AND q.generation=? AND " + containerRunsByName
-	args := []any{agent, generation, name, name, cursorTime, cursorTime, cursorID, limit + 1}
+	args := []any{agent, generation, name, name}
 	if containerID != "" {
 		scope = "q.agent=? AND q.generation=? AND " + containerRunsByInstance
-		args = []any{agent, generation, containerID, cursorTime, cursorTime, cursorID, limit + 1}
+		args = []any{agent, generation, containerID}
 	}
 	if target != "" {
 		scope = "c.target=?"
-		args = []any{target, cursorTime, cursorTime, cursorID, limit + 1}
+		args = []any{target}
 	}
-	rows, err := tx.QueryContext(ctx, fmt.Sprintf(containerRunsQuery, scope), args...)
+	scope = containerRunsScope + scope
+	var err error
+	page.TotalPages, err = countPages(ctx, tx, limit, scope, args...)
+	if err != nil {
+		return page, err
+	}
+	args = append(args, cursorTime, cursorTime, cursorID, limit+1)
+	rows, err := tx.QueryContext(ctx, containerRunsProjection+scope+` AND (?=0 OR (q.created_ms,q.id)<(?,?)) ORDER BY q.created_ms DESC,q.id DESC LIMIT ?`, args...)
 	if err != nil {
 		return page, err
 	}

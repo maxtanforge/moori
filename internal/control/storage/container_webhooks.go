@@ -50,6 +50,10 @@ func (s *Store) ListContainerWebhooks(ctx context.Context, session, after string
 		return page, err
 	}
 	const limit = 100
+	page.TotalPages, err = countPages(ctx, tx, limit, `FROM container_webhooks WHERE revoked=0`)
+	if err != nil {
+		return page, err
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT h.id,h.agent,h.generation,h.name,h.repository,h.project,h.target,h.registry_id,COALESCE(r.name,'')
  FROM container_webhooks h LEFT JOIN registries r ON r.id=h.registry_id
  WHERE h.revoked=0 AND h.id>? ORDER BY h.id LIMIT ?`, after, limit+1)

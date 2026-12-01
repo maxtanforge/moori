@@ -1,4 +1,4 @@
-import {element} from './api.js';
+import {element,notice} from './api.js';
 
 const actionIconPaths = {
   user:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2',
@@ -117,6 +117,68 @@ export function managementActions(...buttons) {
   wrap.className = 'resource-actions';
   wrap.append(...buttons.filter(Boolean));
   return wrap;
+}
+
+export async function readTablePage(cursor,history,fetchPage,isCurrent) {
+  for (;;) {
+    const page = await fetchPage(cursor);
+    if (!isCurrent()) return;
+    if (!history.length || page.items?.length && (!Number.isInteger(page.total_pages) || history.length < page.total_pages)) {
+      return {page,cursor,history};
+    }
+    const index = Number.isInteger(page.total_pages) ?
+      Math.min(history.length - 1,Math.max(0,page.total_pages - 1)) : history.length - 1;
+    cursor = history[index];
+    history = history.slice(0,index);
+  }
+}
+
+export function tablePageControls({page,cursor,history},load) {
+  return {page:history.length + 1,totalPages:page.total_pages,
+    previous:history.length ? () => load(history.at(-1),history.slice(0,-1)) : null,
+    next:page.next ? () => load(page.next,[...history,cursor]) : null};
+}
+
+export function tablePagination() {
+  const footer = workspaceText('footer','','table-pagination');
+  const label = workspaceText('span','','table-page-count');
+  label.setAttribute('aria-live','polite');
+  const previous = workspaceText('button','上一页');
+  const next = workspaceText('button','下一页');
+  previous.type = next.type = 'button';
+  footer.append(label,managementActions(previous,next));
+  let state = {};
+  let loading = false;
+
+  function render() {
+    const {page = 1,totalPages,busy} = state;
+    const countKnown = Number.isInteger(totalPages);
+    const text = countKnown ? `第 ${totalPages ? page : 0} 页 / 共 ${totalPages} 页` : '第 — 页 / 共 — 页';
+    if (label.textContent !== text) label.textContent = text;
+    footer.setAttribute('aria-busy',String(Boolean(busy || loading)));
+    previous.disabled = Boolean(busy || loading || !state.previous);
+    next.disabled = Boolean(busy || loading || !state.next);
+  }
+
+  async function navigate(direction) {
+    if (loading || state.busy || !state[direction]) return;
+    const callback = state[direction];
+    loading = true;
+    render();
+    try {
+      await callback();
+    } catch (error) {
+      if (footer.isConnected) notice(error.message || '读取列表失败。','error');
+    } finally {
+      loading = false;
+      render();
+    }
+  }
+
+  previous.addEventListener('click',() => void navigate('previous'));
+  next.addEventListener('click',() => void navigate('next'));
+  render();
+  return {element:footer,update(value) { state = value; render(); }};
 }
 
 export function documentPreview(title, content) {

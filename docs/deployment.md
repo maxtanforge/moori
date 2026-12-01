@@ -6,7 +6,7 @@
 
 ## 从旧主库迁移
 
-升级已有实例时，**替换主服务镜像，继续挂载原来的 `/data`**。默认的 `moori serve` 会识别主库格式，支持 v0.2.0 和 v0.3.2 使用的两种旧格式（各自的 schema 1–4），也支持当前格式的早期 schema。
+升级已有实例时，**替换主服务镜像，继续挂载原来的 `/data`**。默认的 `moori serve` 会识别主库格式，支持 v0.2.0 和 v0.3.2 使用的两种旧格式（各自的 schema 1–4）。从 v0.4.1 升级到 v0.4.2 时，主库从 schema 3 升至 4，已有部署绑定和授权继续有效，节点沿用原账本和身份。
 
 1. 暂停新部署，等部署和节点操作结束，停止旧主服务及对应 Agent。保留原有卷、外部密钥、镜像版本和启动参数。
 2. 用新版主服务挂载原卷启动。需要升级时，服务先在主库旁保存并校验 `moori.db.pre-upgrade-<摘要>.sqlite`，日志会输出完整路径。快照包含 WAL 中已提交的数据。服务随后在同一个 SQLite 写事务内升级并检查完整性和外键，通过后提交，再启动 HTTP 和执行器。预留快照和事务日志所需的磁盘空间。已是当前版本时，直接启动。
@@ -21,7 +21,7 @@
 希望预演升级或完整保留原卷时，仍可使用离线工具。在旧实例已停止的 Docker 宿主机执行，参数依次是原卷、空的目标卷、包含迁移命令的新镜像。
 
 ```sh
-sh scripts/migrate-volume.sh moori-old-data moori-new-data ghcr.io/maxtanforge/moori:0.4.1
+sh scripts/migrate-volume.sh moori-old-data moori-new-data ghcr.io/maxtanforge/moori:0.4.2
 ```
 
 脚本保留主库及其目录的属主、属组和权限位，只读挂载旧卷，同时复制主库、密钥、本机账本、指标、日志和受管 Compose 文件。完成后把新主服务的 `/data` 指向新卷。自定义数据库路径可用 `moori migrate-db -from /old/moori.db -out /new/moori.db` 生成新主库，并另行复制上述配套文件。
@@ -47,9 +47,9 @@ cd /data/moori
 moori serve
 ```
 
-首次打开网页会显示“欢迎使用 Moori”。设置管理员账号、密码和确认密码后，程序自动创建平台管理员并登录，无需进入终端创建用户或授权。账号默认填入 `admin`，可自行修改；密码至少 12 个字符。
+首次打开网页会显示“欢迎使用 Moori”。设置管理员账号、密码和确认密码后，程序自动创建平台管理员并登录，无需进入终端创建用户或授权。账号默认填入 `admin`，可以修改，密码至少 12 个字符。
 
-首次访问者可完成初始化，应先在受控网络完成设置，再开放访问。初始化只能成功一次，并发提交不会创建多个初始管理员。已有用户的数据库直接显示登录页，不覆盖现有账号。登录后进入“账户设置”，验证当前密码即可修改账号和密码；保存后所有旧会话失效，使用新凭据重新登录。
+首次访问者可完成初始化，应先在受控网络完成设置，再开放访问。已有用户的数据库直接显示登录页。登录后的账户维护见[用户与权限](access.md#初始化与角色)。
 
 ### 创建本机部署目标
 
@@ -61,13 +61,13 @@ moori serve
 
 容器示例把宿主机的 `/proc`、`/sys`、`/etc/os-release` 和 `/etc/hostname` 分别只读挂到 `/host` 下，并通过 `MOORI_HOST_ROOT=/host` 指定采集路径。原生 Linux 进程直接采集宿主机。容器可以枚举宿主机文件系统的挂载点，容量仅在节点能访问对应文件系统时显示。若需监控额外的文件系统，将该挂载点单独只读挂到 `/host` 下的对应位置，例如 `/srv/storage:/host/srv/storage:ro`。
 
-创建目标后，平台管理员可在「系统设置 → Compose 模板」选择模板版本创建部署。也可以通过 CI/API 或 `publish-release` 发布版本，再到项目中选择目标和版本发起部署。详见 [Docker 管理](docker-management.md#compose-模板) 和 [CI 接入](integrations.md)。创建目标只保存配置。
+创建目标后，平台管理员可在「系统设置 → Compose 模板」选择模板版本创建 Compose 部署。通过 CI/API 或 `publish-release` 发布的 Compose 版本，也可在「项目部署」中选择目标后部署。详见 [Docker 管理](docker-management.md#compose-模板) 和 [CI 接入](integrations.md)。创建目标只保存配置。
 
 ### 在网页接入远程机器
 
 平台管理员在「运行环境」点击「创建 Agent Token」，填写节点标识并生成 Token。保存页面上一次性显示的 Token。主库只保存哈希。请求中断时，在同一表单内短时重试可找回本次签发结果。若 Token 已丢失，可通过下述 CLI 轮换。
 
-在远程机器设置 `MOORI_AGENT_TOKEN` 和从该机器可达的 `MOORI_ENDPOINT`，启动 `moori-agent` 后由它主动连接主服务。也可下载仅引用这两个变量的 Compose 配置。连接成功后，在「系统设置 → 流水线接入 → 部署记录」创建部署目标并选择该远程 Agent。同一 Agent 可绑定多个部署目标。
+在远程机器设置 `MOORI_AGENT_TOKEN` 和从该机器可达的 `MOORI_ENDPOINT`，启动 `moori-agent` 后由它主动连接主服务。也可下载仅引用这两个变量的 Compose 配置。连接成功后，前往「系统设置 → 流水线接入」，点击「接入应用」，在部署环境中选择该远程 Agent。同一 Agent 可绑定多个部署目标。
 
 `-addr` 默认监听所有 IPv4 接口。浏览器使用 `http://主服务地址:8080`，Agent 使用 `ws://主服务地址:8080/agent/v1/tunnel`。两者可以直接访问同一个端口。仅供本机使用时，可设置 `-addr 127.0.0.1:8080`。浏览器通过 HTTP 直连时，使用可信网络。Agent 在 WebSocket 内建立端到端 TLS 1.3。
 
@@ -126,13 +126,13 @@ moori revoke-agent-credential -agent node-1
 
 ## 容器部署
 
-Compose 示例默认拉取 0.4.1 发布镜像。如需从源码部署，可在仓库根目录构建，并通过环境变量选择本地镜像。
+Compose 示例默认拉取 0.4.2 发布镜像。如需从源码部署，可在仓库根目录构建，并通过环境变量选择本地镜像。
 
 ```bash
-export MOORI_SERVER_IMAGE=moori:0.4.1
-export MOORI_AGENT_IMAGE=moori-agent:0.4.1
-docker build --build-arg VERSION=0.4.1 -f deploy/Dockerfile -t "$MOORI_SERVER_IMAGE" .
-docker build --build-arg VERSION=0.4.1 -f deploy/Dockerfile.agent -t "$MOORI_AGENT_IMAGE" .
+export MOORI_SERVER_IMAGE=moori:0.4.2
+export MOORI_AGENT_IMAGE=moori-agent:0.4.2
+docker build --build-arg VERSION=0.4.2 -f deploy/Dockerfile -t "$MOORI_SERVER_IMAGE" .
+docker build --build-arg VERSION=0.4.2 -f deploy/Dockerfile.agent -t "$MOORI_AGENT_IMAGE" .
 ```
 
 主服务使用 `deploy/compose.example.yml`，只需这一个服务即可部署本机应用。主服务镜像包含 Docker CLI 和 Compose 插件。服务在容器内监听 `0.0.0.0:8080`。宿主端口默认发布到 `0.0.0.0:8080`，浏览器和 Agent 可使用可达的宿主地址直连。通过 `MOORI_BIND_IP` 可限定为私网地址或回环地址。首次初始化前限制端口访问范围。

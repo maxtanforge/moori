@@ -21,8 +21,9 @@ type ProjectMember struct {
 }
 
 type ProjectMemberPage struct {
-	Items []ProjectMember `json:"items"`
-	Next  string          `json:"next,omitempty"`
+	TotalPages int             `json:"total_pages"`
+	Items      []ProjectMember `json:"items"`
+	Next       string          `json:"next,omitempty"`
 }
 
 type projectSession struct {
@@ -147,11 +148,11 @@ func (s *Store) ListProjectMembers(ctx context.Context, token, project, after st
 	rows, err := s.db.QueryContext(ctx, `WITH members AS (
  SELECT h.username,pm.role FROM project_members pm JOIN human_users h ON h.id=pm.user_id
  WHERE pm.project=? AND h.username>? ORDER BY h.username LIMIT ?
- ) SELECT coalesce(n.username,''),coalesce(n.role,'') FROM human_sessions u
+ ) SELECT coalesce(n.username,''),coalesce(n.role,''), (SELECT (COUNT(*)+?-1)/? FROM project_members WHERE project=?) FROM human_sessions u
  LEFT JOIN project_members m ON m.project=? AND m.user_id=u.user_id
  LEFT JOIN members n ON TRUE
  WHERE u.token_hash=? AND u.expires_ms>? AND `+projectAdminGrant+` ORDER BY n.username`,
-		project, after, memberPageSize+1, project, p.hash[:], time.Now().UnixMilli())
+		project, after, memberPageSize+1, memberPageSize, memberPageSize, project, project, p.hash[:], time.Now().UnixMilli())
 	if err != nil {
 		return ProjectMemberPage{}, err
 	}
@@ -159,7 +160,7 @@ func (s *Store) ListProjectMembers(ctx context.Context, token, project, after st
 	page := ProjectMemberPage{Items: make([]ProjectMember, 0, memberPageSize)}
 	for rows.Next() {
 		var item ProjectMember
-		if err := rows.Scan(&item.Username, &item.Role); err != nil {
+		if err := rows.Scan(&item.Username, &item.Role, &page.TotalPages); err != nil {
 			return ProjectMemberPage{}, err
 		}
 		if item.Username == "" {

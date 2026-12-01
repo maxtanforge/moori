@@ -41,6 +41,10 @@ func (s *Store) ListHumanUsers(ctx context.Context, token, after string) (Catalo
 	}
 
 	now := time.Now().UnixMilli()
+	page.TotalPages, err = countPages(ctx, tx, humanUserPageSize, `FROM human_users`)
+	if err != nil {
+		return page, err
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT u.id,u.username,a.user_id IS NOT NULL,u.password_locked_until_ms
  FROM human_users u LEFT JOIN platform_admins a ON a.user_id=u.id
  WHERE u.username>? ORDER BY u.username LIMIT ?`, after, humanUserPageSize+1)

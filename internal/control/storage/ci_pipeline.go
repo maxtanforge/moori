@@ -88,6 +88,10 @@ func (s *Store) ListCIPipelineTargets(ctx context.Context, session, after string
 		return page, err
 	}
 	const limit = 50
+	page.TotalPages, err = countPages(ctx, tx, limit, `FROM targets`)
+	if err != nil {
+		return page, err
+	}
 	rows, err := tx.QueryContext(ctx, ciTargetSelect+` WHERE t.id>? ORDER BY t.id LIMIT ?`, after, limit+1)
 	if err != nil {
 		return page, err
@@ -134,13 +138,17 @@ func (s *Store) PageCIPipelineTokens(ctx context.Context, session, target, after
  (SELECT json_group_array(json_object('instance_id',t.instance_id,'project',x.project,'target',x.target,'allow_publish',json(CASE WHEN x.can_publish THEN 'true' ELSE 'false' END)))
  FROM ci_credential_grants x JOIN targets t ON t.id=x.target WHERE x.credential=c.id)
 `
-	query := projection + grants + " FROM service_credentials c WHERE c.id>? ORDER BY c.id LIMIT 101"
-	args := []any{after}
+	scope := " FROM service_credentials c WHERE 1=1"
+	var args []any
 	if target != "" {
-		query = projection + grants + " FROM ci_credential_grants g JOIN service_credentials c ON c.id=g.credential WHERE g.target=? AND c.id>? ORDER BY c.id LIMIT 101"
-		args = []any{target, after}
+		scope = " FROM ci_credential_grants g JOIN service_credentials c ON c.id=g.credential WHERE g.target=?"
+		args = []any{target}
 	}
-	rows, err := tx.QueryContext(ctx, query, args...)
+	page.TotalPages, err = countPages(ctx, tx, 100, scope, args...)
+	if err != nil {
+		return page, err
+	}
+	rows, err := tx.QueryContext(ctx, projection+grants+scope+" AND c.id>? ORDER BY c.id LIMIT 101", append(args, after)...)
 	if err != nil {
 		return page, err
 	}

@@ -33,8 +33,9 @@ func nodeOperationHistoryTarget(req nodeops.Request) string {
 }
 
 type NodeOperationHistoryPage struct {
-	Items []NodeOperationHistoryEntry `json:"items"`
-	Next  string                      `json:"next,omitempty"`
+	TotalPages int                         `json:"total_pages"`
+	Items      []NodeOperationHistoryEntry `json:"items"`
+	Next       string                      `json:"next,omitempty"`
 }
 
 func (s *Store) ListNodeOperationHistory(ctx context.Context, token, agent, id string, now time.Time) ([]NodeOperationHistoryEntry, error) {
@@ -77,12 +78,18 @@ func (s *Store) listNodeOperationHistory(ctx context.Context, token, agent, id, 
 	if err = retireExpiredNodeOperations(ctx, tx, agent, now); err != nil {
 		return NodeOperationHistoryPage{}, err
 	}
-	query := `SELECT id,action,state,history_target,error,created_ms,rowid FROM node_operations WHERE agent=? AND actor=? AND mutation=1 AND created_ms>=?`
+	scope := ` FROM node_operations WHERE agent=? AND actor=? AND mutation=1 AND created_ms>=?`
 	args := []any{agent, actor, now.Add(-30 * 24 * time.Hour).UnixMilli()}
 	if id != "" {
-		query += ` AND id=?`
+		scope += ` AND id=?`
 		args = append(args, id)
 	}
+	page := NodeOperationHistoryPage{Items: make([]NodeOperationHistoryEntry, 0, limit)}
+	page.TotalPages, err = countPages(ctx, tx, limit, scope, args...)
+	if err != nil {
+		return page, err
+	}
+	query := "SELECT id,action,state,history_target,error,created_ms,rowid" + scope
 	if after != "" {
 		query += ` AND (created_ms,rowid) < (?,?)`
 		args = append(args, cursorTime, cursorRow)
@@ -93,7 +100,7 @@ func (s *Store) listNodeOperationHistory(ctx context.Context, token, agent, id, 
 		return NodeOperationHistoryPage{}, err
 	}
 	defer rows.Close()
-	page := NodeOperationHistoryPage{Items: make([]NodeOperationHistoryEntry, 0, limit)}
+
 	var lastCreated, lastRow int64
 	for rows.Next() {
 		var entry NodeOperationHistoryEntry

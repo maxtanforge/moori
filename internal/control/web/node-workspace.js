@@ -304,6 +304,11 @@ export function renderNodeNavigation(active, route, interactive = false) {
   show('container-list-count',resourceList && nodeRoute.category === 'containers');
   show('node-context', !resourceDetail && !logs && !term);
   show('reload-container-detail',resourceDetail);
+  const overview = nodeRoute?.category === 'overview' && !nodeRoute.monitor && !nodeRoute.mode;
+  show('overview-protocol',overview);
+  const capabilities = element('node-capabilities');
+  if (!overview || nodeSnapshot?.agent !== nodeRoute?.id) capabilities.open = false;
+  if (nodeSnapshot?.agent !== nodeRoute?.id) capabilities.hidden = true;
   show('node-resources', !logs && !term);
   show('container-logs-page', logs);
   show('container-terminal-page', term);

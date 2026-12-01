@@ -78,7 +78,7 @@ func TestProjectAccessAndAudit(t *testing.T) {
 	invoke(204, "root", "POST", alpha+"/members/admin", `{"role":"project_admin"}`)
 	invoke(204, "admin", "POST", member, `{"role":"viewer"}`)
 	listed := invoke(200, "admin", "GET", alpha+"/members?after=admin", "")
-	if !strings.Contains(listed.Body.String(), `"username":"member"`) || strings.Contains(listed.Body.String(), `"username":"admin"`) {
+	if !strings.Contains(listed.Body.String(), `"total_pages":1`) || !strings.Contains(listed.Body.String(), `"username":"member"`) || strings.Contains(listed.Body.String(), `"username":"admin"`) {
 		t.Fatalf("unexpected member listing: %s", listed.Body.String())
 	}
 	invoke(403, "member", "GET", alpha+"/members", "")
@@ -144,7 +144,14 @@ func TestProjectAccessAndAudit(t *testing.T) {
 	if actions["deployment.requested"] != ids["root"] || actions["member.changed"] != ids["admin"] || actions["deployment.cancellation_requested"] != ids["member"] || strings.Contains(w.Body.String(), "beta-deployment") {
 		t.Fatalf("unexpected audit events: %s", w.Body.String())
 	}
-	invoke(200, "root", "GET", "/api/v1/audit", "")
+	platform := invoke(200, "root", "GET", "/api/v1/audit?before=1", "")
+	if !strings.Contains(platform.Body.String(), `"total_pages":1`) {
+		t.Fatalf("platform count past last cursor: %s", platform.Body.String())
+	}
+	empty := invoke(200, "root", "GET", beta+"/members", "")
+	if !strings.Contains(empty.Body.String(), `"total_pages":0`) {
+		t.Fatalf("empty membership count: %s", empty.Body.String())
+	}
 	invoke(403, "admin", "GET", "/api/v1/audit", "")
 	invoke(400, "admin", "GET", audit+"?after=-1", "")
 	for n := range 52 {
@@ -154,14 +161,14 @@ func TestProjectAccessAndAudit(t *testing.T) {
 	w = invoke(200, "admin", "GET", audit, "")
 	page = storage.ProjectAuditPage{}
 	must(json.Unmarshal(w.Body.Bytes(), &page))
-	if len(page.Items) != 50 || page.Next == 0 || page.Next != page.Items[49].ID {
+	if page.TotalPages != 2 || len(page.Items) != 50 || page.Next == 0 || page.Next != page.Items[49].ID {
 		t.Fatalf("first page has %d entries and cursor %d", len(page.Items), page.Next)
 	}
 	last := page.Next
 	w = invoke(200, "admin", "GET", audit+"?after="+strconv.FormatInt(last, 10), "")
 	page = storage.ProjectAuditPage{}
 	must(json.Unmarshal(w.Body.Bytes(), &page))
-	if len(page.Items) == 0 || page.Items[0].ID <= last || page.Next != 0 {
+	if page.TotalPages != 2 || len(page.Items) == 0 || page.Items[0].ID <= last || page.Next != 0 {
 		t.Fatalf("invalid second page for cursor %d: %s", last, w.Body.String())
 	}
 	old, err := s.NextOffer(ctx, "agent-beta", 1, time.Now(), time.Minute)

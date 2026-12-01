@@ -62,7 +62,7 @@ func TestRegistryCredentialsFollowExecutionScope(t *testing.T) {
 		t.Fatalf("plaintext was stored or credential missing: %v", err)
 	}
 	page, err := s.ListHumanRegistries(ctx, admin, "")
-	if err != nil || len(page.Items) != 1 {
+	if err != nil || page.TotalPages != 1 || len(page.Items) != 1 {
 		t.Fatal(page, err)
 	}
 	serialized, err := json.Marshal(page)

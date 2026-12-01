@@ -175,14 +175,14 @@ func TestNodeOperationHistoryPagination(t *testing.T) {
 	}
 	first, err := store.PageNodeOperationHistory(ctx, token, LocalExecutorID, "", 2, now)
 	must(err)
-	if len(first.Items) != 2 || first.Items[0].Target != "newest" || first.Items[1].Target != "middle" || first.Next == "" {
+	if first.TotalPages != 2 || len(first.Items) != 2 || first.Items[0].Target != "newest" || first.Items[1].Target != "middle" || first.Next == "" {
 		t.Fatalf("first page: %+v", first)
 	}
 	_, err = store.QueueNodeOperation(ctx, token, LocalExecutorID, 1, nodeops.Request{Action: nodeops.VolumeCreate, Name: "inserted"}, now.Add(time.Second))
 	must(err)
 	second, err := store.PageNodeOperationHistory(ctx, token, LocalExecutorID, first.Next, 2, now.Add(time.Second))
 	must(err)
-	if len(second.Items) != 1 || second.Items[0].Target != "oldest" || second.Next != "" {
+	if second.TotalPages != 2 || len(second.Items) != 1 || second.Items[0].Target != "oldest" || second.Next != "" {
 		t.Fatalf("second page: %+v", second)
 	}
 	if _, err := store.PageNodeOperationHistory(ctx, token, LocalExecutorID, "invalid", 2, now); !errors.Is(err, ErrInvalid) {

@@ -37,9 +37,9 @@ moori restore-status -db control-recovery.db
 
 若某次容器操作发生在备份之后，恢复库中可能没有它的记录。恢复盘点完成前，主服务可对属于此次恢复范围的节点记录未确认回执，在平台审计中标为 `agent.recovery_operation_receipt`，随后向 Agent 确认收件。操作结果仍需结合节点账本和 Docker 现场核查，若确认响应丢失，同一节点在重连或轮换凭证后可重发已登记的回执。服务只记录一次审计。删除后重建的同名节点拥有独立身份。
 
-若主库在当前格式的 schema 2 就已开始恢复，并在 Agent 重新配对后才升级，系统会用原节点代次、恢复目标和已有操作记录识别该节点。若库中已无可核对的归属记录，其未知回执仍需人工核对节点账本和 Docker 现场。
+升级前已开始恢复的实例，若缺少可归属到原节点的操作记录，需人工核对未知回执、节点账本和 Docker 现场。
 
-独立容器 Webhook 的绑定和撤销状态回到备份时点。恢复期间，旧的排队节点操作会失效，正在运行的变更需要核对现场。重新开放节点操作前，核对备份后撤销过的 Webhook 绑定，并按需要重新撤销。重新签发多目标 CI 令牌前，核对它的授权范围和独立容器目标的节点代次。[流水线接入](integrations.md#gitea-actions-直接部署独立容器) · [独立容器 Webhook](integrations.md#独立容器更新-webhook)
+独立容器 Webhook 的绑定和撤销状态回到备份时点。恢复期间，旧的排队节点操作会失效，正在运行的变更需要核对现场。重新开放节点操作前，核对备份后撤销过的 Webhook 绑定，并按需要重新撤销。重新签发 CI 令牌前，在「系统设置 → 流水线接入」逐项核对目标的执行节点、代次、容器和发布仓库，再在「流水线令牌」恢复所需授权。[流水线接入](integrations.md#gitea-actions-直接部署独立容器) · [独立容器 Webhook](integrations.md#独立容器更新-webhook)
 
 本机执行器无需重发凭证，启动主服务后自动提交本机账本盘点；只为远程 Agent 重发凭证：
 
@@ -55,7 +55,7 @@ moori issue-agent-credential -db control-recovery.db \
 moori serve -db control-recovery.db -local-db /data/moori/moori.db.local.db
 ```
 
-替换为原账本的实际路径，并沿用原本机密钥目录参数。纯控制中心使用 `moori serve -db control-recovery.db -local-execution off`。原系统使用部署密钥或私有 Registry 凭证时，启动时仍需加载原加密主密钥。
+替换为原账本的实际路径，并沿用原本机密钥目录参数。纯控制中心使用 `moori serve -db control-recovery.db -local-execution off`。原系统使用部署密钥或私有 Registry 凭证时，使用 `-secret-key /原路径/moori.key` 指向原加密主密钥，或将其按恢复库名称放在 `control-recovery.db.key`。
 
 恢复标记下首次重发保持备份中的 generation，以便原账本参与盘点；后续普通轮换仍增加代次。凭证重发本身不解除目标锁。不要新建空账本代替原节点执行证据。
 

@@ -1,4 +1,4 @@
-import {documentPreview,managementActions,statusPill,resourceTable,workspaceText,field,option,optionField,snapshotFacts,joined,dateTime,row,deploymentStates,workspaceLink} from './ui-components.js';
+import {documentPreview,managementActions,tablePagination,statusPill,resourceTable,workspaceText,field,option,optionField,snapshotFacts,joined,dateTime,row,deploymentStates,workspaceLink,readTablePage,tablePageControls} from './ui-components.js';
 import {registrySettingsPath,performOperation,managementDialog,ciTokensPath,ciSettingsPath,settingsRevision,managementButton,showSettingsList,settingsCreateButton,managementText,managedForm,registriesPath,nodeById,settingsTableEntry} from './management.js';
 import {containerWebhookRepository} from './webhook-management.js';
 import {directoryHealth,workspaceNodeName} from './node-workspace.js';
@@ -729,18 +729,24 @@ async function configureTokenGrants(token,reload) {
 }
 
 function tokenList(tokens,status,target) {
-  let cursor = '';
-  let items = [];
+  const pager = tablePagination();
+  const url = target ? ciTargetsPath + '/' + enc(target.target) + '/tokens' : '/api/v1/ci/tokens';
+  const errorStatus = workspaceText('div');
+  errorStatus.setAttribute('role','status');
+  let current = {cursor:'',history:[]};
+  let controls = {page:1};
   let revision = 0;
-  async function loadTokens(more = false) {
+  async function loadTokens(cursor = current.cursor,history = current.history) {
     const read = ++revision;
+    const isCurrent = () => tokens.isConnected && read === revision;
+    pager.update({...controls,busy:true});
     try {
-      const url = target ? ciTargetsPath + '/' + enc(target.target) + '/tokens' : '/api/v1/ci/tokens';
-      const page = await request(url + (more ? '?after=' + enc(cursor) : ''));
-      if (!tokens.isConnected || read !== revision) return;
-      items = more ? items.concat(page.items || []) : page.items || [];
-      cursor = page.next || '';
-      const rows = items.map(item => {
+      const result = await readTablePage(cursor,history,after => request(url +
+        (after ? '?after=' + enc(after) : '')),isCurrent);
+      if (!result) return;
+      current = result;
+      controls = tablePageControls(result,loadTokens);
+      const rows = (result.page.items || []).map(item => {
         const grants = item.grants || [];
         const scope = grants.map(grant => `${grant.project} / ${grant.target}（${grant.allow_publish ? '发布与部署' : '部署'}）`).join('、');
         const state = item.revoked ? '已撤销' : Date.parse(item.expires_at) <= Date.now() ? '已过期' : '有效';
@@ -748,9 +754,17 @@ function tokenList(tokens,status,target) {
           item.revoked ? '—' : target ? managementButton('解除本环境授权',()=>confirmRevocation(item),true,status) : managementActions(managementButton('配置授权',()=>configureTokenGrants(item,loadTokens)),managementButton('撤销',() => confirmRevocation(item),true,status))];
       });
       tokens.replaceChildren(rows.length ? resourceTable(['令牌 ID','过期时间','授权范围','状态','操作'],rows,true) : managementText(target ? '此环境尚未授权任何令牌。' : '暂无流水线令牌。'));
-      if (cursor) tokens.append(managementButton('加载更多令牌',() => loadTokens(true),false,status));
+      errorStatus.replaceChildren();
+      tokens.append(pager.element,errorStatus);
     } catch (error) {
-      if (tokens.isConnected && read === revision) tokens.replaceChildren(managementText('读取令牌失败：' + error.message),managementButton('重试',loadTokens));
+      if (isCurrent()) {
+        const message = managementText('读取令牌失败：' + error.message);
+        const retry = managementButton('重试',() => loadTokens(cursor,history));
+        errorStatus.replaceChildren(message,retry);
+        if (!tokens.contains(errorStatus)) tokens.replaceChildren(errorStatus);
+      }
+    } finally {
+      if (isCurrent()) pager.update(controls);
     }
   }
 
@@ -787,74 +801,60 @@ function runStatus(item) {
   return entry;
 }
 
-export function deploymentRunsPanel(endpoint, openDetails) {
+export function deploymentRunsPanel(endpoint, openDetails, title = '部署记录') {
   const panel = workspaceText('section','','resource-section deployment-runs');
   const status = workspaceText('p','','work-note');
   status.setAttribute('role','status');
-  const scope = workspaceText('h2');
-  scope.hidden = true;
+  const heading = workspaceText('header','','work-panel-header');
+  const scope = workspaceText('h2',title);
   const rows = workspaceText('div');
-  let index = 0;
-  let cursors = [''];
-  let nextCursor = '';
+  const pager = tablePagination();
+  const refresh = workspaceText('button','刷新记录');
+  refresh.type = 'button';
+  refresh.addEventListener('click',() => void load());
+  heading.append(scope,refresh);
+  panel.append(heading,status,rows,pager.element);
+
+  let current = {cursor:'',history:[]};
+  let controls = {page:1};
   let pending = false;
   const sources = {manual:'手动',ci:'流水线',webhook:'Webhook',rollback:'回滚'};
-  const pageNumber = workspaceText('span','第 1 页','work-note');
-  function pageButton(label, pageIndex) {
-    const button = workspaceText('button',label);
-    button.type = 'button';
-    button.addEventListener('click',() => void load(pageIndex()));
-    return button;
-  }
-  const refresh = pageButton('刷新记录',() => 0);
-  const previous = pageButton('上一页',() => index-1);
-  const next = pageButton('下一页',() => index+1);
-  const footer = workspaceText('footer','','settings-table-footer');
-  footer.append(status,managementActions(refresh,previous,pageNumber,next));
-  panel.append(scope,rows,footer);
 
-  function updateButtons() {
-    refresh.disabled = pending;
-    previous.disabled = pending || index === 0;
-    next.disabled = pending || !nextCursor;
-    pageNumber.textContent = '第 ' + (index+1) + ' 页';
-  }
-
-  async function load(pageIndex) {
-    if (pending || pageIndex < 0 || pageIndex > index && !nextCursor) return;
+  async function load(cursor = current.cursor,history = current.history) {
+    if (pending) return;
     pending = true;
-    updateButtons();
+    refresh.disabled = true;
+    pager.update({...controls,busy:true});
     status.textContent = '正在读取部署记录…';
     try {
-      const cursor = pageIndex > index ? nextCursor : cursors[pageIndex];
-      const query = new URLSearchParams({limit:'20',...(cursor && {after:cursor})});
-      const page = await request(endpoint + (endpoint.includes('?') ? '&' : '?') + query,undefined,undefined,AbortSignal.timeout(10000));
-      if (!panel.isConnected) return;
-      cursors = pageIndex === 0 ? [''] : cursors.slice(0,pageIndex+1);
-      cursors[pageIndex] = cursor;
-      index = pageIndex;
-      nextCursor = page.next || '';
-      scope.hidden = !page.project || !page.target;
-      if (!scope.hidden) scope.textContent = page.project + ' / ' + page.target;
-      const data = (page.items || []).map(item => [
-        openDetails ? managementButton(item.id,() => openDetails(item.id,page),false,status) : settingsTableEntry(item.id,[item.node && workspaceNodeName(item.node),item.container].filter(Boolean).join(' / ')),
-        settingsTableEntry(item.release || item.image || '—',item.digest || ''),
-        sources[item.source] || '—',
-        runStatus(item),
-        item.created_at?.startsWith('0001-') ? '—' : dateTime(item.created_at)
-      ]);
+      const result = await readTablePage(cursor,history,after => {
+        const query = new URLSearchParams({limit:'20',...(after && {after})});
+        return request(endpoint + (endpoint.includes('?') ? '&' : '?') + query,undefined,undefined,AbortSignal.timeout(10000));
+      },() => panel.isConnected);
+      if (!result) return;
+      const {page} = result;
+      current = result;
+      controls = tablePageControls(result,load);
+      scope.textContent = page.project && page.target ? page.project + ' / ' + page.target : title;
+      const data = (page.items || []).map(item => {
+        const id = openDetails ? managementButton(item.id,() => openDetails(item.id,page),false,status) :
+          settingsTableEntry(item.id,[item.node && workspaceNodeName(item.node),item.container].filter(Boolean).join(' / '));
+        if (openDetails) id.classList.add('record-link');
+        return [id,settingsTableEntry(item.release || item.image || '—',item.digest || ''),sources[item.source] || '—',
+          runStatus(item),item.created_at?.startsWith('0001-') ? '—' : dateTime(item.created_at)];
+      });
       rows.replaceChildren(data.length ? resourceTable(['记录 ID','版本 / 镜像','来源','结果','创建时间'],data,true) : managementText('暂无部署记录。'));
       status.textContent = '';
     } catch (error) {
       if (panel.isConnected) status.textContent = '读取部署记录失败：' + error.message;
     } finally {
       pending = false;
-      updateButtons();
+      refresh.disabled = false;
+      pager.update(controls);
     }
   }
 
-  updateButtons();
-  queueMicrotask(() => { if (panel.isConnected) void load(0); });
+  queueMicrotask(() => { if (panel.isConnected) void load(); });
   return panel;
 }
 

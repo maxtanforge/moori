@@ -38,11 +38,11 @@ moori agent-health -agent host-01
 
 ## 通知
 
-平台管理员在「系统设置 → 告警通知」管理告警阈值与通知目标，保存后无需重启主服务即可生效（评估循环每个周期重新读取策略）。默认 CPU 与内存阈值为 90%、持续 2 分钟，恢复阈值比触发阈值低 5 个百分点。
+平台管理员可在「系统设置 → 告警通知」调整 CPU、内存阈值和持续时间，或管理通知目标。主服务在下一个评估周期读取保存的策略。
 
 通知目标为 HTTP(S) Webhook 地址，最多 10 个，投递时不允许携带凭据或片段。每个告警触发和恢复事件会向配置的目标 JSON POST `id`、`agent`、`generation`、`code`、`state` 和 `at`。触发和恢复分别使用 `fired` 与 `recovered`。同一事件共用相同的 `Idempotency-Key`；触发和恢复在各接收端各自按顺序投递，失败只重试该接收端。非 2xx 响应和请求失败最多尝试 8 次，超过 24 小时停止投递。只为存在通知目标期间发生的变化排队，发送前会跳过失效的节点代次和已移除的目标。告警历史始终记录，审计页记录策略与目标的变更。
 
-环境变量仅作为升级前的初始值：`MOORI_ALERT_WEBHOOK` 会在通知目标为空时导入一次（之后以控制台为准，删除环境变量即可），`MOORI_ALERT_CPU_PERCENT`、`MOORI_ALERT_MEMORY_PERCENT`、`MOORI_ALERT_SUSTAINED_FOR` 在控制台未自定义时作为默认阈值生效，例如 `95`、`92`、`3m`。主服务启用监控时会先校验告警配置，再启动 local 执行器。
+启用监控后，主服务启动时若发现通知目标为空，会从 `MOORI_ALERT_WEBHOOK` 导入地址。希望永久清空通知目标时，也要移除该环境变量，以免下次启动重新导入。`MOORI_ALERT_CPU_PERCENT`、`MOORI_ALERT_MEMORY_PERCENT`、`MOORI_ALERT_SUSTAINED_FOR` 提供控制台尚未自定义的默认阈值，例如 `95`、`92`、`3m`。
 
 ## 最新资源快照与采集开关
 

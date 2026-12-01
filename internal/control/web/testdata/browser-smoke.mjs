@@ -71,6 +71,36 @@ try {
     }
     throw new Error('timed out: ' + expression);
   };
+  async function checkFirstColumn(selector) {
+    const result = await evaluate(`(() => {
+      const cells = [...document.querySelectorAll(${JSON.stringify(selector)})].filter(el => el.getClientRects().length);
+      const probe = document.createElement('span');
+      document.body.append(probe);
+      function color(token) {
+        probe.style.color = 'var(--' + token + ')';
+        return getComputedStyle(probe).color;
+      }
+      try {
+        for (const cell of cells) {
+          const style = getComputedStyle(cell);
+          if (cell.matches('td,th') && (style.color !== color('ink') || style.backgroundColor !== 'rgba(0, 0, 0, 0)')) {
+            return 'unexpected data cell color in ' + cell.tagName;
+          }
+          for (const link of cell.querySelectorAll('a.workspace-link,button.record-link')) {
+            const tone = link.matches(':hover,:focus-visible') ? 'accent-hover' : 'accent';
+            if (getComputedStyle(link).color !== color(tone)) return 'unexpected link color in ' + link.className;
+          }
+          for (const detail of cell.querySelectorAll('.settings-entry-detail')) {
+            if (getComputedStyle(detail).color !== color('muted')) return 'unexpected secondary text color';
+          }
+        }
+        return cells.length ? 'ok' : 'no visible rows';
+      } finally {
+        probe.remove();
+      }
+    })()`);
+    assert.equal(result,'ok',selector + ': ' + result);
+  }
   async function checkDocumentScroll(selector) {
     const control = 'document.querySelector(' + JSON.stringify(selector) + ')';
     const key = await evaluate(control + ".tagName === 'TEXTAREA' ? 'value' : 'textContent'");
@@ -257,6 +287,7 @@ try {
       }
     };
     await checkNodeColumns();
+    await checkFirstColumn('#node-list .environment-name');
     await screenshot('environment-directory');
     await checkOpenSelect('#node-contact-filter','select-node-status');
     await evaluate(`const contactFilter = document.getElementById('node-contact-filter');
@@ -309,6 +340,7 @@ try {
         return [statuses.at(-1),nodeSnapshot.read_failed === true];
       } finally { window.fetch = original; }
     })()`), [304,false], 'resource polling revalidates the current authorized inventory');
+    assert.ok(await evaluate("!document.getElementById('overview-protocol').hidden && document.querySelector('#overview-protocol > #node-capabilities') && !document.querySelector('#node-context #node-capabilities')"),'protocol details belong to the overview');
     await screenshot('node-overview');
     await checkOpenSelect('#resource-node','select-sidebar-node');
     assert.equal(await evaluate("document.getElementById('node-heading').textContent"), '本机 Docker');
@@ -383,25 +415,54 @@ try {
         if (!path.startsWith('/api/v1/nodes/%40local/container-deployment-runs/edge-proxy?')) return deploymentHistoryFetch(path,options);
         const query = new URL(path,location.origin).searchParams;
         deploymentHistoryCalls.push(Object.fromEntries(query));
+        if (window.removedRun && query.has('after')) return Promise.resolve(Response.json({items:[],total_pages:1}));
+        if (window.removedRun) return Promise.resolve(Response.json({items:[{id:'latest-run',source:'webhook'}],total_pages:1}));
         return Promise.resolve(Response.json(query.has('after') ?
-          {items:[{id:'old-run',image:'nginx:old',source:'manual',state:'succeeded',created_at:'2026-01-01T10:00:00Z'}]} :
-          {items:[{id:'latest-run',image:'nginx:new',source:'webhook',state:'succeeded',created_at:'2026-01-01T11:00:00Z'}],next:'cursor-2'}));
+          {total_pages:2,items:[{id:'old-run',image:'nginx:old',source:'manual',state:'succeeded',created_at:'2026-01-01T10:00:00Z'}]} :
+          {total_pages:2,items:[{id:'latest-run',image:'nginx:new',source:'webhook',state:'succeeded',created_at:'2026-01-01T11:00:00Z'}],next:'cursor-2'}));
       };
       [...document.querySelectorAll('#resource-view .container-name-link, #resource-view tbody a')].find(link=>link.textContent.trim()==='edge-proxy').click();
     `);
     await until("document.querySelector('#resource-view a[href$=\"/deployments\"]')");
     await evaluate("document.querySelector('#resource-view a[href$=\"/deployments\"]').click()");
     await until("document.querySelector('.deployment-runs')?.textContent.includes('latest-run')");
+    assert.equal(await evaluate("document.querySelector('.deployment-runs .table-page-count').textContent"),'第 1 页 / 共 2 页');
+    for (const width of [390,1600,1440]) {
+      await send('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width === 390},sessionId);
+      assert.ok(await evaluate(`(() => {
+        const view = document.getElementById('maintenance-page').getBoundingClientRect();
+        const panel = document.querySelector('.deployment-runs');
+        const box = panel.getBoundingClientRect();
+        const footer = panel.querySelector('.table-pagination');
+        const count = footer.firstElementChild.getBoundingClientRect();
+        const actions = footer.lastElementChild.getBoundingClientRect();
+        const first = panel.querySelector('tbody th');
+        return Math.abs(box.width-view.width) <= 2 && count.right <= actions.left &&
+          Math.abs(count.top + count.height/2 - actions.top - actions.height/2) < 2 &&
+          box.right-actions.right < 24 && count.left-box.left < 24 &&
+          getComputedStyle(first).color === getComputedStyle(first.closest('table')).color &&
+          getComputedStyle(first).backgroundColor === 'rgba(0, 0, 0, 0)';
+      })()`),'full-width table, neutral ID and aligned pagination at '+width);
+    }
+    await checkFirstColumn('.deployment-runs tbody tr > :first-child');
     await screenshot('container-deployment-history');
     assert.match(await evaluate("document.querySelector('.deployment-runs').textContent"),/Webhook/);
     assert.equal(await evaluate("[...document.querySelectorAll('.deployment-runs button')].find(b=>b.textContent==='上一页').disabled"),true);
     await evaluate("[...document.querySelectorAll('.deployment-runs button')].find(b=>b.textContent==='下一页').click()");
     await until("document.querySelector('.deployment-runs').textContent.includes('old-run')");
+    assert.equal(await evaluate("document.querySelector('.deployment-runs .table-page-count').textContent"),'第 2 页 / 共 2 页');
+    await evaluate("[...document.querySelectorAll('.deployment-runs button')].find(b=>b.textContent==='刷新记录').click()");
+    await until("deploymentHistoryCalls.length === 3 && !document.querySelector('.deployment-runs .table-pagination button').disabled");
     assert.equal(await evaluate("deploymentHistoryCalls.at(-1).after"),'cursor-2');
     assert.equal(await evaluate("deploymentHistoryCalls[0].limit"),'20');
     assert.equal(await evaluate("[...document.querySelectorAll('.deployment-runs button')].find(b=>b.textContent==='下一页').disabled"),true);
     await evaluate("[...document.querySelectorAll('.deployment-runs button')].find(b=>b.textContent==='上一页').click()");
     await until("document.querySelector('.deployment-runs').textContent.includes('latest-run')");
+    await evaluate("[...document.querySelectorAll('.deployment-runs button')].find(b=>b.textContent==='下一页').click()");
+    await until("document.querySelector('.deployment-runs').textContent.includes('old-run')");
+    await evaluate("window.removedRun = true; [...document.querySelectorAll('.deployment-runs button')].find(b=>b.textContent==='刷新记录').click()");
+    await until("document.querySelector('.deployment-runs .table-page-count').textContent === '第 1 页 / 共 1 页' && document.querySelector('.deployment-runs').textContent.includes('latest-run')");
+    assert.ok(await evaluate("[...document.querySelectorAll('.deployment-runs .table-pagination button')].every(b=>b.disabled)"));
     await evaluate("document.getElementById('maintenance-back').click()");
     await until("!document.getElementById('maintenance-page').getClientRects().length");
     await evaluate("window.fetch = deploymentHistoryFetch; document.querySelector('#node-resource-nav a[data-category=containers]').click()");
@@ -627,6 +688,8 @@ try {
     assert.equal(await evaluate("document.querySelector('.container-list tbody tr:first-child .container-ports').textContent"),'—');
     assert.equal(await evaluate("document.querySelector('.container-list tbody time')?.dateTime"),new Date(1730457600*1000).toISOString());
     assert.equal(await evaluate("document.querySelector('.container-list tbody tr:has(a[title=\"edge-proxy\"]) td:nth-child(9)')?.textContent"),'—','older Agent snapshots show an unknown creation time');
+    assert.equal(await evaluate("document.getElementById('overview-protocol').hidden"),true,'resource lists omit node protocol details');
+    await checkFirstColumn('.container-list tbody tr > :nth-child(-n+2)');
     await screenshot('containers');
     for (const width of [1920,1440,1024,768,720,390]) {
       const height = width === 720 ? 450 : 900;
@@ -947,6 +1010,7 @@ try {
       document.querySelector('#node-resource-nav a[data-category=volumes]').click();
     `);
     await until("!document.getElementById('create-volume').hidden");
+    await checkFirstColumn('[data-inventory=volumes] tbody tr > :first-child');
     await screenshot('volumes');
     for (const width of [390,1440]) {
       await send('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width === 390},sessionId);
@@ -961,6 +1025,7 @@ try {
       await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9},sessionId);
       await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Tab',code:'Tab',windowsVirtualKeyCode:9},sessionId);
       assert.ok(await evaluate("document.activeElement.matches('[data-list-key=\"test-data\"]:focus-visible')"));
+      await checkFirstColumn('[data-inventory=volumes] tbody tr > :first-child');
       const linkFocus = await evaluate("(() => { const link = document.activeElement; const style = getComputedStyle(link); return [style.outlineStyle,style.textDecorationLine,getComputedStyle(link.closest('tr')).backgroundColor]; })()");
       assert.deepEqual(linkFocus.slice(0,2),['none','none'],'plain resource name at width ' + width);
       assert.notEqual(linkFocus[2],'rgba(0, 0, 0, 0)','keyboard focus highlights the resource row');
@@ -1016,6 +1081,7 @@ try {
     })()`);
     assert.deepEqual(versionedImageLink,['registry.example:5000/maxtan/spic-nav:0.1.3','sha256:'+'4'.repeat(64),'镜像声明版本 0.1.3，本地未打标签']);
     assert.equal(await evaluate("document.querySelector('[data-inventory=images] tbody time')?.dateTime"),new Date(1730284800*1000).toISOString());
+    await checkFirstColumn('[data-inventory=images] tbody tr > :first-child');
     await screenshot('images');
     await evaluate("document.getElementById('pull-image').click()");
     assert.equal(await evaluate("document.querySelector('#management-content input[name=image]').required"), true);
@@ -2069,7 +2135,7 @@ try {
           return Promise.resolve(Response.json({items:[{
             id:(after ? 'b' : 'a').repeat(32),action:'compose.remove',target:after ? 'older-stack' : 'test-stack',
             created_at:'2026-01-01T00:00:00Z',state:'failed'
-          }],next:after ? '' : '123.1'}));
+          }],total_pages:2,next:after ? '' : '123.1'}));
         }
         if (path.startsWith(endpoint + '?id=')) return Promise.resolve(Response.json([{
           id:'a'.repeat(32),action:'compose.remove',target:'test-stack',created_at:'2026-01-01T00:00:00Z',
@@ -2080,10 +2146,11 @@ try {
       document.querySelector('#node-resource-nav a[data-category=operations]').click();
     `);
     await until("document.getElementById('resource-view').textContent.includes('test-stack')");
+    await checkFirstColumn('.operation-history tbody tr > :first-child');
     await screenshot('operations');
     await evaluate("document.querySelector('.operation-history-footer button:last-child').click()");
     await until("document.getElementById('resource-view').textContent.includes('older-stack')");
-    assert.match(await evaluate("document.querySelector('.operation-history-footer').textContent"),/第 2 页/);
+    assert.match(await evaluate("document.querySelector('.operation-history-footer').textContent"),/第 2 页 \/ 共 2 页/);
     assert.equal(await evaluate("document.querySelector('.operation-history-footer button:last-child').disabled"),true);
     await evaluate("document.querySelector('#resource-view td a').click()");
     await until("document.querySelector('.operation-history-detail h3')");
@@ -2179,7 +2246,8 @@ try {
     await until(`document.getElementById('settings-list').textContent.includes('测试仓库') && !document.getElementById('management-dialog').open`);
     assert.equal(await evaluate("document.querySelector('#settings-list tbody th[scope=row] .settings-entry-detail').textContent"), 'registry.example.test');
     assert.equal(await evaluate("document.querySelector('#settings-list tbody .status-pill').textContent"), '已启用');
-    assert.equal(await evaluate("document.querySelector('#settings-list .settings-table-footer').textContent"), '已显示 1 条');
+    assert.equal(await evaluate("document.querySelector('#settings-list .table-page-count').textContent"), '第 1 页 / 共 1 页');
+    await checkFirstColumn('#settings-list tbody tr > :first-child');
     await screenshot('settings-registries');
     await evaluate(`document.querySelector('#settings-list tbody button').click();
       [...document.querySelectorAll('#management-content button')].find(b=>b.textContent==='验证或拉取').click()`);
@@ -2226,8 +2294,11 @@ try {
     await evaluate(`document.getElementById('settings-list').querySelector('button').click(); var t=document.querySelector('#settings-list form'); t.elements.name.value='基础模板'; t.elements.compose.value='services: {web: {image: "busybox@sha256:'+ 'a'.repeat(64) + '"}}'; t.requestSubmit()`);
     await until(`!document.getElementById('management-dialog').open && document.getElementById('settings-list').textContent.includes('基础模板')`);
     assert.equal(await evaluate("document.querySelector('#settings-list .settings-number').textContent"), '1');
+    await checkFirstColumn('#settings-list tbody tr > :first-child');
     await screenshot('settings-templates');
-    await evaluate(`document.querySelector('#settings-list tbody button').click(); [...document.querySelectorAll('#management-content button')].find(b=>b.textContent==='部署此版本').click()`);
+    await evaluate("document.querySelector('#settings-list tbody button').click()");
+    await checkFirstColumn('#management-content tbody tr > :first-child');
+    await evaluate("[...document.querySelectorAll('#management-content button')].find(b=>b.textContent==='部署此版本').click()");
     const templateReady = "document.querySelector('#settings-list form [name=target]')?.value==='my-production' && document.getElementById('settings-list').textContent.includes('目标节点：本机 Docker')";
     await until(templateReady);
     assert.equal(await evaluate("location.pathname.endsWith('/versions/1/deploy') && !document.getElementById('management-dialog').open"),true);
@@ -2254,6 +2325,7 @@ try {
     await until("location.pathname === '/settings/users' && document.querySelector('#settings-list tbody')?.textContent.includes('renamed')");
     assert.equal(await evaluate("document.querySelector('#settings-tabs [aria-current=page]').textContent"), '用户管理');
     assert.equal(await evaluate("document.getElementById('notice').textContent"),'');
+    await checkFirstColumn('#settings-list tbody tr > :first-child');
     await screenshot('settings-users');
     await evaluate("[...document.querySelectorAll('#settings-list button')].find(b=>b.textContent==='新建用户').click()");
     await evaluate(`var u=document.querySelector('#settings-list form'); u.elements.username.value='test-operator'; u.elements.password.value='initial operator password'; u.elements.confirmation.value='initial operator password'; u.requestSubmit()`);
@@ -2311,6 +2383,7 @@ try {
     await evaluate(`[...document.querySelectorAll('#settings-list button')].find(b=>b.textContent==='返回 Webhook 列表').click()`);
     await until("document.querySelector('#settings-list tbody')?.textContent.includes('edge-proxy')");
     assert.equal(await evaluate("document.getElementById('webhook-token')"), null);
+    await checkFirstColumn('#settings-list tbody tr > :first-child');
     await screenshot('settings-webhooks');
     assert.match(await evaluate("document.querySelector('#settings-list tbody').textContent"), /测试仓库/);
     await evaluate(`document.querySelector('#settings-list tbody button').click(); [...document.querySelectorAll('#webhook-revoke-confirmation button')].find(b=>b.textContent==='确认撤销').click()`);
@@ -2318,6 +2391,7 @@ try {
     await evaluate(`document.querySelector('#settings-tabs a[href="/settings/audit"]').click()`);
     await until("document.querySelector('#settings-list tbody')?.textContent.includes('吊销容器更新 Webhook')");
     assert.match(await evaluate("document.querySelector('#settings-list tbody tr').textContent"), /吊销容器更新 Webhook.*renamed/);
+    await checkFirstColumn('#settings-list tbody tr > :first-child');
     await screenshot('settings-audit');
     assert.equal((await evaluate("document.querySelector('#settings-list tbody').textContent")).includes(hookToken), false);
     await evaluate(`history.pushState(null, '', '/node/%40local/containers/' + 'c'.repeat(64)); dispatchEvent(new PopStateEvent('popstate'))`);
@@ -2420,6 +2494,7 @@ try {
       assert.equal(layout.sameBodyStyle,true,`row header matches other body cells at ${width}px`);
       assert.ok(layout.headingGap>=12 && layout.tableGap>=8,`deployment section spacing at ${width}px: ${JSON.stringify(layout)}`);
       assert.equal(layout.fits,true,`deployment detail fits viewport at ${width}px`);
+      await checkFirstColumn('#settings-list tbody tr > :first-child');
       await screenshot('ci-environment-'+width);
     }
     await evaluate("[...document.querySelectorAll('#settings-list button')].find(b=>b.textContent==='编辑部署环境').click()");

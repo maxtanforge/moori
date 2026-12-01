@@ -32,7 +32,7 @@ func TestCatalogPaginationAndTargetReleaseIsolation(t *testing.T) {
 	}
 	projects, err := s.ListHumanProjects(ctx, token, "")
 	must(err)
-	if len(projects.Items) != 50 || projects.Next != "project-49" || projects.Items[0].Role != "platform_admin" {
+	if projects.TotalPages != 2 || len(projects.Items) != 50 || projects.Next != "project-49" || projects.Items[0].Role != "platform_admin" {
 		t.Fatalf("first page: %+v", projects)
 	}
 	projects, err = s.ListHumanProjects(ctx, token, projects.Next)
@@ -42,12 +42,12 @@ func TestCatalogPaginationAndTargetReleaseIsolation(t *testing.T) {
 	}
 	page, err := s.ListHumanCatalog(ctx, token, "project-00", "targets", "", "")
 	must(err)
-	if len(page.Items) != 50 || page.Next != "extra-49" {
+	if page.TotalPages != 2 || len(page.Items) != 50 || page.Next != "extra-49" {
 		t.Fatalf("targets first page: %+v", page)
 	}
 	page, err = s.ListHumanCatalog(ctx, token, "project-00", "targets", "", page.Next)
 	must(err)
-	if len(page.Items) != 2 || page.Next != "" {
+	if page.TotalPages != 2 || len(page.Items) != 2 || page.Next != "" {
 		t.Fatalf("targets last page: %+v", page)
 	}
 	const compose = "services: {web: {image: 'nginx@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}}"

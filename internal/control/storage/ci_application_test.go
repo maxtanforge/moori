@@ -87,14 +87,14 @@ func TestComposeCIEnvironmentPublicationAndHistory(t *testing.T) {
 		}
 	}
 	page, err := s.PageCIPipelineRuns(ctx, admin, p.Target, "", 2)
-	if err != nil || len(page.Items) != 2 || page.Items[0].ID != "a-third" || page.Items[1].ID != "z-second" || page.Next == "" {
+	if err != nil || page.TotalPages != 2 || len(page.Items) != 2 || page.Items[0].ID != "a-third" || page.Items[1].ID != "z-second" || page.Next == "" {
 		t.Fatalf("first Compose page: %+v, %v", page, err)
 	}
 	if _, err = s.AdmitPublishedRelease(ctx, token, Admission{ID: "new", Project: p.Project, Target: p.Target, Release: p.ID, Key: "new"}); err != nil {
 		t.Fatal(err)
 	}
 	page, err = s.PageCIPipelineRuns(ctx, admin, p.Target, page.Next, 2)
-	if err != nil || len(page.Items) != 1 || page.Items[0].ID != "deploy-1" || page.Next != "" {
+	if err != nil || page.TotalPages != 2 || len(page.Items) != 1 || page.Items[0].ID != "deploy-1" || page.Next != "" {
 		t.Fatalf("second Compose page: %+v, %v", page, err)
 	}
 	scoped, err := s.PageManagedComposeDeploymentRuns(ctx, admin, LocalExecutorID, release.ComposeProjectName(p.Target), "", 2)
@@ -166,12 +166,12 @@ func TestContainerDeploymentHistorySourcesAndPaging(t *testing.T) {
 	exec("UPDATE node_operations SET result=NULL WHERE id=?", manual)
 	first, err := s.PageContainerDeploymentRuns(ctx, admin, LocalExecutorID, 1, "web", "", "", 2)
 	must(err)
-	if len(first.Items) != 2 || first.Next == "" || first.Items[0].Source != "webhook" || first.Items[1].Source != "ci" {
+	if first.TotalPages != 2 || len(first.Items) != 2 || first.Next == "" || first.Items[0].Source != "webhook" || first.Items[1].Source != "ci" {
 		t.Fatalf("first page: %+v", first)
 	}
 	second, err := s.PageContainerDeploymentRuns(ctx, admin, LocalExecutorID, 1, "web", "", first.Next, 2)
 	must(err)
-	if len(second.Items) != 1 || second.Next != "" || second.Items[0].Source != "manual" || second.Items[0].Image != "nginx:manual" {
+	if second.TotalPages != 2 || len(second.Items) != 1 || second.Next != "" || second.Items[0].Source != "manual" || second.Items[0].Image != "nginx:manual" {
 		t.Fatalf("second page after container replacement and result pruning: %+v", second)
 	}
 	// The instance view isolates the exact container ID: only the operation
@@ -179,12 +179,12 @@ func TestContainerDeploymentHistorySourcesAndPaging(t *testing.T) {
 	// operations without a recorded result container stay in the name view.
 	instancePage, err := s.PageContainerDeploymentRuns(ctx, admin, LocalExecutorID, 1, "web", instance, "", 20)
 	must(err)
-	if len(instancePage.Items) != 1 || instancePage.Items[0].ID != ci || instancePage.Next != "" {
+	if instancePage.TotalPages != 1 || len(instancePage.Items) != 1 || instancePage.Items[0].ID != ci || instancePage.Next != "" {
 		t.Fatalf("instance page: %+v", instancePage)
 	}
 	unknown, err := s.PageContainerDeploymentRuns(ctx, admin, LocalExecutorID, 1, "web", strings.Repeat("9", 64), "", 20)
 	must(err)
-	if len(unknown.Items) != 0 {
+	if unknown.TotalPages != 0 || len(unknown.Items) != 0 {
 		t.Fatalf("unknown instance returned rows: %+v", unknown)
 	}
 }

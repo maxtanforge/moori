@@ -60,7 +60,7 @@ func TestCITargetDeleteDoesNotDeleteOrReauthorizeToken(t *testing.T) {
 	}
 	hooks, err := s.ListContainerWebhooks(ctx, admin, "")
 	must(err)
-	if len(hooks.Items) != 1 || hooks.Items[0].ID != hook.ID {
+	if hooks.TotalPages != 1 || len(hooks.Items) != 1 || hooks.Items[0].ID != hook.ID {
 		t.Fatal(hooks)
 	}
 	fresh, err := s.CreateCIPipelineTarget(ctx, admin, old)
@@ -86,8 +86,18 @@ func TestCITargetDeleteDoesNotDeleteOrReauthorizeToken(t *testing.T) {
 	must(queue(other, "still-authorized"))
 	tokens, err := s.PageCIPipelineTokens(ctx, admin, "", "")
 	must(err)
-	if len(tokens.Items) != 1 || tokens.Items[0].Revoked || len(tokens.Items[0].Grants) != 1 || tokens.Items[0].Grants[0].Target != other.Target {
+	if tokens.TotalPages != 1 || len(tokens.Items) != 1 || tokens.Items[0].Revoked || len(tokens.Items[0].Grants) != 1 || tokens.Items[0].Grants[0].Target != other.Target {
 		t.Fatal(tokens)
+	}
+	for _, tc := range []struct {
+		target string
+		want   int
+	}{{other.Target, 1}, {fresh.Target, 0}} {
+		page, err := s.PageCIPipelineTokens(ctx, admin, tc.target, "pipeline")
+		must(err)
+		if page.TotalPages != tc.want || len(page.Items) != 0 {
+			t.Fatalf("token total for %s past final cursor: %+v", tc.target, page)
+		}
 	}
 }
 
@@ -162,7 +172,7 @@ func TestCLIContainerAssignmentAndDriftRepair(t *testing.T) {
 	must(err)
 	hooks, err := s.ListContainerWebhooks(ctx, admin, "")
 	must(err)
-	if len(hooks.Items) != 0 {
+	if hooks.TotalPages != 0 || len(hooks.Items) != 0 {
 		t.Fatal(hooks)
 	}
 	must(s.ReassignTarget(ctx, env.Project, env.Target, LocalExecutorID, 1))

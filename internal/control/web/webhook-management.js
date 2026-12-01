@@ -1,4 +1,4 @@
-import {managementActions,workspaceText,field,option,row} from './ui-components.js';
+import {managementActions,workspaceText,field,option,row,readTablePage,tablePageControls} from './ui-components.js';
 import {webhookSettingsPath,webhookCreatePath,currentSettingsPath,settingsRevision,managementButton,settingsTableEntry,showSettingsList,settingsCreateButton,managementText,managedForm,registriesPath,loadSystemSettings} from './management.js';
 import {workspaceNodeName} from './node-workspace.js';
 import {splitStandaloneImage} from './container-maintenance.js';
@@ -34,10 +34,12 @@ export async function listContainerWebhooks(after = '', history = []) {
   }
   const revision = settingsRevision;
   const load = ++webhookListRequest;
-  const page = await request(containerWebhooksPath + (after ? '?after=' + enc(after) : ''));
-  if (revision !== settingsRevision || load !== webhookListRequest) return;
+  const result = await readTablePage(after,history,cursor => request(containerWebhooksPath + (cursor ? '?after=' + enc(cursor) : '')),
+    () => revision === settingsRevision && load === webhookListRequest);
+  if (!result) return;
+  const {page} = result;
 
-  const reopenList = () => listContainerWebhooks(after,history);
+  const reopenList = () => listContainerWebhooks(result.cursor,result.history);
   const rows = (page.items || []).map(hook => {
     const revoke = managementButton('撤销',() => confirmContainerWebhookRevocation(hook,revoke,reopenList),true);
     revoke.setAttribute('aria-label','撤销 · ' + hook.container + ' · ' + hook.id);
@@ -50,12 +52,7 @@ export async function listContainerWebhooks(after = '', history = []) {
   });
   showSettingsList('Webhook 管理',settingsCreateButton('新建 Webhook',() => goToConsoleView(webhookCreatePath)),
     ['容器','节点','镜像仓库','操作'],rows,'暂无容器发布 Webhook。',
-    history.length && managementButton('上一页',() => listContainerWebhooks(history.at(-1),history.slice(0,-1))),
-    page.next && managementButton('下一页',() => listContainerWebhooks(page.next,[...history,after])));
-  if (!rows.length && history.length) {
-    element('settings-list').append(managementActions(managementButton('上一页',
-      () => listContainerWebhooks(history.at(-1),history.slice(0,-1)))));
-  }
+    tablePageControls(result,listContainerWebhooks));
 }
 
 function confirmContainerWebhookRevocation(hook, trigger, reopenList) {

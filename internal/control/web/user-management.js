@@ -1,4 +1,4 @@
-import {workspaceText,statusPill,field} from './ui-components.js';
+import {workspaceText,statusPill,field,readTablePage,tablePageControls} from './ui-components.js';
 import {settingsRevision,currentSettingsPath,userSettingsPath,settingsCreateButton,settingsSaved,managementButton,showSettingsList,managementText,managedForm,loadSystemSettings} from './management.js';
 import {request,enc,element,show} from './api.js';
 import {action,goToConsoleView} from './app.js';
@@ -10,9 +10,11 @@ export async function listUsers(after = '', history = []) {
   const revision = settingsRevision;
   if (currentSettingsPath !== userSettingsPath) return;
   const load = ++usersRequest;
-  const page = await request(usersPath + (after ? '?after=' + enc(after) : ''));
-  if (revision !== settingsRevision || load !== usersRequest) return;
-  const reopenList = () => listUsers(after,history);
+  const result = await readTablePage(after,history,cursor => request(usersPath + (cursor ? '?after=' + enc(cursor) : '')),
+    () => revision === settingsRevision && load === usersRequest);
+  if (!result) return;
+  const {page} = result;
+  const reopenList = () => listUsers(result.cursor,result.history);
   const create = settingsCreateButton('新建用户',() => editUserAccount(null,() => listUsers()));
   const rows = (page.items || []).map(user => {
     const self = user.username === element('workspace-username').textContent;
@@ -31,8 +33,7 @@ export async function listUsers(after = '', history = []) {
     return [identity,role,status,action];
   });
   showSettingsList('用户管理',create,['用户名','平台角色','登录状态','操作'],rows,'暂无用户。',
-    history.length && managementButton('上一页',() => listUsers(history.at(-1),history.slice(0,-1))),
-    page.next && managementButton('下一页',() => listUsers(page.next,[...history,after])));
+    tablePageControls(result,listUsers));
 }
 
 function editUserAccount(user, reopenList) {

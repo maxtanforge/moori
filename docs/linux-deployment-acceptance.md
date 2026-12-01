@@ -5,9 +5,9 @@
 ## 基础部署
 
 1. 使用 `make build` 构建两个程序。需要验证镜像时，按[发布指南](release.md)构建两个镜像，并用 `docker compose -f deploy/compose.example.yml config` 和 `docker compose -f deploy/compose.agent.example.yml config` 检查部署配置。后一条命令需要先设置 `MOORI_ENDPOINT`。
-2. 按[部署指南](deployment.md)启动主服务，通过主服务 HTTP 地址直连初始化管理员，退出后重新登录。配置可选网关时，同样验证初始化或登录，并确认网关转发 WebSocket Upgrade 和浏览器来源信息。检查 `GET /healthz` 和持久化的 `moori.db`。
+2. 按[部署指南](deployment.md)启动主服务，通过主服务 HTTP 地址直连初始化管理员，退出后重新登录。配置可选网关时，同样验证初始化或登录，并确认网关能转发普通 HTTP 请求及 Agent 的 WebSocket Upgrade。检查 `GET /healthz` 和持久化的 `moori.db`。
 3. 启用 local，无需另起 Agent。创建测试项目和目标，部署只含一个长运行容器且固定镜像摘要的 Compose 版本。确认控制台显示 `succeeded`，并与本机 `docker compose ls` 和容器状态核对。
-4. 通过控制台或 CLI 签发远程 Agent 凭证，验证远程节点能通过主服务的 WS 地址主动连接并使用 `agent.db` 持久化。使用 Traefik 的环境可再验证 WSS 入口。创建远程部署目标，重复同一部署验证。重启主服务和 Agent，确认已有容器、镜像、网络和卷仍可发现，Docker 和主机信息会重新采集。
+4. 通过控制台或 CLI 签发远程 Agent 凭证，验证远程节点能通过主服务的 WS 地址主动连接并使用 `agent.db` 持久化。配置了加密入口的环境可同时验证 WSS 连接。创建远程部署目标，重复同一部署验证。重启主服务和 Agent，确认已有容器、镜像、网络和卷仍可发现，Docker 和主机信息会重新采集。
 5. 使用[目标范围内的 CI 凭证](integrations.md)，对同一目标使用同一个 `Idempotency-Key` 提交两次。两次返回同一个部署 ID，Docker 上只运行预期的 Compose 项目。核对请求提交后直接入队，并验证摘要不匹配和越权请求被拒绝。
 6. 发布第二个版本，然后[回滚](deployment-maintenance.md#回滚部署)至第一个成功版本。记录 `rollback_of`，核对实际镜像摘要和命名卷数据。
 
@@ -15,7 +15,7 @@
 
 | 操作 | 核对结果 |
 | --- | --- |
-| [共享 Registry](docker-management.md#registry) | 在系统设置登记一次私有仓库，分别从本机和远程 Agent 验证与拉取。验证、拉取和部署均由对应节点完成。通过实际网关验证远程凭证发放，再核对轮换及停用后的行为。 |
+| [共享 Registry](docker-management.md#registry) | 在系统设置登记一次私有仓库，分别从本机和远程 Agent 验证与拉取。验证、拉取和部署均由对应节点完成。通过已配对的 Agent 验证远程凭证发放，再核对轮换及停用后的行为。 |
 | [Compose 模板](docker-management.md#compose-模板) | 保存模板并增加版本，为两个节点选择各自测试卷和自建 Bridge 网络。核对预览、部署状态和 Docker 实际挂载。在绑定外部资源的部署等待派发时尝试改绑目标，确认原选择仍受到保护。用不符合驱动要求的资源确认部署会在执行节点拒绝。 |
 | [Compose 同机切换](docker-management.md#compose-模板) | 在单文件项目里使用没有显式 `name` 的外部卷和网络，以及已发布的固定端口。核对评估页名称、端口占用提示和返回源文件；保存后选择原节点的目标，先用临时端口试部署。再模拟正式切换失败，确认保留的旧容器可重启，数据仍可读取。如果服务共用可写卷，安排停机切换。 |
 | [容器、卷和网络](docker-management.md#容器卷和网络) | 查看容器详情和尾部日志，执行重启、创建卷和网络、连接与断开独立容器。核对节点结果、卷引用和 Docker 现场。分别在本机 Docker 和远程 Agent 的运行容器上从列表或详情进入终端，在容器内执行交互命令并调整面板尺寸。退出后核对退出码与开始、结束审计，再用「重新连接」进入。确认非管理员和已停止容器无入口，第 9 个并发会话被拒绝。 |

@@ -23,11 +23,11 @@ func TestManagedHumanUsersPageByUsername(t *testing.T) {
 		}
 	}
 	first, err := s.ListHumanUsers(ctx, admin, "")
-	if err != nil || len(first.Items) != 50 || first.Next != "person-48" {
+	if err != nil || first.TotalPages != 2 || len(first.Items) != 50 || first.Next != "person-48" {
 		t.Fatalf("first page has %d users, cursor %q and error %v", len(first.Items), first.Next, err)
 	}
 	second, err := s.ListHumanUsers(ctx, admin, first.Next)
-	if err != nil || len(second.Items) != 6 || second.Next != "" {
+	if err != nil || second.TotalPages != 2 || len(second.Items) != 6 || second.Next != "" {
 		t.Fatalf("second page has %d users, cursor %q and error %v", len(second.Items), second.Next, err)
 	}
 	expected := make([]string, 0, 56)

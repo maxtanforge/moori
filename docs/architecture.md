@@ -16,11 +16,9 @@ Moori 采用单实例主服务，主服务内置本机 Docker 执行器；管理
 | 通用基础设施 | SQLite、受限日志存储与周期维护 | `internal/platform` |
 | CI 与 Webhook | 接收 Compose 发布及部署请求、独立容器版本更新，以及可选的 Gitea Release 事件 | `internal/control/ci`、`internal/control/integration/gitea` |
 
-主服务提供 HTTP 接口，浏览器和远程 Agent 可分别通过 HTTP 和 WebSocket 直接访问。Agent 主动连接，无需开放节点入站管理端口。浏览器会话、CI token 和 Agent 凭证分别认证，浏览器写请求采用 Go 标准库的跨站保护。主服务按浏览器的 TLS 连接、浏览器 HTTPS 来源及安全会话 Cookie 识别会话。远程 Agent 在 TLS 1.3 通道内使用节点身份和操作授权领取私有 Registry 凭证。配置示例见[控制台网关](deployment.md#控制台网关)。
+浏览器、CI 和远程 Agent 分别使用会话、CI 令牌和节点凭证认证。远程 Agent 主动建立连接，节点无需开放入站管理端口。配对、双向 TLS 和能力协商见 [Agent 通信协议](agent-protocol.md)。
 
-本机执行器和远程 Agent 共用资源采集与 Docker 执行代码。本机通过进程内通道使用保留身份 `@local`，远程 Agent 通过凭证认证的连接上报。开始执行服务时采集，建立或恢复连接后同步，并在运行期间定期刷新。控制台展示各节点当前代次的连接状态与最后一份资源快照。节点页轮询会分别更新连接状态和快照，并标出过期或部分采集失败的数据。资源清单持久化成功后，主服务才向节点确认这份有效快照。资源库暂时不可写时，节点重试最新清单；历史监控单独写入。
-
-节点有三类名称信息。节点 ID 和凭证代次用于连接、授权和调度。显示名是平台管理员可编辑的主服务数据，本机的默认显示名为「本机 Docker」，其他节点默认使用 Agent ID。系统主机名来自节点采集，在节点概览单独展示。显示名变更写入平台审计。
+本机执行器使用保留身份 `@local`。主服务按节点 ID 和凭证代次保存最新 Docker 清单，持久化成功后确认接收。节点定期刷新清单，在暂时写入失败时重报。控制台分别展示连接状态、快照时间及采集错误。管理员可修改节点显示名，调度仍使用节点 ID 和代次。
 
 ## 数据归属
 
@@ -42,7 +40,7 @@ Moori 采用单实例主服务，主服务内置本机 Docker 执行器；管理
 
 ## 部署链路
 
-1. CI 构建并发布镜像，将固定镜像摘要的 Compose 或模板镜像替换信息交给主服务。
+1. CI 构建并发布镜像，将固定镜像摘要的 Compose 或模板镜像替换信息交给主服务。以下链路适用于受管 Compose 部署。
 2. 主服务编译发布内容，接收带幂等键的请求，在事务中固定 Compose 内容、目标配置、密钥版本和快照摘要。含外部资源绑定的模板，以及节点内发起的受管 Compose 维护，还将所选节点的身份与凭证代次绑定到快照。普通发布在派发时读取目标的当前节点绑定。
 3. 通过权限校验的部署请求绑定执行快照并进入队列。
 4. 调度在事务中重新校验权限并占用目标执行槽，向本机执行器或绑定的远程 Agent 派发。
@@ -66,21 +64,11 @@ Moori 采用单实例主服务，主服务内置本机 Docker 执行器；管理
 
 平台管理员可使用节点资源工作区。主服务记录节点变更操作，并在派发时和同节点的部署执行互斥。节点操作结果和浏览器资源快照分别更新。快照负责查看资源，变更仍由节点对照 Docker 实际状态处理。操作异常时按结果状态核对 Docker 现场。详见[部署模型与设计](design.md#节点维护模型)。
 
-## 接入解耦
+## 控制台与构建
 
-构建、推送镜像和定义流水线由 Gitea Actions 或其他 CI 负责。受管 Compose 使用发布和部署 API，也可通过配置文件启用 Gitea Release 适配器。正式发布事件匹配 Moori 已保存的 Compose 版本，沿用目标的部署权限和幂等规则。
+`cmd/moori` 与 `cmd/moori-agent` 分别构建主服务和远程执行程序。控制台位于 `internal/control/web`，Go 将页面、ES 模块和前端依赖嵌入主服务二进制。浏览器通过 HTTP API 操作资源，服务端为控制台深链接返回页面入口。
 
-外部 CI 可使用一枚 `MOORI_TOKEN` 向多个已授权目标提交版本；目标决定派发到本机还是远程 Agent。独立容器默认可走容器部署 API，也保留独立的 Webhook 入口。主服务在同一事务中核对权限、入队和登记幂等键。节点执行更新，CI 通过操作 ID 查询结果。周期拉取 Git 与持续对账由外部系统负责。[版本更新接口](integrations.md#gitea-actions-直接部署独立容器)
-
-## 界面与交付
-
-默认 Makefile 和两个 Dockerfile 构建 `cmd/moori`、`cmd/moori-agent`。当前控制台来自 `internal/control/web` 的 Go 内嵌资源。
-
-控制台源码位于 `internal/control/web`，随主服务编译；页面为无构建步骤的 ES 模块（`app.js` 为入口，`api.js` 提供请求与提示等无状态服务，`ui-components.js` 提供视图构件），第三方库以单文件形式随 `vendor/` 目录内嵌（xterm.js、uPlot），URL 采用 History API 路径路由，服务端对非 API、非资源的 GET 路径回退到控制台页面以支持深链接。Docker 访问和执行代码位于 `internal/node`，供本机执行器和远程 Agent 共用。
-
-控制台行为冒烟测试位于 `internal/control/web/testdata/frontend-smoke`：用 esbuild 打包模块图后在 jsdom 中加载真实页面，覆盖启动、导航、深链接与后退。安装其 npm 依赖（`npm install`）后 `go test` 会自动运行；未安装时该测试跳过，Go 测试保持离线自洽。
-
-全新部署的节点身份、通信边界、能力扩展和恢复契约见 [Agent 通信架构 · 第一版](agent-protocol.md)。
+外部 CI 负责构建和推送镜像，再向 Moori 提交部署。Compose 发布、独立容器发布和 Webhook 的鉴权与请求示例见 [CI 接入](integrations.md)。
 
 ## 当前边界
 

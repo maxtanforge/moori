@@ -21,8 +21,9 @@ type ProjectAuditEvent struct {
 }
 
 type ProjectAuditPage struct {
-	Items []ProjectAuditEvent `json:"items"`
-	Next  int64               `json:"next,omitempty"`
+	TotalPages int                 `json:"total_pages"`
+	Items      []ProjectAuditEvent `json:"items"`
+	Next       int64               `json:"next,omitempty"`
 }
 
 func addProjectAudit(ctx context.Context, tx *sql.Tx, project, action, actor, subject, detail string) error {
@@ -76,12 +77,12 @@ func (s *Store) readProjectAudit(ctx context.Context, token, project string, cur
  OR e.action LIKE 'account.%')`
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT e.id,coalesce(e.action,''),coalesce(e.actor,''),
- coalesce(e.subject,''),coalesce(e.detail,''),coalesce(e.created_at,''),`+names+`
+ coalesce(e.subject,''),coalesce(e.detail,''),coalesce(e.created_at,''),`+names+`, (SELECT (COUNT(*)+?-1)/? FROM project_audit WHERE project=?)
  FROM human_sessions u
  LEFT JOIN project_members m ON m.project=? AND m.user_id=u.user_id
  LEFT JOIN project_audit e ON e.project=? AND `+eventMatch+nameJoin+`
  WHERE u.token_hash=? AND u.expires_ms>? AND `+projectAdminGrant+`
- ORDER BY `+order+` LIMIT ?`, project, project, cursor, hash[:], time.Now().UnixMilli(), auditPageSize+1)
+ ORDER BY `+order+` LIMIT ?`, auditPageSize, auditPageSize, project, project, project, cursor, hash[:], time.Now().UnixMilli(), auditPageSize+1)
 	if err != nil {
 		return ProjectAuditPage{}, err
 	}
@@ -90,7 +91,7 @@ func (s *Store) readProjectAudit(ctx context.Context, token, project string, cur
 	for rows.Next() {
 		var id sql.NullInt64
 		var item ProjectAuditEvent
-		if err := rows.Scan(&id, &item.Action, &item.Actor, &item.Subject, &item.Detail, &item.CreatedAt, &item.ActorName, &item.SubjectName); err != nil {
+		if err := rows.Scan(&id, &item.Action, &item.Actor, &item.Subject, &item.Detail, &item.CreatedAt, &item.ActorName, &item.SubjectName, &page.TotalPages); err != nil {
 			return ProjectAuditPage{}, err
 		}
 		if !id.Valid {

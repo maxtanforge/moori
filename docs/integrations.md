@@ -11,7 +11,7 @@ CI 构建并推送镜像，Moori 接收镜像摘要并在选定节点执行部�
 
 ## 控制台统一接入
 
-在「系统设置 → 流水线接入」按应用管理部署环境，独立容器和 Compose 共用同一入口。已有目标自动归入所属应用，无需重新创建令牌或修改现有 CI。
+在「系统设置 → 流水线接入」按应用管理独立容器和 Compose 部署环境。
 
 应用和部署环境各有独立页面地址。可以刷新当前页，也可将地址分享给其他有权限的管理员。API 中的 `project` 对应应用，`target` 对应部署环境。
 
@@ -40,19 +40,13 @@ Compose 默认读取仓库中的 `compose.yaml`，用 `MOORI_COMPOSE_FILE` 更�
 
 ### Gitea Actions 直接部署 Compose
 
-复制 [Gitea 工作流示例](../deploy/gitea-compose-workflow.example.yml) 到你要部署的应用仓库的 `.gitea/workflows/deploy.yml`。这份文件在 Moori 源码仓库里只是示例，不会触发工作流或升级 Moori 自身。应用仓库的 Git 推送会触发 Runner 调用下方的发布和部署 API，无需创建 Webhook。
+将 [Gitea 工作流示例](../deploy/gitea-compose-workflow.example.yml) 复制到应用仓库的 `.gitea/workflows/deploy.yml`。应用仓库推送代码后，Runner 会调用 Moori 的发布和部署 API。
 
 1. 在 Moori 注册目标并发布 CI 模板。示例模板 ID 为 `web-v1`，允许替换 `web` 服务的镜像；如果模板开放了多个服务，发布请求须提供全部对应镜像。
 2. 在「系统设置 → 流水线接入」打开 Compose 目标并签发令牌，勾选「允许发布镜像版本」。把明文保存到应用仓库的 Actions Secrets `MOORI_TOKEN`。设置 `MOORI_URL`、镜像仓库的 `REGISTRY_USER` 和 `REGISTRY_PASSWORD`，再修改工作流中的镜像路径、模板、服务和目标。Runner 需要 Docker Buildx、curl、jq，并能访问镜像仓库和 Moori；Moori 根据部署镜像的注册表域名和仓库路径匹配共享拉取凭证，所有执行节点共用。
 3. 流水线推送镜像后，读取刚推送的摘要并提交 Moori。终态失败会使流水线失败。示例流水线最多等待十分钟，超时后部署继续由 Moori 调度。
 
-这个示例用于受管 Compose。独立容器可使用[容器部署 API](#gitea-actions-直接部署独立容器)。Moori 不要求 Gitea 提供专用 API。
-
-### 发布和触发方式
-
-把 Compose 定义或独立容器的目标镜像版本随代码保存，在合并或发布后由 Gitea Actions 触发。流水线检出对应提交、推送镜像并拿到摘要，然后发布受管 Compose 版本或调用容器部署 API。Moori 执行后，流水线使用部署 ID 或操作 ID 查询最终结果。回退时可以在 Git 中还原选定版本，再由流水线提交原镜像摘要。
-
-此接入方式由流水线推送变更。周期拉取 Git 和持续对账由外部系统负责。
+### 多目标授权
 
 一条流水线可以用同一个 `MOORI_TOKEN` 发布到多个项目、多台机器。每台机器仍有自己的部署目标，可以是本机 Docker，也可以是远程 Agent。在「流水线令牌」中使用「配置授权」选择各环境及对应权限。工作流按需提交 `project` 和 `target`，也可用矩阵传入 `MOORI_PROJECT`、`MOORI_TARGET`；无需为每个环境创建不同的 Secret。
 
@@ -67,7 +61,9 @@ Compose 默认读取仓库中的 `compose.yaml`，用 `MOORI_COMPOSE_FILE` 更�
 
 构建独立容器镜像时，设置 OCI 标签 `org.opencontainers.image.version` 为发布版本（如 `0.1.1`），并在仓库中发布对应版本标签。节点按请求中的摘要取得镜像，以该镜像 ID 关联本地版本标签，并用完整的 `仓库:版本` 创建容器。切换前会复核候选容器实际使用的镜像 ID。已有同名本地标签指向不同镜像时，操作失败并保留原容器。没有可用版本标签的镜像继续按摘要创建。
 
-镜像仓库改名时，在独立容器的部署环境中选择当前容器、填写新仓库，核对旧仓库、新仓库与容器 ID 后点击「确认迁移并保存」。下一次流水线按新仓库发布，并保留原容器配置。迁移成功后自动清除一次性授权；失败可使用新的运行键重试。如果同名容器已经重建，请重新打开部署环境并确认当前容器。远程节点需要升级到支持仓库迁移的 Agent。已有 Token 沿用该部署环境的授权，流水线脚本继续提交目标仓库的镜像摘要。复用已失败请求的幂等键会返回原操作。
+镜像仓库改名或迁移时，在独立容器的部署环境中选择当前容器、填写新仓库，核对执行节点、容器完整 ID、当前与目标镜像仓库，再点击「确认迁移并保存」。保存后，环境详情会显示待迁移容器 ID。下次 CI 提交新仓库的镜像摘要时才会替换容器，沿用容器配置和现有令牌授权。
+
+成功后一次性迁移授权会清除。失败后先核对节点状态，重试部署时使用新的 `Idempotency-Key`。同名容器已重建时需重新选择并确认当前容器。远程节点的 Agent 须支持仓库迁移。
 
 独立容器发布共用一个 15 分钟期限，涵盖拉取与替换。节点在停止旧容器前读取候选容器的实际健康检查配置，核算停止、首次健康探测和切换时间，并预留 25 秒恢复。启动宽限期内首次探测成功即可切换；候选容器需要通过配置的健康检查才能移除旧容器。
 
@@ -77,7 +73,7 @@ Compose 默认读取仓库中的 `compose.yaml`，用 `MOORI_COMPOSE_FILE` 更�
 moori register-container-target -project team -target production -agent host-01 -generation 2 -container web -repository registry.example/team/app -registry "$MOORI_REGISTRY_ID"
 ```
 
-独立容器目标不能用来发布或执行 Compose。节点凭证换到新代次后，旧目标不会自动转到新代次。为新代次创建目标后，先签发并替换流水线 Token，核对它包含仍需使用的其他目标，再撤销旧 Token。
+节点凭证代次变更后，部署仍绑定已登记的代次。请在部署环境中核对执行节点、当前代次及容器，确认并保存新绑定后再发布。
 
 ## Compose 命令行备选流程
 

@@ -48,7 +48,7 @@ moori revoke-platform-admin -username former-admin
 | `POST /api/v1/auth/logout` | 注销当前会话 |
 | `POST /api/v1/auth/password` | JSON `current`、`replacement`，修改密码并使已有会话失效 |
 
-后续请求携带会话 Cookie。Cookie 只属于当前主机。会话写请求使用 Go 标准库的浏览器跨站保护。浏览器提供 `Sec-Fetch-Site` 时按该标头判断。缺少该标头但提供 `Origin` 时，标准库比较来源和请求的主机及端口。控制台支持 HTTP 直连，账号和会话通过普通 HTTP 传输。HTTPS 页面使用 Secure Cookie，网关应保留浏览器的来源和请求上下文标头。详见[可选网关配置](deployment.md#控制台网关)。自动化发布与部署可使用独立的 CI Bearer 接口。JSON 请求使用 `Content-Type: application/json`。当前内嵌控制台提供这些流程的浏览器入口。
+后续请求携带会话 Cookie。Cookie 只属于当前主机。会话写请求使用 Go 标准库的浏览器跨站保护。浏览器提供 `Sec-Fetch-Site` 时按该标头判断。缺少该标头但提供 `Origin` 时，标准库比较来源和请求的主机及端口。控制台支持 HTTP 直连，账号和会话通过普通 HTTP 传输。HTTPS 页面使用 Secure Cookie，网关应保留浏览器的来源和请求上下文标头。详见[可选网关配置](deployment.md#控制台网关)。自动化发布与部署可使用独立的 CI Bearer 接口。JSON 请求使用 `Content-Type: application/json`。
 
 ## 节点管理接口
 
@@ -61,11 +61,12 @@ moori revoke-platform-admin -username former-admin
 
 ## 流水线接入权限
 
-平台管理员在「系统设置 → 流水线接入」维护容器目标、签发和撤销 CI 令牌、查看容器发布记录。签发时可以授权本机和远程的多个目标。每个授权由项目和目标共同确定；Compose 目标还可单独授予发布权限。令牌只在创建响应中显示一次，列表只显示范围、有效期和撤销状态。
+平台管理员在「系统设置 → 流水线接入」维护应用的 Compose 或独立容器部署环境、查看发布记录，在「系统设置 → 流水线令牌」签发和撤销 CI 令牌。签发时可以授权本机和远程的多个目标。每个授权由项目和目标共同确定；Compose 目标还可单独授予发布权限。令牌只在创建响应中显示一次，列表只显示范围、有效期和撤销状态。
 
 | 请求 | 权限与输入 |
 | --- | --- |
-| `GET /api/v1/ci/targets`、`POST /api/v1/ci/targets` | 平台管理员。查询已配置目标，或创建绑定到指定节点代次、容器名及镜像仓库的独立容器目标 |
+| `GET /api/v1/ci/targets`、`POST /api/v1/ci/targets` | 平台管理员。查询部署环境，或创建 Compose、独立容器部署环境。独立容器绑定节点代次、容器名和镜像仓库 |
+| `PUT /api/v1/ci/targets/{target}` | 平台管理员。提交 `before` 和 `next` 更新部署绑定。已有令牌授权继续作用于更新后的环境 |
 | `GET /api/v1/ci/targets/{target}/tokens` | 平台管理员。列出已授权此环境的令牌 |
 | `GET /api/v1/ci/tokens`、`POST /api/v1/ci/tokens` | 平台管理员。管理独立令牌，签发字段为 `id`、`ttl_hours` 和可选的 `grants`。各项授权包含环境列表返回的 `instance_id` |
 | `PUT /api/v1/ci/tokens/{id}/grants/{target}`、`DELETE /api/v1/ci/tokens/{id}/grants/{target}` | 平台管理员。设置或解除单个环境授权，提交 `project`、`target`、环境的 `instance_id` 和可选的 `allow_publish` |

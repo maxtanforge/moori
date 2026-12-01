@@ -63,10 +63,15 @@ func (s *Store) ListHumanAgents(ctx context.Context, token, after string) (Agent
 	if err != nil {
 		return page, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT c.agent,c.generation,COALESCE(n.display_name,''),c.reported_version
- FROM agent_credentials c JOIN agent_certificates a ON a.agent=c.agent AND a.generation=c.generation AND a.fingerprint=c.token_hash
+	const scope = ` FROM agent_credentials c JOIN agent_certificates a ON a.agent=c.agent AND a.generation=c.generation AND a.fingerprint=c.token_hash
  LEFT JOIN node_display_names n ON n.agent=c.agent
- WHERE c.revoked=0 AND c.expires_ms>? AND c.agent>? ORDER BY c.agent LIMIT 51`, time.Now().UnixMilli(), after)
+ WHERE c.revoked=0 AND c.expires_ms>?`
+	now := time.Now().UnixMilli()
+	page.TotalPages, err = countPages(ctx, tx, 50, scope, now)
+	if err != nil {
+		return page, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT c.agent,c.generation,COALESCE(n.display_name,''),c.reported_version`+scope+` AND c.agent>? ORDER BY c.agent LIMIT 51`, now, after)
 	if err != nil {
 		return page, err
 	}

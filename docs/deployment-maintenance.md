@@ -1,12 +1,20 @@
 # 部署运维
 
-由 Agent 执行的节点变更在执行前登记到本地账本。Agent 重启后会补报已经保存的结果；若重启前未确认结果，记录会提示核对 Docker 现场，程序不会自动重执行。补报保留结果和资源标识，详细输出只在原执行会话中上报。
-
-本文适用于 `moori` / `moori-agent`，涵盖执行处置、日志、保留策略与节点维护。主服务与 Agent 的本地命令在各自的[数据目录](deployment.md#数据目录)中运行。
+本机和远程节点都在自己的账本中登记变更，并在重连后补报已保存的结果。节点失联或执行超时后，目标可能仍被占用。先检查原节点上的 Docker 容器、Compose 项目和执行进程，再决定如何释放目标。[数据目录](deployment.md#数据目录)
 
 ## 失联任务与目标重新分配
 
-过期或断线本身不证明 Docker 已停止。正常情况下保留目标锁，由 Agent 的终态报告释放；有完整账本的中断执行仍可使用 `moori-agent retire-execution` 记录现场核查结果。
+若执行已中断且原账本完好，先确认 Docker 变更已经停止，记录检查证据，在原节点停止持有账本的服务。根据执行位置选用一条命令，传入执行 ID。重新启动对应服务后，节点会补报处置结果。
+
+```sh
+# 本机执行器：先停止主服务
+moori retire-local-execution -local-db /data/moori.db.local.db \
+  -execution EXECUTION_ID -operator OPERATOR -note "现场检查结果"
+
+# 远程节点：先停止该 Agent
+moori-agent retire-execution -db /data/agent.db \
+  -execution EXECUTION_ID -operator OPERATOR -note "现场检查结果"
+```
 
 仅在原 Agent 无法提供结果时使用以下流程：
 
@@ -56,17 +64,7 @@ moori-agent gc-secrets -docker-quiescent -apply
 - `moori-agent -ledger-retention 720h`：默认启动时及每小时调用 `Ledger.Prune`，仅删除 offer 截止时间超过保留期、已终态且全部事件已获确认的执行。持久化过期下限继续防止删除后时钟回拨导致重放；活动和未确认记录保留。设置 `0` 禁用。恢复旧中心备份时，超出该窗口的本地历史可能缺失，需要现场检查。
 - `moori serve -outbox-retention 720h`：默认启动时及每小时按此窗口清理两类历史：过期的终态 outbox（每次最多 5000 行），以及超窗的部署与项目审计记录（`deployment_audit`、`project_audit`，各自每次最多 5000 行）。设置 `0` 可全部保留。节点告警 Webhook 使用独立队列，参见[节点监控](observability.md#通知)。执行 receipts 不由此清理，幂等重放仍可验证。
 
-## 空闲轮询与输出重试
 
-空闲轮询先作只读候选检查，没有候选工作时不申请写事务；有候选时仍在原写事务中重新检查权限、占槽和过期条件。即使候选检查后出现新任务，也仅延迟到下一轮轮询。
-
-输出 ACK 支持可选 `retry` 字段。控制端将授权查询故障、存储不可用和可恢复写入故障标为可重试并记录 Warn；永久拒绝与内容冲突不重试。Agent 保留本地副本并退避 30 秒，正常状态上报不受此 ACK 阻断。输出仍受本地 spool 总额度限制，长时间故障下旧日志可能被容量淘汰。
-
-`-log-budget 0` 的控制端也会请求重试；要禁用输出采集，应同时设置 Agent 的 `-log-budget 0`。
-
-## 验证范围
-
-在现场验证停机处置、挂载枚举和故障恢复，见 [Linux 验收清单](linux-deployment-acceptance.md)。
 
 ## 取消部署
 
@@ -99,4 +97,4 @@ moori rollback-deployment -from KNOWN_GOOD_DEPLOYMENT \
 - 提交部署的 CI 凭证可调用 `GET /api/v1/deployments/{id}/logs`。
 - 有权限的项目成员可携带会话 Cookie 调用 `GET /api/v1/projects/{project}/deployments/{id}/logs`。
 
-响应包含 `text` 和 `truncated`。日志在执行后尽力上传，缺失时可检查执行是否结束、是否有输出以及日志目录和额度。执行结果走独立的持久化协议。Compose 输出可能含应用或仓库信息，应按敏感数据处理。日志文件单独备份。
+响应包含 `text` 和 `truncated`。输出写入暂时失败时，Agent 保留本地副本，退避 30 秒后重试；长时间故障时，较旧的输出可能因暂存容量不足被清理。两端均设 `-log-budget 0` 可关闭远程部署输出采集。日志在执行后尽力上传，缺失时可检查执行是否结束、是否有输出以及日志目录和额度。执行结果走独立的持久化协议。Compose 输出可能含应用或仓库信息，应按敏感数据处理。日志文件单独备份。

@@ -1,5 +1,5 @@
-import {workspaceText,dateTime} from './ui-components.js';
-import {currentSettingsPath,auditSettingsPath,settingsRevision,showSettingsList,managementButton} from './management.js';
+import {workspaceText,dateTime,readTablePage,tablePageControls} from './ui-components.js';
+import {currentSettingsPath,auditSettingsPath,settingsRevision,showSettingsList} from './management.js';
 import {request,enc} from './api.js';
 import {action,detail} from './app.js';
 
@@ -37,8 +37,10 @@ export async function listPlatformAudit(before = 0, history = []) {
   if (currentSettingsPath !== auditSettingsPath) return;
   const revision = settingsRevision;
   const load = ++platformAuditRequest;
-  const page = await request('/api/v1/audit?before=' + enc(before));
-  if (revision !== settingsRevision || load !== platformAuditRequest) return;
+  const result = await readTablePage(before,history,cursor => request('/api/v1/audit?before=' + enc(cursor)),
+    () => revision === settingsRevision && load === platformAuditRequest);
+  if (!result) return;
+  const {page} = result;
   const rows = (page.items || []).map(event => {
     const created = event.created_at;
     // SQLite's CURRENT_TIMESTAMP is UTC, with a space in place of the ISO separator.
@@ -55,6 +57,5 @@ export async function listPlatformAudit(before = 0, history = []) {
     return [time,action,actor || '—',event.subject_name || event.subject || '—',detail || '—'];
   });
   showSettingsList('平台审计',null,['时间','操作','操作者','对象','详情'],rows,'暂无平台审计记录。',
-    history.length && managementButton('上一页',() => listPlatformAudit(history.at(-1),history.slice(0,-1))),
-    page.next && managementButton('下一页',() => listPlatformAudit(page.next,[...history,before])));
+    tablePageControls(result,listPlatformAudit));
 }
