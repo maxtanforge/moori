@@ -62,7 +62,7 @@ func fixture() *fakeDocker {
 	return &fakeDocker{
 		containers: []container.Summary{
 			{ID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Names: []string{"/web"}, Image: "nginx:1.27", State: "running", Status: "Up 2 hours"},
-			{ID: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Names: []string{"/db"}, Image: "postgres:16", State: "running", Status: "Up 3 days"},
+			{ID: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Names: []string{"/db"}, Image: "postgres:16", Created: 1730457600, State: "running", Status: "Up 3 days"},
 			{ID: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", Names: []string{"/worker"}, Image: "busybox", State: "exited", Status: "Exited (0) 5 minutes ago"},
 		},
 		images: []image.Summary{
@@ -98,7 +98,7 @@ func TestCollectAggregatesCountsAndDiskUsage(t *testing.T) {
 	if overview.ImageCount != 2 || overview.NetworkCount != 2 || overview.VolumeCount != 2 {
 		t.Fatal(overview.ImageCount, overview.NetworkCount, overview.VolumeCount)
 	}
-	if len(overview.Containers) != 3 || overview.Containers[0].Name != "db" || overview.Containers[0].ID != "bbbbbbbbbbbb" {
+	if len(overview.Containers) != 3 || overview.Containers[0].Name != "db" || overview.Containers[0].ID != "bbbbbbbbbbbb" || overview.Containers[0].Created != 1730457600 {
 		t.Fatal(overview.Containers)
 	}
 	if overview.Containers[2].Name != "worker" || overview.Containers[2].State != "exited" || overview.Containers[2].Status == "" {

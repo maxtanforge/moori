@@ -3,7 +3,10 @@ package nodeops
 import (
 	"context"
 	"errors"
+	"fmt"
+	"regexp"
 
+	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/errdefs"
 
 	"github.com/maxtanforge/moori/internal/core/nodeops"
@@ -18,12 +21,19 @@ func (r Runner) releaseContainer(ctx context.Context, req nodeops.Request) (node
 		return nodeops.Result{}, dockerError(err)
 	}
 	if old.ContainerJSONBase == nil || old.Name != "/"+req.Name || old.Config == nil {
-		return nodeops.Result{}, errors.New("the webhook container name could not be verified")
+		return nodeops.Result{}, errors.New("无法核实部署目标的容器名称")
 	}
 	original, err := registry.ParseImage(old.Config.Image)
 	desired, _ := nodeops.ContainerReleaseImage(req.Image) // validated by Run
-	if err != nil || original.Host != desired.Host || original.Repository != desired.Repository {
-		return nodeops.Result{}, errors.New("the container image is outside the webhook repository")
+	if err != nil {
+		return nodeops.Result{}, fmt.Errorf("无法从节点上容器 %q 的镜像引用识别仓库，请核对当前容器镜像", req.Name)
+	}
+	// A repository migration is authorized for exactly one immutable Docker container.
+	if req.Container != "" && old.ID != req.Container {
+		return nodeops.Result{}, fmt.Errorf("容器 %q 已重新创建，请在部署环境中重新核对当前容器和镜像仓库", req.Name)
+	}
+	if req.Container == "" && (original.Host != desired.Host || original.Repository != desired.Repository) {
+		return nodeops.Result{}, fmt.Errorf("容器 %q 当前使用 %s/%s，部署目标绑定 %s/%s。请编辑部署环境，确认当前容器的仓库迁移后再运行流水线", req.Name, original.Host, original.Repository, desired.Host, desired.Repository)
 	}
 	replacement := nodeops.Request{Action: nodeops.ContainerReplace, Target: old.ID, Edit: &nodeops.ContainerEdit{Image: req.Image}}
 	if err := replacement.Validate(); err != nil {
@@ -32,17 +42,60 @@ func (r Runner) releaseContainer(ctx context.Context, req nodeops.Request) (node
 	if _, _, _, err := prepareReplacement(old, *replacement.Edit); err != nil {
 		return nodeops.Result{}, err
 	}
-	if old.Config.Image == req.Image {
-		return nodeops.Result{Container: &nodeops.Container{FullID: old.ID, Name: req.Name, Image: req.Image}}, nil
-	}
-	if _, err := r.Docker.ImageInspect(pullCtx, req.Image); err != nil {
-		if !errdefs.IsNotFound(err) {
-			return nodeops.Result{}, dockerError(err)
+	pinned, inspectErr := r.Docker.ImageInspect(pullCtx, req.Image)
+	if inspectErr != nil {
+		if !errdefs.IsNotFound(inspectErr) {
+			return nodeops.Result{}, dockerError(inspectErr)
 		}
 		if r.PullImage == nil || r.PullImage(pullCtx, req.Image) != nil {
 			return nodeops.Result{}, errors.New("could not pull the container release image through its registry")
 		}
+		pinned, err = r.Docker.ImageInspect(pullCtx, req.Image)
+		if err != nil {
+			return nodeops.Result{}, dockerError(err)
+		}
+	}
+	runtimeRef, err := r.releaseRuntimeReference(pullCtx, desired, pinned)
+	if err != nil {
+		return nodeops.Result{}, err
+	}
+	if old.Config.Image == runtimeRef && (runtimeRef == req.Image || old.Image == pinned.ID) {
+		return nodeops.Result{Container: &nodeops.Container{FullID: old.ID, Name: req.Name, Image: runtimeRef}}, nil
+	}
+	replacement.Edit.Image = runtimeRef
+	var expectedImageID string
+	if runtimeRef != req.Image {
+		expectedImageID = pinned.ID
 	}
 	cancel()
-	return r.replaceContainer(ctx, replacement, &old)
+	return r.replaceContainer(ctx, replacement, &old, expectedImageID)
+}
+
+// Only release versions form a local tag. Other OCI version strings are descriptive metadata.
+var releaseVersionTag = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9][A-Za-z0-9.-]*)?$`)
+
+func (r Runner) releaseRuntimeReference(ctx context.Context, desired registry.Image, pinned image.InspectResponse) (string, error) {
+	if pinned.Config == nil {
+		return desired.Reference, nil
+	}
+	version := pinned.Config.Labels["org.opencontainers.image.version"]
+	if len(version) > 128 || !releaseVersionTag.MatchString(version) {
+		return desired.Reference, nil
+	}
+	if !nodeops.ValidImageID(pinned.ID) {
+		return "", errors.New("Docker did not return the pinned image ID")
+	}
+	tag := desired.Host + "/" + desired.Repository + ":" + version
+	existing, err := r.Docker.ImageInspect(ctx, tag)
+	switch {
+	case errdefs.IsNotFound(err):
+		if err := r.Docker.ImageTag(ctx, pinned.ID, tag); err != nil {
+			return "", dockerMutationError(err)
+		}
+	case err != nil:
+		return "", dockerError(err)
+	case existing.ID != pinned.ID:
+		return "", fmt.Errorf("release tag %s already refers to a different local image", tag)
+	}
+	return tag, nil
 }

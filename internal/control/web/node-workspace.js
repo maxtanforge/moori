@@ -19,7 +19,7 @@ const nodeCategoryIcons = {
 const inventoryQueries = new Map();
 const resourceCatalog = {
   compose:{hint:'项目、服务', search:item => [item.name,...(item.services || [])],list:'compose_projects', title:'Compose 项目', key:item => item.name, name:item => item.name},
-  images:{hint:'名称、标签、摘要或 ID', search:item => [item.id,item.full_id,...(item.tags || []),...(item.digests || [])],list:'images', title:'镜像', key:item => item.full_id || item.id, name:item => item.tags?.[0] || item.id},
+  images:{hint:'名称、标签、摘要或 ID', search:item => [imageDisplayName(item),item.version,item.id,item.full_id,...(item.tags || []),...(item.digests || [])],list:'images', title:'镜像', key:item => item.full_id || item.id, name:imageDisplayName},
   networks:{hint:'名称、驱动、子网或 ID', search:item => [item.name,item.id,item.driver,...(item.subnets || []),...(item.gateways || [])],list:'networks', title:'网络', key:item => item.id || item.name, name:item => item.name},
   volumes:{hint:'名称、驱动或挂载点', search:item => [item.name,item.driver,item.mountpoint],list:'volumes', title:'卷', key:item => item.name, name:item => item.name}
 };
@@ -931,6 +931,30 @@ function containerState(item) {
   return statusPill(label,unhealthy || item.state === 'dead' ? 'bad' : item.state === 'running' ? 'good' : item.state === 'restarting' ? 'warn' : '');
 }
 
+function inventoryCreatedTime(seconds) {
+  const value = seconds > 0 ? dateTime(seconds * 1000) : '—';
+  if (value === '—') return value;
+  const time = workspaceText('time',value,'inventory-created');
+  time.dateTime = new Date(seconds * 1000).toISOString();
+  return time;
+}
+
+function compactCreatedTime(time) {
+  const caption = workspaceText('small','创建于 ','inventory-created-inline');
+  caption.append(time.cloneNode(true));
+  return caption;
+}
+
+function imageDisplayName(image) {
+  if (image.tags?.length) return image.tags[0];
+  const repositories = new Set((image.digests || []).map(ref => ref.split('@')[0]).filter(Boolean));
+  if (repositories.size === 1) {
+    const [repository] = repositories;
+    return image.version ? repository + ':' + image.version : repository;
+  }
+  return image.id || image.full_id;
+}
+
 function containerListImageName(reference,image) {
   const digest = reference?.match(/^([^@]+)@sha256:[a-f0-9]{64}$/);
   if (!digest || !image) return reference;
@@ -981,6 +1005,8 @@ function buildContainerList(id,view) {
     }
     const nameGroup = workspaceText('div','');
     nameGroup.append(nameCell);
+    const created = inventoryCreatedTime(item.created);
+    if (created instanceof Node) nameGroup.append(compactCreatedTime(created));
     const publishedPorts = publishedPortLabels(item.ports || []);
     const ports = workspaceText('div',publishedPorts.length ? '' : '—','container-ports');
     for (const label of publishedPorts) ports.append(workspaceText('span',label));
@@ -1003,6 +1029,11 @@ function buildContainerList(id,view) {
     imageLabel.title = item.image || '';
     const project = (view.compose_projects || []).find(project => project.name === item.compose_project);
     const projectCell = project ? resourceLink(id,'compose',project) : item.compose_project;
+    if (projectCell) {
+      const compactProject = workspaceText('small','Compose · ','container-project-inline');
+      compactProject.append(projectCell instanceof Node ? projectCell.cloneNode(true) : projectCell);
+      nameGroup.append(compactProject);
+    }
     const log = valid && manageable ? containerLogsLink(id,target,true) : null;
     if (log) log.dataset.resourceFocus = target + ':logs';
     const term = valid && manageable && item.state === 'running' ? containerTerminalLink(id,target,true) : null;
@@ -1019,10 +1050,10 @@ function buildContainerList(id,view) {
       remove.classList.add('container-list-remove');
     }
     return [valid && manageable ? bulkSelectBox(item) : '',
-      nameGroup,containerState(item),imageLabel,projectCell,ports,percent(item.stats?.cpu_percent),formatBytes(item.stats?.memory_bytes),
+      nameGroup,containerState(item),imageLabel,projectCell,ports,percent(item.stats?.cpu_percent),formatBytes(item.stats?.memory_bytes),created,
       monitor ? containerRowActions(target,name,log,[term,monitor,lifecycle,remove]) : '—'];
   });
-  const table = resourceTable(['选择','名称','状态','镜像','Compose 项目','端口映射','CPU','内存','操作'],rows);
+  const table = resourceTable(['选择','名称','状态','镜像','Compose 项目','端口映射','CPU','内存','创建时间','操作'],rows);
   table.classList.add('container-list');
   table.dataset.node = id;
   const selectable = manageable ? items.filter(item => /^[0-9a-f]{64}$/.test(item.full_id || item.id)) : [];
@@ -1608,14 +1639,21 @@ function buildResourceList(id,category,view) {
   const link = item => {
     const entry = resourceLink(id,category,item);
     if (entry.matches('a')) entry.dataset.listKey = catalog.key(item);
+    if (category === 'images' && !item.tags?.length && item.version) entry.title = '镜像声明版本 ' + item.version + '，本地未打标签';
     return entry;
   };
   const node = nodeById(id);
   const manageable = !nodeManagementIssue(id);
   const listings = {
     compose:[['项目','管理方式','服务'], item => [link(item),composeManagementPill(item.name),joined(item.services)]],
-    images:[['镜像','ID','摘要','大小','使用状态','操作'], item => [link(item),item.id,joined(item.digests),formatBytes(item.size),imageUsage(item),
-      manageable && imageManagementActions(node,item) || '—']],
+    images:[['镜像','ID','摘要','大小','使用状态','创建时间','操作'], item => {
+      const name = workspaceText('div');
+      const created = inventoryCreatedTime(item.created);
+      name.append(link(item));
+      if (created instanceof Node) name.append(compactCreatedTime(created));
+      return [name,item.id,joined(item.digests),formatBytes(item.size),imageUsage(item),created,
+        manageable && imageManagementActions(node,item) || '—'];
+    }],
     networks:[['名称','驱动','范围','子网','网关','内部'], item => [link(item),item.driver,item.scope,joined(item.subnets),joined(item.gateways),item.internal ? '是' : '否']],
     volumes:[['名称','类型 / 驱动','范围','挂载点','已用空间','容量上限','引用数'], item => [link(item),item.tmpfs ? 'tmpfs / ' + item.driver : item.driver,item.scope,item.mountpoint,
       item.known ? formatBytes(item.size) : '—',item.capacity_bytes ? formatBytes(item.capacity_bytes) : '—',item.ref_count]]
@@ -1687,8 +1725,8 @@ function buildResourceDetail(id,category,key,view) {
     );
   } else if (category === 'images') {
     related = containers.filter(container => containerImage(container,view) === item);
-    facts = [['镜像 ID',copyableID(key)],['镜像摘要',joined(item.digests)],['使用状态',imageUsage(item)],
-      ['大小',formatBytes(item.size)],['创建时间',item.created ? dateTime(item.created * 1000) : '—']];
+    facts = [['镜像 ID',copyableID(key)],['镜像版本',item.version || '—'],['本地标签',joined(item.tags)],['镜像摘要',joined(item.digests)],['使用状态',imageUsage(item)],
+      ['大小',formatBytes(item.size)],['创建时间',inventoryCreatedTime(item.created)]];
     page.append(...buildImageTagPanels(node,item,key,manageable));
     actions = imageManagementActions(node,item,true);
   } else if (category === 'networks') {

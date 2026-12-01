@@ -65,6 +65,12 @@ Compose 默认读取仓库中的 `compose.yaml`，用 `MOORI_COMPOSE_FILE` 更�
 3. 构建并推送镜像后，向 `POST /api/v1/container-deployments` 提交 `{"project":"team","target":"production","image":"registry.example/team/app@sha256:<摘要>"}`。请求使用 `Authorization: Bearer <MOORI_TOKEN>`、`Content-Type: application/json` 和 `Idempotency-Key`。使用同一凭证和同一键重试同一目标，会返回原操作；如果改了镜像摘要，请使用新键。
 4. 使用同一凭证调用 `GET /api/v1/container-deployments/{id}` 查询状态，也可以在目标详情查看最近运行记录、镜像摘要和错误。`succeeded` 为成功，`failed` 为失败，`uncertain` 时先核对节点 Docker 的实际状态。无需开启 Webhook。
 
+构建独立容器镜像时，设置 OCI 标签 `org.opencontainers.image.version` 为发布版本（如 `0.1.1`），并在仓库中发布对应版本标签。节点按请求中的摘要取得镜像，以该镜像 ID 关联本地版本标签，并用完整的 `仓库:版本` 创建容器。切换前会复核候选容器实际使用的镜像 ID。已有同名本地标签指向不同镜像时，操作失败并保留原容器。没有可用版本标签的镜像继续按摘要创建。
+
+镜像仓库改名时，在独立容器的部署环境中选择当前容器、填写新仓库，核对旧仓库、新仓库与容器 ID 后点击「确认迁移并保存」。下一次流水线按新仓库发布，并保留原容器配置。迁移成功后自动清除一次性授权；失败可使用新的运行键重试。如果同名容器已经重建，请重新打开部署环境并确认当前容器。远程节点需要升级到支持仓库迁移的 Agent。已有 Token 沿用该部署环境的授权，流水线脚本继续提交目标仓库的镜像摘要。复用已失败请求的幂等键会返回原操作。
+
+独立容器发布共用一个 15 分钟期限，涵盖拉取与替换。节点在停止旧容器前读取候选容器的实际健康检查配置，核算停止、首次健康探测和切换时间，并预留 25 秒恢复。启动宽限期内首次探测成功即可切换；候选容器需要通过配置的健康检查才能移除旧容器。
+
 通过 CLI 注册容器环境时，可将已登记的仓库 ID 设为 `MOORI_REGISTRY_ID`。省略 `-registry` 时自动匹配。
 
 ```sh

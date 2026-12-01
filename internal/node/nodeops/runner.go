@@ -77,6 +77,12 @@ func (r Runner) Run(ctx context.Context, req nodeops.Request) (nodeops.Result, e
 	if r.Docker == nil {
 		return nodeops.Result{}, errors.New("Docker management is unavailable on this node")
 	}
+	// A release shares one deadline across the image pull and container replacement.
+	if req.Action == nodeops.ContainerRelease || req.Action == nodeops.ContainerReplace {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, req.Action.Timeout())
+		defer cancel()
+	}
 	switch req.Action {
 	case nodeops.ContainerInspect, nodeops.ContainerLogs, nodeops.ContainerStart, nodeops.ContainerStop, nodeops.ContainerRestart,
 		nodeops.ContainerPause, nodeops.ContainerResume, nodeops.ContainerRemove:
@@ -84,7 +90,7 @@ func (r Runner) Run(ctx context.Context, req nodeops.Request) (nodeops.Result, e
 	case nodeops.ContainerResourcesUpdate:
 		return r.updateContainerResources(ctx, req)
 	case nodeops.ContainerReplace:
-		return r.replaceContainer(ctx, req, nil)
+		return r.replaceContainer(ctx, req, nil, "")
 	case nodeops.ComposeRemove:
 		return r.removeCompose(ctx, req)
 	case nodeops.ContainerRelease:

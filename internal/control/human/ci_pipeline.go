@@ -60,6 +60,11 @@ func (h *handler) ciCreateTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	item, err := h.store.CreateCIPipelineTarget(r.Context(), h.getSession(r), target)
+	var conflict *storage.CITargetCreateConflict
+	if errors.As(err, &conflict) {
+		writeCIJSON(w, http.StatusConflict, conflict, nil)
+		return
+	}
 	var invalid storage.CITargetInputError
 	if errors.As(err, &invalid) {
 		writeErrorEnvelope(w, http.StatusBadRequest, "invalid", invalid.Error())

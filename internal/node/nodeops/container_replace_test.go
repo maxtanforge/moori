@@ -280,8 +280,12 @@ func TestReplacementRejectsInsufficientBudgetBeforeStopping(t *testing.T) {
 			_, err := (Runner{Docker: d}).Run(context.Background(), nodeops.Request{
 				Action: nodeops.ContainerReplace, Target: d.oldID, Edit: &nodeops.ContainerEdit{},
 			})
-			if err == nil || !d.running || len(d.steps) != 0 {
-				t.Fatalf("invalid replacement budget must fail before creating or stopping anything: %v, %v", err, d.steps)
+			var want []string
+			if tc.health != nil {
+				want = []string{"create", "remove-new"}
+			}
+			if err == nil || !d.running || !slices.Equal(d.steps, want) {
+				t.Fatalf("invalid budget must leave original running and clean up candidate: %v, %v", err, d.steps)
 			}
 		})
 	}
@@ -311,5 +315,28 @@ func TestReplacementStopWithoutAcknowledgementHasUnknownOutcome(t *testing.T) {
 	if !errors.Is(err, nodeops.ErrOutcomeUnknown) || d.oldName != "web" ||
 		!slices.Equal(d.steps, []string{"create", "stop-old", "remove-new"}) {
 		t.Fatalf("unconfirmed stop must not be reported as a successful recovery: %v, %v", err, d.steps)
+	}
+}
+
+func TestReplacementBudgetUsesAProbeDuringStartup(t *testing.T) {
+	health := &container.HealthConfig{Test: []string{"CMD", "check"}, StartPeriod: 5 * time.Minute, Interval: 30 * time.Second, Timeout: 5 * time.Second}
+	if err := checkReplacementBudget(nil, health, 90*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkReplacementBudget(nil, health, 50*time.Second); err == nil || !strings.Contains(err.Error(), "50s") || !strings.Contains(err.Error(), "1m0s") {
+		t.Fatalf("missing required and available times: %v", err)
+	}
+}
+
+func TestReleaseUsesRemainingParentDeadlineForReplacement(t *testing.T) {
+	const repo = "registry.example/team/web"
+	ref := repo + "@sha256:" + strings.Repeat("d", 64)
+	grace := 150
+	d := releaseDocker{replacingDocker: &replacingDocker{oldID: strings.Repeat("a", 64), newID: strings.Repeat("b", 64), oldName: "web", running: true, stopTimeout: &grace}, source: repo + ":old"}
+	r := Runner{Docker: d, PullImage: func(context.Context, string) error { d.steps = append(d.steps, "pull"); return nil }}
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	defer cancel()
+	if _, err := r.Run(ctx, nodeops.Request{Action: nodeops.ContainerRelease, Name: "web", Image: ref}); err != nil {
+		t.Fatal(err)
 	}
 }

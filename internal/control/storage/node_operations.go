@@ -281,14 +281,16 @@ func (s *Store) claimNodeOperation(ctx context.Context, tx *sql.Tx, agent string
 	err := tx.QueryRowContext(ctx, `SELECT q.id,q.action,q.request FROM node_operations q
  WHERE q.agent=? AND q.generation=? AND q.state='queued' AND q.expires_ms>?
  AND NOT EXISTS (SELECT 1 FROM agent_credentials c WHERE c.agent=q.agent AND c.generation=q.generation
- AND NOT EXISTS(SELECT 1 FROM json_each(c.reported_capabilities) WHERE value=q.action||'/1'))
+ AND (NOT EXISTS(SELECT 1 FROM json_each(c.reported_capabilities) WHERE value=q.action||'/1')
+ OR (CASE WHEN q.action='container.release' THEN json_extract(q.request,'$.container') END IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM json_each(c.reported_capabilities) WHERE value=?))))
  AND `+activeOperationNode+`
  AND NOT `+recoveryAwaitingRelease+`
  AND NOT EXISTS (SELECT 1 FROM node_operations b WHERE b.agent=q.agent AND (b.state='running' OR b.restore_fenced=1) AND b.expires_ms>?)
  AND `+nodeOperationPrincipalAllowed+`
  AND (q.mutation=0 OR (`+restoredNodeMutationAllowed+` AND NOT `+nodeHasActiveRecoveryEvidence+` AND NOT EXISTS (
   SELECT 1 FROM target_slots t JOIN deployments d ON t.deployment_id=d.id WHERE d.agent=q.agent
-  ))) ORDER BY q.created_ms,q.rowid LIMIT 1`, agent, generation, ms, agent, generation, ms, ms, ms).Scan(&id, &action, &raw)
+  ))) ORDER BY q.created_ms,q.rowid LIMIT 1`, agent, generation, ms, nodecaps.RepositoryMigration, agent, generation, ms, ms, ms).Scan(&id, &action, &raw)
 	if err != nil {
 		return req, none, err
 	}
@@ -426,6 +428,17 @@ func (s *Store) CompleteNodeOperation(ctx context.Context, agent string, generat
 			state, failure, encoded, now.UnixMilli(), historyName, historyRequest, id)
 		if err != nil {
 			return err
+		}
+		if action == nodeops.ContainerRelease && state == nodeops.Succeeded {
+			// Consume only the approval carried by this CI operation. Webhooks have no CI delivery.
+			_, err = tx.ExecContext(ctx, `UPDATE ci_container_targets SET migration_container_id=''
+ WHERE agent=? AND generation=? AND migration_container_id<>''
+ AND EXISTS (SELECT 1 FROM ci_container_deliveries d JOIN node_operations q ON q.id=d.operation
+ WHERE d.target=ci_container_targets.target AND q.id=? AND json_extract(q.request,'$.container')=ci_container_targets.migration_container_id
+ AND q.history_target=ci_container_targets.name AND substr(d.image,1,instr(d.image,'@')-1)=ci_container_targets.repository)`, agent, generation, id)
+			if err != nil {
+				return err
+			}
 		}
 		if len(transient) != 0 {
 			s.editResults.put(id, transient, now)

@@ -267,13 +267,26 @@ function editCITarget(draft = {},before) {
   let confirmed = '';
   let decisionFor = '';
   let decision;
+  const repositoryMismatch = managementText('');
   const useImage = managementButton('采用当前镜像',() => {
     repositoryInput.value = containerWebhookRepository(inventory.find(item => item.name === container.lastElementChild.value)?.image);
+    updateImageChoice();
     setRegistryOptions();
   });
+  function repositoryMigration() {
+    if (kind.lastElementChild.value === 'compose') return null;
+    const item = inventory.find(item => item.name === container.lastElementChild.value);
+    const from = containerWebhookRepository(item?.image);
+    const to = containerWebhookRepository(repositoryInput.value.trim());
+    return from && to && from !== to ? {from,to,id:item.full_id || item.id} : null;
+  }
   function updateImageChoice() {
     const image = inventory.find(item => item.name === container.lastElementChild.value)?.image;
-    useImage.hidden = !containerWebhookRepository(image);
+    const current = containerWebhookRepository(image);
+    const migration = repositoryMigration();
+    repositoryMismatch.hidden = !migration;
+    repositoryMismatch.textContent = migration ? `迁移仓库时，下一次流水线发布会将当前容器从 ${migration.from} 更新到 ${migration.to}。` : '';
+    useImage.hidden = !current || kind.lastElementChild.value === 'compose';
     if (image) useImage.textContent = '采用当前镜像 ' + image;
   }
   async function loadContainers() {
@@ -301,32 +314,49 @@ function editCITarget(draft = {},before) {
     kind.lastElementChild.disabled = true;
   }
   const form = managedForm([
-    project,environment,applicationOptions,kind,nodeField,generation,container,choices,inventoryStatus,useImage,repository,registryField,registryStatus,composeHint
+    project,environment,applicationOptions,kind,nodeField,generation,container,choices,inventoryStatus,useImage,repository,repositoryMismatch,registryField,registryStatus,composeHint
   ],'保存部署环境',async data => {
     const body = Object.fromEntries([...data].map(([name,value]) => [name,value.trim()]));
     body.generation = Number(body.generation);
     if (before) body.kind = before.kind;
     if (!body.registry_id) delete body.registry_id;
     if (body.repository) body.repository = containerWebhookRepository(body.repository) || body.repository;
-    if (before) {
-      if (body.kind === 'container' && !body.registry_id && matchingCIRegistries(registries,body.repository).length > 1) {
-        registry.focus();
-        throw new Error('当前仓库有多组同级匹配凭证，请选择用于此环境的凭证。');
-      }
-      const changes = [['node','执行节点'],['generation','节点代次'],['container','容器'],['repository','镜像仓库']].filter(([key]) => (before[key] || '') !== (body[key] || ''));
-      if (changes.length || before.assignment_mismatch) {
-        const key = JSON.stringify(body);
-        if (confirmed !== key) {
-          const fields = [...changes];
-          if ((before.registry_id || '') !== (body.registry_id || '')) fields.push(['registry_id','仓库凭证']);
+    const migration = repositoryMigration();
+    if (migration) {
+      if (!/^[a-f0-9]{64}$/.test(migration.id || '')) throw new Error('请刷新节点容器清单，再确认仓库迁移。');
+      body.migration_container_id = migration.id;
+    } else if (before?.migration_container_id && !inventory.some(item => item.name === body.container) &&
+        before.node === body.node && before.generation === body.generation &&
+        before.container === body.container && before.repository === body.repository) {
+      body.migration_container_id = before.migration_container_id;
+    }
+    if (before && body.kind === 'container' && !body.registry_id && matchingCIRegistries(registries,body.repository).length > 1) {
+      registry.focus();
+      throw new Error('当前仓库有多组同级匹配凭证，请选择用于此环境的凭证。');
+    }
+    const changes = before ? [['node','执行节点'],['generation','节点代次'],['container','容器'],['repository','镜像仓库']]
+      .filter(([key]) => (before[key] || '') !== (body[key] || '')) : [];
+    if (migration || changes.length || before?.assignment_mismatch) {
+      const key = JSON.stringify(body);
+      if (confirmed !== key) {
+        review.replaceChildren(workspaceText('h3',migration ? '核对仓库迁移' : '核对绑定变更'));
+        if (before) {
+          if ((before.registry_id || '') !== (body.registry_id || '')) changes.push(['registry_id','仓库凭证']);
           const value = (entry,k) => k === 'node' ? workspaceNodeName(entry.node) : k === 'registry_id' ? registries.find(i=>i.id===entry[k])?.name || entry[k] || '自动匹配' : String(entry[k] || '—');
-          const confirm = managementButton('确认保存',() => { confirmed = key; form.requestSubmit(); });
-          review.replaceChildren(workspaceText('h3','核对绑定变更'),resourceTable(['变更项','当前','保存后'],[...fields.map(([k,label]) => [label,value(before,k),value(body,k)]),...(before.assignment_mismatch ? [['节点分配',bindingNode(before),workspaceNodeName(body.node)+'（第 '+body.generation+' 代）']] : [])],true),
-            managementText('已有授权令牌的后续发布将使用新绑定。本次保存不会迁移或重启容器。'),
-            managementActions(managementButton('继续编辑',() => {review.replaceChildren();submit.focus();}),confirm));
-          confirm.focus();
-          return;
+          const rows = changes.map(([k,label]) => [label,value(before,k),value(body,k)]);
+          if (before.assignment_mismatch) rows.push(['节点分配',bindingNode(before),workspaceNodeName(body.node)+'（第 '+body.generation+' 代）']);
+          if (rows.length) review.append(resourceTable(['变更项','当前','保存后'],rows,true));
         }
+        if (migration) review.append(snapshotFacts([
+          ['执行节点',workspaceNodeName(body.node)],['容器',body.container],['当前容器 ID',migration.id],
+          ['当前镜像仓库',migration.from],['发布镜像仓库',migration.to]
+        ]));
+        const confirm = managementButton(migration ? '确认迁移并保存' : '确认保存',() => {confirmed = key; form.requestSubmit();});
+        review.append(managementText(migration ? '下次发布将替换该容器。如果容器已重建，需要重新确认。' :
+          '已有授权令牌的后续发布将使用新绑定。本次保存不会迁移或重启容器。'),
+          managementActions(managementButton('继续编辑',() => {review.replaceChildren();submit.focus();}),confirm));
+        confirm.focus();
+        return;
       }
     }
     confirmed = '';
@@ -336,6 +366,10 @@ function editCITarget(draft = {},before) {
       const target = before ? await request(ciTargetsPath+'/'+enc(before.target),{before,next:body,decision:decisionFor===JSON.stringify(body) ? decision : undefined},undefined,undefined,'PUT') : await request(ciTargetsPath,body);
       if (revision === settingsRevision && editorRevision === ciListRequest && form.isConnected) goCI(ciEnvironmentPath(target),true,before ? "绑定已保存，下次发布生效。" : "");
     } catch (error) {
+      if (!before && form.isConnected) {
+        if (error.environment) records.replaceChildren(workspaceLink(ciEnvironmentPath(error.environment),'打开已有部署环境','workspace-link'));
+        if (error.code === 'node_changed') reload.hidden = false;
+      }
       if (before && error.impact && form.isConnected) {
         records.replaceChildren(bindingDecisionPanel(error.impact,'确认处理并保存',choice=>{
           decision = choice;
@@ -368,7 +402,7 @@ function editCITarget(draft = {},before) {
   }
   node.addEventListener('change',() => {container.lastElementChild.value = '';setGeneration();void loadContainers();});
   kind.lastElementChild.addEventListener('change',() => {setKind();void loadContainers();});
-  repositoryInput.addEventListener('input',setRegistryOptions);
+  repositoryInput.addEventListener('input',() => {updateImageChoice();setRegistryOptions();});
   function setKind() {
     const compose = kind.lastElementChild.value === 'compose';
     for (const wrapper of [container,repository,registryField,registryStatus]) {
@@ -514,6 +548,12 @@ async function verifyCIBinding(target) {
     }));
 }
 
+function ciDetailSection(title, ...content) {
+  const section = workspaceText('section','','ci-detail-section');
+  section.append(workspaceText('h3',title),...content);
+  return section;
+}
+
 function showCITarget(target, back, tokensOnly = false, saved = '', environmentCount = 0) {
   const path = ciTargetsPath + '/' + enc(target?.target || '');
   const body = workspaceText('div','','user-settings-editor');
@@ -564,13 +604,29 @@ function showCITarget(target, back, tokensOnly = false, saved = '', environmentC
   const issue = workspaceText('details');
   issue.append(workspaceText('summary','签发新令牌'),tokenForm,credentials);
   if (tokensOnly) body.append(tokenForm,credentials,tokens,status);
-  else body.append(managementActions(managementButton('编辑部署环境',() => goCI(ciEnvironmentPath(target)+'/edit')),managementButton('删除接入',()=>deleteCIEnvironment(target,environmentCount),true),...(!compose ? [managementButton('验证仓库访问',() => verifyCIBinding(target),false,status)] : [])),workspaceText('h3','1. 应用与部署环境'),snapshotFacts([
-    ['应用',target.project],['部署环境',target.target],['部署方式',compose ? 'Compose' : '独立容器'],
-    ['执行节点',bindingNode(target)],
-    ...(!compose ? [['容器',target.container],['镜像仓库',target.repository],['仓库凭证',target.registry_id || '自动匹配']] : [])
-  ]),workspaceText('h3','2. 接入凭证'),managementActions(managementButton('授权已有令牌',()=>authorizeExistingToken(target,listing.load)),workspaceLink(ciTokensPath,'管理全部令牌','editor-link')),tokens,issue,
-    workspaceText('h3','3. 流水线部署步骤'),ciIntegrationPanel(target,status),
-    workspaceText('h3','4. 本环境发布记录'),runs,...(!compose ? [containerRunDetails(target)] : []),status);
+  else {
+    body.classList.add('ci-environment-detail');
+    const actions = managementActions(
+      managementButton('编辑部署环境',() => goCI(ciEnvironmentPath(target)+'/edit')),
+      managementButton('删除接入',() => deleteCIEnvironment(target,environmentCount),true)
+    );
+    if (!compose) actions.append(managementButton('验证仓库访问',() => verifyCIBinding(target),false,status));
+    const facts = snapshotFacts([
+      ['应用',target.project],['部署环境',target.target],['部署方式',compose ? 'Compose' : '独立容器'],
+      ['执行节点',bindingNode(target)],
+      ...(target.migration_container_id ? [['待迁移容器 ID',target.migration_container_id]] : []),
+      ...(!compose ? [['容器',target.container],['镜像仓库',target.repository],['仓库凭证',target.registry_id || '自动匹配']] : [])
+    ]);
+    const tokenActions = managementActions(
+      managementButton('授权已有令牌',() => authorizeExistingToken(target,listing.load)),
+      workspaceLink(ciTokensPath,'管理全部令牌','editor-link')
+    );
+    const history = ciDetailSection('本环境发布记录',runs);
+    if (!compose) history.append(containerRunDetails(target));
+    body.append(actions,ciDetailSection('应用与部署环境',facts),
+      ciDetailSection('接入凭证',tokenActions,tokens,issue),
+      ciDetailSection('流水线部署步骤',ciIntegrationPanel(target,status)),history,status);
+  }
   if (saved) {const notice = managementText(saved);notice.setAttribute("role","status");body.prepend(notice);}
   ciSettingsPage(tokensOnly ? '签发流水线令牌' : target.project + ' / ' + target.target,back,body);
   void listing.load();

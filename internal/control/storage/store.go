@@ -56,7 +56,9 @@ const controlSchemaVersion = len(controlMigrations)
 // Only a migrated active node can claim its former placement generation once.
 const pairingHandoffSchema = "ALTER TABLE agent_credentials ADD COLUMN pairing_handoff INTEGER NOT NULL DEFAULT 0 CHECK(pairing_handoff IN (0,1))"
 
-var controlMigrations = [...]string{schema + "\n" + indexes + "\n" + agentIdentityHistory + "\n" + retiredWorkSchema, pairingHandoffSchema, recoveryOperationSchema}
+var controlMigrations = [...]string{schema + "\n" + indexes + "\n" + agentIdentityHistory + "\n" + retiredWorkSchema, pairingHandoffSchema, recoveryOperationSchema,
+	"ALTER TABLE ci_container_targets ADD COLUMN migration_container_id TEXT NOT NULL DEFAULT ''",
+}
 
 func Open(ctx context.Context, path string) (*Store, error) {
 	db, err := sqlite.OpenCurrent(ctx, path, controlApplicationID, controlMigrations[:]...)

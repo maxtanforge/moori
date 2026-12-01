@@ -50,6 +50,7 @@ func Dial() (Docker, func(), error) {
 
 // Container is one entry of the container list shown in the console.
 type Container struct {
+	Created          int64     `json:"created,omitempty"`
 	WritableBytes    *int64    `json:"writable_bytes,omitempty"`
 	ConfigSampledAt  time.Time `json:"config_sampled_at,omitzero"`
 	FullID           string    `json:"full_id,omitempty"`

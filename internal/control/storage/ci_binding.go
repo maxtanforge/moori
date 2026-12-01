@@ -65,7 +65,7 @@ func updateCIBindingTx(ctx context.Context, tx *sql.Tx, actor string, before, ne
 		}
 	}
 	placementChanged := current.AssignmentMismatch || next.Node != current.Node || next.Generation != current.Generation
-	if placementChanged || next.Container != current.Container || next.Repository != current.Repository {
+	if placementChanged || next.Container != current.Container || next.Repository != current.Repository || next.MigrationContainerID != current.MigrationContainerID {
 		if err := checkBindingWork(ctx, tx, current, actor, decision); err != nil {
 			return before, err
 		}
@@ -79,7 +79,7 @@ func updateCIBindingTx(ctx context.Context, tx *sql.Tx, actor string, before, ne
 		if err = authorizeWebhookRegistry(ctx, tx, next.binding(), next.probeImage()); err != nil {
 			return before, err
 		}
-		res, err := tx.ExecContext(ctx, `UPDATE OR IGNORE ci_container_targets SET agent=?,generation=?,name=?,repository=?,registry_id=? WHERE target=?`, next.Node, next.Generation, next.Container, next.Repository, next.RegistryID, next.Target)
+		res, err := tx.ExecContext(ctx, `UPDATE OR IGNORE ci_container_targets SET agent=?,generation=?,name=?,repository=?,registry_id=?,migration_container_id=? WHERE target=?`, next.Node, next.Generation, next.Container, next.Repository, next.RegistryID, next.MigrationContainerID, next.Target)
 		if err = expectOne(res, err, ErrConflict); err != nil {
 			return before, err
 		}

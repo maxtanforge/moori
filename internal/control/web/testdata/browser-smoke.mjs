@@ -576,6 +576,13 @@ try {
     await evaluate(`
       window.beforePortMappings = nodeSnapshot;
       nodeSnapshot = structuredClone(nodeSnapshot);
+      // Operation-triggered refreshes can still read inventory while the tab is hidden.
+      // Serve the same fixture to those reads so a slow viewport check cannot lose its ports.
+      const beforePortFetch = window.fetch;
+      const portResourcesPath = '/api/v1/nodes/' + encodeURIComponent(nodeSnapshot.agent) + '/resources';
+      window.fetch = (path,options) => path === portResourcesPath
+        ? Promise.resolve(Response.json(nodeSnapshot,{headers:{ETag:'port-fixture'}}))
+        : beforePortFetch(path,options);
       nodeSnapshot.overview.containers.find(item=>item.name==='test-web').ports = [{private:9000,protocol:'tcp'}];
       nodeSnapshot.overview.containers.find(item=>item.name==='edge-proxy').ports = [
         {ip:'::',public:8080,private:80,protocol:'tcp'},
@@ -618,8 +625,10 @@ try {
     assert.deepEqual(await visiblePorts('.container-list .container-ports span'),expectedPortMappings);
     assert.deepEqual(await visiblePorts('.container-list .container-ports-mobile span'),[]);
     assert.equal(await evaluate("document.querySelector('.container-list tbody tr:first-child .container-ports').textContent"),'—');
+    assert.equal(await evaluate("document.querySelector('.container-list tbody time')?.dateTime"),new Date(1730457600*1000).toISOString());
+    assert.equal(await evaluate("document.querySelector('.container-list tbody tr:has(a[title=\"edge-proxy\"]) td:nth-child(9)')?.textContent"),'—','older Agent snapshots show an unknown creation time');
     await screenshot('containers');
-    for (const width of [1920,1440,768,720,390]) {
+    for (const width of [1920,1440,1024,768,720,390]) {
       const height = width === 720 ? 450 : 900;
       await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width === 390},sessionId);
       const layout = await evaluate(`(() => {
@@ -629,6 +638,16 @@ try {
           tableWidth:table.clientWidth,top:row.top,actions:table.querySelector('.row-actions-toggle').getClientRects().length};
       })()`);
       assert.ok(layout.page <= layout.client && layout.table <= layout.tableWidth + 1, 'container list width ' + width + ': ' + JSON.stringify(layout));
+      const creationVisible = await evaluate("[...document.querySelectorAll('.container-list tbody time')].filter(el=>el.getClientRects().length).length");
+      assert.equal(creationVisible,1,'creation time visible once at '+width);
+      if (width >= 1024) {
+        assert.ok(await evaluate(`(() => {
+          const cells = [...document.querySelector('.container-list tbody tr').cells];
+          const range = document.createRange();
+          range.selectNodeContents(cells[7]);
+          return cells[5].clientWidth<=140 && range.getClientRects().length===1 && cells[7].scrollWidth<=cells[7].clientWidth+1;
+        })()`),'ports stay compact and memory fits on one line at '+width);
+      }
       if (width >= 1440) assert.ok(layout.top <= 240, 'first row at ' + width + ': ' + layout.top);
       assert.equal(Boolean(layout.actions),width <= 860);
       await evaluate("document.querySelector('[data-container-select]').click()");
@@ -672,7 +691,7 @@ try {
       return hit && hit.width >= 44 && hit.height >= 44;
     })`),'container selection has a 44px touch target');
     await screenshot('containers-mobile');
-    await evaluate('nodeSnapshot = beforePortMappings; delete document.hidden; renderWorkspaceBody()');
+    await evaluate('window.fetch = beforePortFetch; nodeSnapshot = beforePortMappings; delete document.hidden; renderWorkspaceBody()');
     await evaluate("document.getElementById('sidebar-toggle').click()");
     assert.ok(await evaluate("document.getElementById('resource-node').getBoundingClientRect().height >= 44"), 'mobile node selector touch target');
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
@@ -987,6 +1006,16 @@ try {
     await evaluate("document.querySelector('#node-resource-nav a[data-category=images]').click()");
     await until("!document.getElementById('pull-image').hidden");
     assert.ok(await evaluate("document.getElementById('import-image')?.getClientRects().length"),'image list exposes archive import');
+    const versionedImageLink = await evaluate(`(() => {
+      const repository = 'registry.example:5000/maxtan/spic-nav';
+      const id = 'sha256:' + '4'.repeat(64);
+      const untagged = {full_id:id, id:'sha256:44444', version:'0.1.3', tags:[], digests:[repository+'@sha256:'+'5'.repeat(64)]};
+      const table = buildResourceList('@local','images',{available:true, images:[untagged]});
+      const link = table.querySelector('a[data-list-key]');
+      return [link.textContent,link.dataset.listKey,link.title];
+    })()`);
+    assert.deepEqual(versionedImageLink,['registry.example:5000/maxtan/spic-nav:0.1.3','sha256:'+'4'.repeat(64),'镜像声明版本 0.1.3，本地未打标签']);
+    assert.equal(await evaluate("document.querySelector('[data-inventory=images] tbody time')?.dateTime"),new Date(1730284800*1000).toISOString());
     await screenshot('images');
     await evaluate("document.getElementById('pull-image').click()");
     assert.equal(await evaluate("document.querySelector('#management-content input[name=image]').required"), true);
@@ -2323,7 +2352,16 @@ try {
     await evaluate("document.querySelector('#configure-container-ci').click()");
     await until("document.querySelector('#ci-target-form [name=node]')?.value === '@local'");
     assert.equal(await evaluate("document.getElementById('ci-target-form').elements.container.value"),'edge-proxy');
-    await evaluate(`var ciTarget=document.getElementById('ci-target-form'); ciTarget.elements.project.value='my-app'; ciTarget.elements.target.value='edge-ci'; ciTarget.elements.repository.value='nginx:latest'; ciTarget.requestSubmit()`);
+    await until("document.querySelector('#ci-container-options option[value=\"edge-proxy\"]')");
+    await evaluate(`const repoField=document.getElementById('ci-target-form').elements.repository;
+      repoField.value='registry.example/migrated/edge';repoField.dispatchEvent(new Event('input',{bubbles:true}));`);
+    assert.match(await evaluate("document.getElementById('ci-target-form').innerText"),/迁移仓库时/);
+    await evaluate("Array.from(document.querySelectorAll('#ci-target-form button')).find(b=>b.textContent.startsWith('采用当前镜像')).click()");
+    assert.doesNotMatch(await evaluate("document.getElementById('ci-target-form').innerText"),/迁移仓库时/);
+    await evaluate(`var ciTarget=document.getElementById('ci-target-form'); ciTarget.elements.project.value='my-app'; ciTarget.elements.target.value='edge-ci'; ciTarget.elements.repository.value='registry.example/team/spic-server'; ciTarget.elements.repository.dispatchEvent(new Event('input',{bubbles:true})); ciTarget.requestSubmit()`);
+    await until("document.getElementById('settings-list').textContent.includes('核对仓库迁移')");
+    assert.match(await evaluate("document.querySelector('#settings-list .snapshot-facts').textContent"), /registry.example\/team\/spic-server/);
+    await evaluate("[...document.querySelectorAll('#settings-list button')].find(b=>b.textContent==='确认迁移并保存').click()");
     await until("document.getElementById('ci-token-form')");
     assert.equal(await evaluate(`fetch('/api/v1/ci/targets',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({project:'second-app',target:'remote-ci',node:'test-worker',generation:1,container:'remote-app',repository:'docker.io/library/nginx'})}).then(async r=>{window.remoteCIInstance=(await r.json()).instance_id;return r.status})`),201);
@@ -2342,7 +2380,7 @@ try {
       const entries=[];
       for (const [project,target,remote] of [['my-app','edge-ci',false],['second-app','remote-ci',true]]) {
         const submit=await fetch(path,{method:'POST',headers:{Authorization,'Idempotency-Key':'browser-gitea','Content-Type':'application/json'},
-          body:JSON.stringify({project,target,image:'docker.io/library/nginx@sha256:'+'a'.repeat(64)})});
+          body:JSON.stringify({project,target,image:(remote ? 'docker.io/library/nginx' : 'registry.example/team/spic-server')+'@sha256:'+'a'.repeat(64)})});
         const operation=await submit.json();
         const result=await fetch('/_test/complete-ci/'+operation.id+(remote?'?remote=1':''),{method:'POST'});
         const status=await fetch(path+'/'+operation.id,{headers:{Authorization}}).then(r=>r.json());
@@ -2361,6 +2399,29 @@ try {
     await evaluate("document.querySelector('#configure-container-ci').click()");
     await until("document.getElementById('ci-token-form') && document.getElementById('ci-runs')?.textContent.includes('成功')");
     assert.equal(await evaluate("document.querySelector('#ci-target-form,#ci-token')"),null,'opening the bound container shows its existing target without revealing the token');
+    await until("document.querySelector('#settings-list tbody th[scope=row]')");
+    for (const width of [390,1440]) {
+      await send('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===390},sessionId);
+      const layout = await evaluate(`(() => {
+        const body = document.querySelector('#settings-list .user-settings-editor');
+        const heading = text => Array.from(body.querySelectorAll('h3')).find(h => h.textContent.includes(text));
+        const actions = text => Array.from(body.querySelectorAll('button')).find(b => b.textContent===text).closest('.resource-actions');
+        const top = el => el.getBoundingClientRect().top;
+        const bottom = el => el.getBoundingClientRect().bottom;
+        const first = body.querySelector('tbody th[scope=row]');
+        const row = getComputedStyle(first), cell = getComputedStyle(first.nextElementSibling);
+        return {
+          sameBodyStyle:['backgroundColor','fontSize','fontWeight','whiteSpace','textAlign'].every(k=>row[k]===cell[k]),
+          headingGap:top(heading('应用与部署环境'))-bottom(actions('编辑部署环境')),
+          tableGap:top(first.closest('.table-wrap'))-bottom(actions('授权已有令牌')),
+          fits:document.documentElement.scrollWidth<=innerWidth
+        };
+      })()`);
+      assert.equal(layout.sameBodyStyle,true,`row header matches other body cells at ${width}px`);
+      assert.ok(layout.headingGap>=12 && layout.tableGap>=8,`deployment section spacing at ${width}px: ${JSON.stringify(layout)}`);
+      assert.equal(layout.fits,true,`deployment detail fits viewport at ${width}px`);
+      await screenshot('ci-environment-'+width);
+    }
     await evaluate("[...document.querySelectorAll('#settings-list button')].find(b=>b.textContent==='编辑部署环境').click()");
     await until("document.querySelector('#ci-target-form select[name=node] option[value=test-worker]') && !document.querySelector('#ci-target-form button[type=submit]').disabled");
     assert.equal(await evaluate("location.pathname"),'/settings/ci/apps/my-app/environments/edge-ci/edit');
@@ -2410,7 +2471,10 @@ try {
     `);
     assert.equal(await evaluate("composeCI.elements.container.disabled && composeCI.elements.repository.disabled"),true,'Compose onboarding does not ask for a container or single image repository');
     assert.equal(await evaluate("composeCI.elements.generation.getClientRects().length"),0,'node generation is resolved internally');
-    await evaluate("composeCI.requestSubmit()");
+    await evaluate("composeCI.elements.target.value='edge-ci'; composeCI.requestSubmit()");
+    await until("document.querySelector('#settings-list a[href=\"/settings/ci/apps/my-app/environments/edge-ci\"]')?.textContent==='打开已有部署环境'");
+    assert.equal(await evaluate("composeCI.isConnected && composeCI.elements.node.value==='@local'"),true,'a conflict preserves the environment draft');
+    await evaluate("composeCI.elements.target.value='compose-ci'; composeCI.elements.target.dispatchEvent(new Event('input',{bubbles:true})); composeCI.requestSubmit()");
     await until("document.getElementById('ci-token-form')");
     assert.equal(await evaluate("document.getElementById('ci-token-form').elements.allow_publish.checked"),true);
     assert.match(await evaluate("document.getElementById('ci-gitea-setup').textContent"),/api\/v1\/releases/);

@@ -59,14 +59,14 @@ func (s *Store) FindCIContainerTarget(ctx context.Context, session, node, name s
 }
 
 const ciTargetSelect = `SELECT t.instance_id,t.project,t.id,CASE WHEN b.target IS NULL THEN 'compose' ELSE 'container' END,
- coalesce(b.agent,a.agent,''),coalesce(b.generation,a.generation,0),coalesce(b.name,''),coalesce(b.repository,''),coalesce(b.registry_id,''),
+ coalesce(b.agent,a.agent,''),coalesce(b.generation,a.generation,0),coalesce(b.name,''),coalesce(b.repository,''),coalesce(b.registry_id,''),coalesce(b.migration_container_id,''),
  b.target IS NOT NULL AND (b.agent IS NOT a.agent OR b.generation IS NOT a.generation),
  coalesce(a.agent,''),coalesce(a.generation,0)
  FROM targets t LEFT JOIN target_assignments a ON a.target=t.id LEFT JOIN ci_container_targets b ON b.target=t.id
 `
 
 func (b *CIPipelineTarget) scan(row interface{ Scan(...any) error }) error {
-	err := row.Scan(&b.InstanceID, &b.Project, &b.Target, &b.Kind, &b.Node, &b.Generation, &b.Container, &b.Repository, &b.RegistryID, &b.AssignmentMismatch, &b.AssignedNode, &b.AssignedGeneration)
+	err := row.Scan(&b.InstanceID, &b.Project, &b.Target, &b.Kind, &b.Node, &b.Generation, &b.Container, &b.Repository, &b.RegistryID, &b.MigrationContainerID, &b.AssignmentMismatch, &b.AssignedNode, &b.AssignedGeneration)
 	if !b.AssignmentMismatch {
 		b.AssignedNode = ""
 		b.AssignedGeneration = 0

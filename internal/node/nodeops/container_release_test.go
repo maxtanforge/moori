@@ -11,6 +11,8 @@ import (
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/client"
 	"github.com/docker/docker/errdefs"
+	dockerimage "github.com/moby/docker-image-spec/specs-go/v1"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
 	"github.com/maxtanforge/moori/internal/core/nodeops"
 )
@@ -33,19 +35,26 @@ func (d releaseDocker) ContainerInspect(ctx context.Context, key string) (contai
 	return out, err
 }
 
-func (d releaseDocker) ImageInspect(context.Context, string, ...client.ImageInspectOption) (image.InspectResponse, error) {
+func (d releaseDocker) ImageInspect(_ context.Context, ref string, _ ...client.ImageInspectOption) (image.InspectResponse, error) {
+	if ref == d.source || slices.Contains(d.steps, "pull") {
+		return image.InspectResponse{}, nil
+	}
 	return image.InspectResponse{}, errdefs.NotFound(errors.New("not pulled"))
 }
 
-func TestContainerReleaseUsesReplacementOnlyForMatchingStandaloneRepository(t *testing.T) {
-	const repo = "registry.example/team/web"
+func TestContainerReleaseChecksRepositoryAndApprovedContainer(t *testing.T) {
+	const repo = "registry.example/team/spic-server"
 	ref := repo + "@sha256:" + strings.Repeat("d", 64)
 	for _, tc := range []struct {
-		name, source                   string
+		name, source, approvedID       string
 		compose, pullFails, startFails bool
 	}{
 		{name: "success", source: repo + ":v1"},
 		{name: "same digest", source: ref},
+		{name: "confirmed rename", source: "registry.example/team/spic-go-server:v1", approvedID: strings.Repeat("a", 64)},
+		{name: "replaced since confirmation", source: "registry.example/team/spic-go-server:v1", approvedID: strings.Repeat("c", 64)},
+		{name: "invalid approval", source: "registry.example/team/spic-go-server:v1", approvedID: "short"},
+		{name: "confirmed compose", source: "registry.example/team/spic-go-server:v1", approvedID: strings.Repeat("a", 64), compose: true},
 		{name: "wrong repository", source: "registry.example/team/other:v1"},
 		{name: "compose", source: repo + ":v1", compose: true},
 		{name: "failed pull", source: repo + ":v1", pullFails: true},
@@ -64,9 +73,9 @@ func TestContainerReleaseUsesReplacementOnlyForMatchingStandaloneRepository(t *t
 				}
 				return nil
 			}}
-			result, err := r.Run(t.Context(), nodeops.Request{Action: nodeops.ContainerRelease, Name: "web", Image: ref})
+			result, err := r.Run(t.Context(), nodeops.Request{Action: nodeops.ContainerRelease, Name: "web", Container: tc.approvedID, Image: ref})
 			switch tc.name {
-			case "success":
+			case "success", "confirmed rename":
 				if err != nil || result.Container.FullID != d.newID || d.createConfig.Image != ref ||
 					!slices.Contains(d.createConfig.Env, "MODE=old") || len(d.createHost.Mounts) != 1 ||
 					!slices.Equal(d.steps, []string{"pull", "create", "stop-old", "rename-old", "rename-new", "start-new", "remove-old"}) {
@@ -91,4 +100,70 @@ func TestContainerReleaseUsesReplacementOnlyForMatchingStandaloneRepository(t *t
 			}
 		})
 	}
+}
+
+func TestReleaseUsesVersionTagForThePinnedImage(t *testing.T) {
+	const repo = "registry.example/team/web"
+	digest := repo + "@sha256:" + strings.Repeat("d", 64)
+	imageID := "sha256:" + strings.Repeat("e", 64)
+	for _, tc := range []struct {
+		name                        string
+		tagID, stagedID             string
+		running, wantStop, wantFail bool
+	}{
+		{"tag absent", "", imageID, true, true, false},
+		{"tag present", imageID, imageID, true, true, false},
+		{"stopped container", "", imageID, false, false, false},
+		{"tag conflict", "sha256:" + strings.Repeat("f", 64), imageID, true, false, true},
+		{"tag moved during create", imageID, "sha256:" + strings.Repeat("f", 64), true, false, true},
+		{"tag moved for stopped container", imageID, "sha256:" + strings.Repeat("f", 64), false, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old := &replacingDocker{oldID: strings.Repeat("a", 64), newID: strings.Repeat("b", 64), oldName: "web", running: tc.running}
+			d := &versionReleaseDocker{
+				releaseDocker: releaseDocker{replacingDocker: old, source: repo + ":old"},
+				digest:        digest, tag: repo + ":0.1.1", imageID: imageID, tagID: tc.tagID, stagedID: tc.stagedID,
+			}
+			_, err := (Runner{Docker: d}).Run(t.Context(), nodeops.Request{Action: nodeops.ContainerRelease, Name: "web", Image: digest})
+			if (err != nil) != tc.wantFail || slices.Contains(d.steps, "stop-old") != tc.wantStop {
+				t.Fatalf("steps %v, error %v", d.steps, err)
+			}
+			if !tc.wantFail && (d.createConfig.Image != d.tag || d.tagID != imageID) {
+				t.Fatalf("unexpected deployment %s, tag image %s", d.createConfig.Image, d.tagID)
+			}
+		})
+	}
+}
+
+type versionReleaseDocker struct {
+	releaseDocker
+	digest, tag, imageID, tagID, stagedID string
+}
+
+func (d *versionReleaseDocker) ImageInspect(_ context.Context, ref string, _ ...client.ImageInspectOption) (image.InspectResponse, error) {
+	switch ref {
+	case d.digest:
+		return image.InspectResponse{ID: d.imageID, Config: &dockerimage.DockerOCIImageConfig{ImageConfig: ocispec.ImageConfig{Labels: map[string]string{"org.opencontainers.image.version": "0.1.1"}}}}, nil
+	case d.tag:
+		if d.tagID != "" {
+			return image.InspectResponse{ID: d.tagID}, nil
+		}
+	}
+	return image.InspectResponse{}, errdefs.NotFound(errors.New("missing image"))
+}
+
+func (d *versionReleaseDocker) ImageTag(_ context.Context, id, ref string) error {
+	if id != d.imageID || ref != d.tag || d.tagID != "" {
+		return errors.New("unexpected tag")
+	}
+	d.tagID = id
+	return nil
+}
+
+func (d *versionReleaseDocker) ContainerInspect(ctx context.Context, id string) (container.InspectResponse, error) {
+	c, err := d.releaseDocker.ContainerInspect(ctx, id)
+	if err == nil && id == d.newID {
+		c.Image = d.stagedID
+	}
+	return c, err
 }

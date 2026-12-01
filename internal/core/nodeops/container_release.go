@@ -27,7 +27,7 @@ func (r Request) validateContainerRelease() error {
 		r.Project != "" && !resourceName.MatchString(r.Project) ||
 		r.Target != "" && (r.Project == "" || !resourceName.MatchString(r.Target)) ||
 		r.RegistryID != "" && !resourceName.MatchString(r.RegistryID) ||
-		r.ComposeSource != nil || r.Edit != nil || r.ForceRecreate || r.Container != "" ||
+		r.ComposeSource != nil || r.Edit != nil || r.ForceRecreate || (r.Container != "" && !fullID.MatchString(r.Container)) ||
 		r.Tail != 0 || r.ImageID != "" || r.ExpectedImageID != nil || r.Overwrite {
 		return ErrInvalid
 	}

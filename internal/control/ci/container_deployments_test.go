@@ -132,6 +132,13 @@ func TestOneCITokenDeploysLocalAndRemoteTargets(t *testing.T) {
 	const repo = "registry.example/team/app"
 	must(s.RegisterContainerTarget(ctx, "local-project", "local", storage.LocalExecutorID, 1, "app", repo, ""))
 	must(s.RegisterContainerTarget(ctx, "remote-project", "remote", "remote", remoteGeneration, "app", repo, ""))
+	remoteBinding, err := s.FindCIContainerTarget(ctx, admin, "remote", "app", remoteGeneration)
+	must(err)
+	next := remoteBinding
+	next.MigrationContainerID = strings.Repeat("f", 64)
+	_, err = s.UpdateCIBinding(ctx, admin, remoteBinding, next, storage.BindingDecision{})
+	must(err)
+
 	must(s.RegisterAssignedTarget(ctx, "release-project", "release", "remote", remoteGeneration))
 	must(s.RegisterAssignedTarget(ctx, "release-project", "compose-secondary", "remote", remoteGeneration))
 	must(s.RegisterAssignedTarget(ctx, "release-project", "read-only", storage.LocalExecutorID, 1))
@@ -153,6 +160,24 @@ func TestOneCITokenDeploysLocalAndRemoteTargets(t *testing.T) {
 	image := repo + "@sha256:" + strings.Repeat("b", 64)
 	local, err := s.QueueCIContainerDeployment(ctx, token, "local-project", "local", "same-run", image, now)
 	must(err)
+	must(s.RecordAgentCapabilities(ctx, "remote", remoteGeneration, []string{nodecaps.Control, nodecaps.Operation(nodeops.ContainerRelease)}))
+	if _, err := s.QueueCIContainerDeployment(ctx, token, "remote-project", "remote", "old-agent", image, now); !errors.Is(err, nodecaps.ErrIncompatible) {
+		t.Fatalf("legacy Agent admitted a cross-repository operation: %v", err)
+	}
+	must(s.RecordAgentCapabilities(ctx, "remote", remoteGeneration, nodecaps.Supported()))
+	attempt, err := s.QueueCIContainerDeployment(ctx, token, "remote-project", "remote", "failed-pull", image, now)
+	must(err)
+	must(s.RecordAgentCapabilities(ctx, "remote", remoteGeneration, []string{nodecaps.Control, nodecaps.Operation(nodeops.ContainerRelease)}))
+	if _, _, err := s.NextNodeOperation(ctx, "remote", remoteGeneration, now); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("downgraded agent claimed migration: %v", err)
+	}
+	must(s.RecordAgentCapabilities(ctx, "remote", remoteGeneration, nodecaps.Supported()))
+	claimed, _, err := s.NextNodeOperation(ctx, "remote", remoteGeneration, now)
+	must(err)
+	if claimed.Operation != attempt.ID || claimed.Container != next.MigrationContainerID {
+		t.Fatal("missing first migration claim")
+	}
+	must(s.CompleteNodeOperation(ctx, "remote", remoteGeneration, attempt.ID, nodeops.Failed, "registry unavailable", nil, now))
 	remote, err := s.QueueCIContainerDeployment(ctx, token, "remote-project", "remote", "same-run", image, now)
 	must(err)
 	if local.ID == remote.ID || local.Agent != storage.LocalExecutorID || remote.Agent != "remote" {
@@ -164,7 +189,11 @@ func TestOneCITokenDeploysLocalAndRemoteTargets(t *testing.T) {
 	for _, job := range []nodeops.Operation{local, remote} {
 		req, _, err := s.NextNodeOperation(ctx, job.Agent, job.Generation, time.Now())
 		must(err)
-		if req.Operation != job.ID || req.Image != image {
+		expectedID := ""
+		if job.Agent == "remote" {
+			expectedID = next.MigrationContainerID
+		}
+		if req.Operation != job.ID || req.Image != image || req.Container != expectedID {
 			t.Fatalf("bad node claim: %+v", req)
 		}
 		must(s.CompleteNodeOperation(ctx, job.Agent, job.Generation, job.ID, nodeops.Succeeded, "", &nodeops.Result{Image: image}, time.Now()))
@@ -173,6 +202,11 @@ func TestOneCITokenDeploysLocalAndRemoteTargets(t *testing.T) {
 		if result.State != nodeops.Succeeded {
 			t.Fatalf("cannot read scoped operation: %+v", result)
 		}
+	}
+	after, err := s.FindCIContainerTarget(ctx, admin, "remote", "app", remoteGeneration)
+	must(err)
+	if after.MigrationContainerID != "" {
+		t.Fatal("successful migration approval still present")
 	}
 	const compose = `services: {app: {image: 'registry.example/team/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}}`
 	_, err = s.PublishForService(ctx, token, storage.Publication{Project: "release-project", Target: "release", ID: "v1", Compose: compose})

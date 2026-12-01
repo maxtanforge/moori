@@ -26,12 +26,10 @@ const (
 	replacementCleanupMargin   = 5 * time.Second
 )
 
-func (r Runner) replaceContainer(ctx context.Context, req nodeops.Request, expected *container.InspectResponse) (nodeops.Result, error) {
-	operation, cancelOperation := context.WithTimeout(ctx, req.Action.Timeout())
-	defer cancelOperation()
-	deadline, _ := operation.Deadline()
+func (r Runner) replaceContainer(ctx context.Context, req nodeops.Request, expected *container.InspectResponse, expectedImageID string) (nodeops.Result, error) {
+	deadline, _ := ctx.Deadline() // Set by Run for both replacements and releases.
 	workDeadline := deadline.Add(-replacementRecoveryTimeout)
-	ctx, cancelWork := context.WithDeadline(operation, workDeadline)
+	ctx, cancelWork := context.WithDeadline(ctx, workDeadline)
 	defer cancelWork()
 
 	old, err := r.exactContainer(ctx, req.Target)
@@ -58,7 +56,7 @@ func (r Runner) replaceContainer(ctx context.Context, req nodeops.Request, expec
 		}
 	}
 	if old.State.Running {
-		if err := checkReplacementBudget(old.Config.StopTimeout, config.Healthcheck, time.Until(workDeadline)); err != nil {
+		if err := checkReplacementBudget(old.Config.StopTimeout, nil, time.Until(workDeadline)); err != nil {
 			return nodeops.Result{}, err
 		}
 	}
@@ -96,7 +94,7 @@ func (r Runner) replaceContainer(ctx context.Context, req nodeops.Request, expec
 		return nodeops.Result{}, errors.New("Docker could not apply the replacement. The original container was restored.")
 	}
 	var expectsHealth bool
-	if old.State.Running {
+	if old.State.Running || expectedImageID != "" {
 		// A different image can add a health check when Docker merges image defaults.
 		staged, err := r.exactContainer(ctx, stage.ID)
 		if errors.Is(err, errContainerGone) {
@@ -108,10 +106,17 @@ func (r Runner) replaceContainer(ctx context.Context, req nodeops.Request, expec
 		if staged.Config == nil {
 			return discardStage(errors.New("Docker did not return the replacement container configuration"))
 		}
-		if err := checkReplacementBudget(old.Config.StopTimeout, staged.Config.Healthcheck, time.Until(workDeadline)); err != nil {
-			return discardStage(err)
+		if expectedImageID != "" && staged.Image != expectedImageID {
+			return discardStage(errors.New("the release tag changed during container creation"))
 		}
-		expectsHealth = hasReplacementHealthCheck(staged.Config.Healthcheck)
+		if old.State.Running {
+			if err := checkReplacementBudget(old.Config.StopTimeout, staged.Config.Healthcheck, time.Until(workDeadline)); err != nil {
+				return discardStage(err)
+			}
+			expectsHealth = hasReplacementHealthCheck(staged.Config.Healthcheck)
+		}
+	}
+	if old.State.Running {
 		if err := r.Docker.ContainerStop(ctx, old.ID, container.StopOptions{}); err != nil {
 			if errors.Is(dockerMutationError(err), nodeops.ErrOutcomeUnknown) {
 				// Docker can continue stopping the original after the HTTP reply is lost.
@@ -151,38 +156,47 @@ func hasReplacementHealthCheck(config *container.HealthConfig) bool {
 }
 
 func checkReplacementBudget(stopTimeout *int, check *container.HealthConfig, remaining time.Duration) error {
-	stopGrace := 10 * time.Second // Docker's Linux default when StopTimeout is unset.
+	// remaining already excludes the recovery reserve.
+	available := max(remaining, 0).Truncate(time.Second)
+	stopGrace := 10 * time.Second
 	if stopTimeout != nil {
-		seconds := *stopTimeout
-		if seconds < 0 || seconds > int(remaining/time.Second) {
-			return errors.New("the container's stop timeout exceeds the safe replacement budget")
+		if *stopTimeout < 0 {
+			return errors.New("容器配置为无限等待停止，无法保证在替换期限内恢复旧容器")
 		}
-		stopGrace = time.Duration(seconds) * time.Second
+		if *stopTimeout > int(available/time.Second) {
+			return fmt.Errorf("原容器停止超时为 %d 秒，可用时间 %s，旧容器仍在运行", *stopTimeout, available)
+		}
+		stopGrace = time.Duration(*stopTimeout) * time.Second
 	}
 	var healthWindow time.Duration
 	if hasReplacementHealthCheck(check) {
-		interval, timeout, startInterval := check.Interval, check.Timeout, check.StartInterval
+		interval, timeout := check.Interval, check.Timeout
+		if min(interval, timeout, check.StartInterval, check.StartPeriod) < 0 {
+			return errors.New("候选容器的健康检查配置含负时长")
+		}
 		if interval == 0 {
 			interval = 30 * time.Second
 		}
 		if timeout == 0 {
 			timeout = 30 * time.Second
 		}
-		if startInterval == 0 {
-			startInterval = 5 * time.Second
+		if check.StartPeriod > 0 {
+			startInterval := check.StartInterval
+			if startInterval == 0 {
+				startInterval = 5 * time.Second
+			}
+			// A successful startup probe can mark the container healthy immediately.
+			// Allow for engines scheduling the first probe on the regular interval.
+			interval = max(interval, startInterval)
 		}
-		if min(interval, timeout, startInterval, check.StartPeriod) < 0 ||
-			max(interval, timeout, startInterval, check.StartPeriod) > remaining {
-			return errors.New("the replacement's health check exceeds the safe replacement budget")
+		if max(interval, timeout) > remaining {
+			return fmt.Errorf("候选容器健康检查间隔 %s，单次超时 %s，可用时间 %s，旧容器仍在运行", interval, timeout, available)
 		}
 		healthWindow = interval + timeout
-		if check.StartPeriod != 0 {
-			// A starting probe can still be running when Docker's grace period ends.
-			healthWindow = check.StartPeriod + max(interval+2*timeout, startInterval+timeout)
-		}
 	}
-	if stopGrace+healthWindow+replacementMutationMargin+replacementCleanupMargin > remaining {
-		return errors.New("the container's stop and health settings leave insufficient time for a safe replacement")
+	required := stopGrace + healthWindow + replacementMutationMargin + replacementCleanupMargin
+	if required > remaining {
+		return fmt.Errorf("替换至少需要 %s（停止 %s、健康探测 %s、切换及清理 %s），可用 %s，另预留 %s 用于恢复；旧容器仍在运行", required, stopGrace, healthWindow, replacementMutationMargin+replacementCleanupMargin, available, replacementRecoveryTimeout)
 	}
 	return nil
 }

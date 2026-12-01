@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/nodeops"
 	"github.com/maxtanforge/moori/internal/core/registry"
 )
@@ -26,17 +27,18 @@ const nodeOperationPrincipalAllowed = `((substr(q.actor,1,3)<>'ci:' AND EXISTS(S
 type CIPipelineTarget struct {
 	InstanceID string `json:"instance_id"`
 	// Drift fields describe an older partial assignment, only when it differs.
-	AssignmentMismatch bool   `json:"assignment_mismatch,omitempty"`
-	AssignedNode       string `json:"assigned_node,omitempty"`
-	AssignedGeneration int64  `json:"assigned_generation,omitempty"`
-	Project            string `json:"project"`
-	Target             string `json:"target"`
-	Kind               string `json:"kind"`
-	Node               string `json:"node"`
-	Generation         int64  `json:"generation"`
-	Container          string `json:"container,omitempty"`
-	Repository         string `json:"repository,omitempty"`
-	RegistryID         string `json:"registry_id,omitempty"`
+	AssignmentMismatch   bool   `json:"assignment_mismatch,omitempty"`
+	AssignedNode         string `json:"assigned_node,omitempty"`
+	AssignedGeneration   int64  `json:"assigned_generation,omitempty"`
+	Project              string `json:"project"`
+	Target               string `json:"target"`
+	Kind                 string `json:"kind"`
+	Node                 string `json:"node"`
+	Generation           int64  `json:"generation"`
+	Container            string `json:"container,omitempty"`
+	Repository           string `json:"repository,omitempty"`
+	RegistryID           string `json:"registry_id,omitempty"`
+	MigrationContainerID string `json:"migration_container_id,omitempty"`
 }
 
 func (s *Store) RegisterContainerTarget(ctx context.Context, project, target, agent string, generation int64, name, repository, registryID string) error {
@@ -57,6 +59,17 @@ type CITargetInputError string
 func (e CITargetInputError) Error() string { return string(e) }
 func (e CITargetInputError) Unwrap() error { return ErrInvalid }
 
+// CITargetCreateConflict identifies the resource that prevents a new binding.
+type CITargetCreateConflict struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Project string `json:"project,omitempty"`
+	Target  string `json:"target,omitempty"`
+}
+
+func (e *CITargetCreateConflict) Error() string { return e.Message }
+func (e *CITargetCreateConflict) Unwrap() error { return ErrConflict }
+
 func (s *Store) createPipelineTarget(ctx context.Context, session string, b *CIPipelineTarget) error {
 	if err := b.validate(); err != nil {
 		return err
@@ -76,9 +89,18 @@ func (s *Store) createPipelineTarget(ctx context.Context, session string, b *CIP
 	if err = requireRecoveryComplete(ctx, tx); err != nil {
 		return err
 	}
-	err = tx.QueryRowContext(ctx, `INSERT INTO targets(id,project) SELECT ?,? WHERE EXISTS(SELECT 1 FROM agent_certificates WHERE agent=? AND generation=?) ON CONFLICT DO NOTHING RETURNING instance_id`, b.Target, b.Project, b.Node, b.Generation).Scan(&b.InstanceID)
+	err = tx.QueryRowContext(ctx, `INSERT INTO targets(id,project) SELECT ?,? WHERE EXISTS(SELECT 1 FROM agent_certificates WHERE agent=? AND generation=?) ON CONFLICT(id) DO NOTHING RETURNING instance_id`, b.Target, b.Project, b.Node, b.Generation).Scan(&b.InstanceID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ErrConflict
+		var project string
+		err = tx.QueryRowContext(ctx, "SELECT project FROM targets WHERE id=?", b.Target).Scan(&project)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return &CITargetCreateConflict{Code: "node_changed", Message: "所选节点当前没有匹配的注册记录，请重新读取节点并确认已完成注册。"}
+		case err != nil:
+			return err
+		default:
+			return &CITargetCreateConflict{Code: "target_exists", Project: project, Target: b.Target, Message: "部署环境标识 " + b.Target + " 已被应用 " + project + " 使用。请打开已有环境或更换标识。"}
+		}
 	}
 	if err != nil {
 		return err
@@ -90,8 +112,16 @@ func (s *Store) createPipelineTarget(ctx context.Context, session string, b *CIP
 		if err := authorizeWebhookRegistry(ctx, tx, b.binding(), b.probeImage()); err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO ci_container_targets(target,agent,generation,name,repository,registry_id) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING`, b.Target, b.Node, b.Generation, b.Container, b.Repository, b.RegistryID)
-		if err = expectOne(res, err, ErrConflict); err != nil {
+		res, err := tx.ExecContext(ctx, `INSERT INTO ci_container_targets(target,agent,generation,name,repository,registry_id,migration_container_id) VALUES(?,?,?,?,?,?,?) ON CONFLICT(agent,generation,name) DO NOTHING`, b.Target, b.Node, b.Generation, b.Container, b.Repository, b.RegistryID, b.MigrationContainerID)
+		err = expectOne(res, err, ErrConflict)
+		if errors.Is(err, ErrConflict) {
+			var project, target string
+			if err := tx.QueryRowContext(ctx, `SELECT t.project,t.id FROM ci_container_targets c JOIN targets t ON t.id=c.target WHERE c.agent=? AND c.generation=? AND c.name=?`, b.Node, b.Generation, b.Container).Scan(&project, &target); err != nil {
+				return err
+			}
+			return &CITargetCreateConflict{Code: "container_bound", Project: project, Target: target, Message: "此节点的容器 " + b.Container + " 已绑定到 " + project + " / " + target + "。请打开已有环境或选择其他容器。"}
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -139,10 +169,14 @@ func (b *CIPipelineTarget) validate() error {
 		if op.Validate() != nil {
 			return CITargetInputError("容器名称须以英文字母或数字开头，最多 128 位，可包含点、下划线和短横线。")
 		}
+		op.Container = b.MigrationContainerID
+		if op.Validate() != nil {
+			return CITargetInputError("请从节点快照重新选择需要迁移的容器。")
+		}
 		if b.binding().operation(probe).Validate() != nil {
 			return CITargetInputError("共享仓库凭证标识无效，请重新选择凭证。")
 		}
-	} else if b.Container != "" || b.Repository != "" || b.RegistryID != "" {
+	} else if b.Container != "" || b.Repository != "" || b.RegistryID != "" || b.MigrationContainerID != "" {
 		return CITargetInputError("Compose 部署环境不能绑定单个容器、镜像仓库或仓库凭证。")
 	}
 	return nil
@@ -173,10 +207,10 @@ func (s *Store) QueueCIContainerDeployment(ctx context.Context, token, project, 
 	}
 	b := CIPipelineTarget{Project: project, Target: target}
 	var placementOK bool
-	err = tx.QueryRowContext(ctx, `SELECT b.agent,b.generation,b.name,b.repository,b.registry_id,
+	err = tx.QueryRowContext(ctx, `SELECT b.agent,b.generation,b.name,b.repository,b.registry_id,b.migration_container_id,
  EXISTS(SELECT 1 FROM target_assignments a WHERE a.target=b.target AND a.agent=b.agent AND a.generation=b.generation)
  FROM ci_container_targets b JOIN targets t ON t.id=b.target WHERE b.target=?`, target).
-		Scan(&b.Node, &b.Generation, &b.Container, &b.Repository, &b.RegistryID, &placementOK)
+		Scan(&b.Node, &b.Generation, &b.Container, &b.Repository, &b.RegistryID, &b.MigrationContainerID, &placementOK)
 	if err != nil {
 		return op, err
 	}
@@ -207,7 +241,14 @@ func (s *Store) QueueCIContainerDeployment(ctx context.Context, token, project, 
 	if err = authorizeWebhookRegistry(ctx, tx, binding, image); err != nil {
 		return op, err
 	}
-	op, err = s.queueNodeOperation(ctx, tx, "ci:"+credential, b.Node, b.Generation, binding.operation(image), now)
+	command := binding.operation(image)
+	command.Container = b.MigrationContainerID
+	if command.Container != "" {
+		if err = requireNodeCapability(ctx, tx, b.Node, b.Generation, nodecaps.RepositoryMigration); err != nil {
+			return op, err
+		}
+	}
+	op, err = s.queueNodeOperation(ctx, tx, "ci:"+credential, b.Node, b.Generation, command, now)
 	if err != nil {
 		return op, err
 	}

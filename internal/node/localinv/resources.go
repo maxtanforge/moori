@@ -195,7 +195,7 @@ func containerRows(ctx context.Context, d Docker, rows []container.Summary, prev
 	running := 0
 	out := make([]Container, 0, len(rows))
 	for _, r := range rows {
-		c := Container{ID: shortID(r.ID), FullID: r.ID, Image: r.Image, ImageID: r.ImageID, State: string(r.State), Status: r.Status, ComposeProject: r.Labels["com.docker.compose.project"], ComposeService: r.Labels["com.docker.compose.service"]}
+		c := Container{ID: shortID(r.ID), FullID: r.ID, Created: r.Created, Image: r.Image, ImageID: r.ImageID, State: string(r.State), Status: r.Status, ComposeProject: r.Labels["com.docker.compose.project"], ComposeService: r.Labels["com.docker.compose.service"]}
 		if len(r.Names) > 0 {
 			c.Name = strings.TrimPrefix(r.Names[0], "/")
 		}
