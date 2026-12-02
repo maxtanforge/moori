@@ -60,7 +60,7 @@ func (r Request) validateImageOperation() error {
 	if r.RegistryID != "" || r.Project != "" || r.Target != "" {
 		return ErrInvalid
 	}
-	if r.Action == ImageTagPreview && r.ExpectedImageID == nil && !r.Overwrite {
+	if (r.Action == ImageTagPreview || r.Action == ImageUntag) && r.ExpectedImageID == nil && !r.Overwrite {
 		return nil
 	}
 	if r.Action == ImageTag && r.ExpectedImageID != nil && (*r.ExpectedImageID == "" || ValidImageID(*r.ExpectedImageID)) {

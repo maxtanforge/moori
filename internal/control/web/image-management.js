@@ -37,9 +37,10 @@ export function imageManagementActions(node,item,detail = false) {
   if (!/^sha256:[0-9a-f]{64}$/.test(imageID)) return null;
   const remove = maintenanceOperationButton('删除',node,item.tags?.[0] || imageID,
     {action:'image.delete',image_id:imageID},'确认删除此镜像？删除后需要重新拉取或导入才能使用。执行前会重新检查容器引用。',true);
-  remove.disabled = item.container_count !== 0;
+  const multipleTags = (item.tags || []).length > 1;
+  remove.disabled = item.container_count !== 0 || multipleTags;
   remove.title = item.container_count > 0 ? '镜像被容器使用，无法删除（包括已停止的容器）' :
-    item.container_count === 0 ? '删除未使用的镜像' : '使用状态未知，请刷新或更新节点后重试';
+    item.container_count === 0 ? (multipleTags ? '请在管理标签中先移除多余标签' : '删除未使用的镜像') : '使用状态未知，请刷新或更新节点后重试';
   return managementActions(
     managementButton('导出',() => openImageExport(node,imageID)),
     !detail && workspaceLink(nodePath(node.id,'images',imageID),'管理标签','editor-link'),remove
@@ -167,7 +168,18 @@ function openImagePush(node,imageID,reference) {
 
 export function clearImageDetailEditor() { imageDetailEditor = undefined; }
 
-export function buildImageTagPanels(node,item,imageID,manageable = true) {
+function imageTagIdentity(tag) {
+  const parts = imageTagParts(tag);
+  return parts ? parts.host + '/' + parts.repository + ':' + tag.split(':').at(-1) : tag;
+}
+
+export function forgetRemovedImageTag(node,imageID,tag) {
+  if (imageDetailEditor?.key === JSON.stringify([accountEpoch,node.id,node.generation,imageID])) {
+    imageDetailEditor.added.delete(imageTagIdentity(tag));
+  }
+}
+
+export function buildImageTagPanels(node,item,imageID,manageable = true,capabilities = []) {
   if (!/^sha256:[0-9a-f]{64}$/.test(imageID)) return [];
   const key = JSON.stringify([accountEpoch,node.id,node.generation,imageID]);
   if (imageDetailEditor?.key !== key) clearImageDetailEditor();
@@ -176,29 +188,35 @@ export function buildImageTagPanels(node,item,imageID,manageable = true) {
   }
   const {panel,added = new Map()} = imageDetailEditor || {};
   const tags = new Map();
-  const tagIdentity = tag => {
-    const parts = imageTagParts(tag);
-    return parts ? `${parts.host}/${parts.repository}:${tag.split(':').at(-1)}` : tag;
-  };
   for (const tag of item.tags || []) {
-    const key = tagIdentity(tag);
+    const key = imageTagIdentity(tag);
     added.delete(key);
     tags.set(key,tag);
   }
   const list = workspaceText('ul','','image-tag-list');
+  const multipleTags = tags.size + added.size > 1;
+  const canRemoveTag = node.id === '@local' || capabilities.includes('image.untag/1');
   for (const [key,tag] of [...tags,...added]) {
     const row = workspaceText('li');
     row.append(workspaceText('code',tag));
     if (manageable && imageTagParts(tag)) {
       const button = actionIcon(managementButton('推送',() => openImagePush(node,imageID,tag)),'upload','推送 ' + tag);
       button.dataset.resourceFocus = 'image-tag:' + key;
-      row.append(button);
+      const remove = actionIcon(maintenanceOperationButton('移除标签',node,tag,
+        {action:'image.untag',image_id:imageID,image:tag},'移除当前节点上的这个标签。镜像仍可通过其他标签使用。',true),'remove','移除标签 ' + tag);
+      remove.disabled = !canRemoveTag || !multipleTags;
+      remove.title = !canRemoveTag ? '更新此节点的 Agent 后可移除标签' :
+        multipleTags ? '移除标签 ' + tag : '最后一个标签随删除镜像一起移除';
+      remove.dataset.resourceFocus = 'image-tag-remove:' + key;
+      row.append(managementActions(button,remove));
     }
     list.append(row);
   }
   const tagPanel = workspaceText('section','','image-tags-panel');
   const heading = workspaceText('h3','镜像标签');
   tagPanel.append(heading,list.childElementCount ? list : workspaceText('p','此镜像暂无标签。','work-note'));
+  if (manageable && multipleTags) tagPanel.append(workspaceText('p',canRemoveTag ?
+    '移除多余标签后，可以删除未被容器引用的镜像。' : '更新此节点的 Agent 后可移除多余标签。','work-note'));
   return manageable ? [tagPanel,panel] : [tagPanel];
 }
 

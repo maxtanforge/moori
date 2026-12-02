@@ -12,6 +12,11 @@ func TestImageOperationsScopeAndConfirmation(t *testing.T) {
 		name, body string
 		valid      bool
 	}{
+		{"untag explicit reference", `{"action":"image.untag","image_id":"ID","image":"alpine:edge"}`, true},
+		{"untag cannot select by digest", `{"action":"image.untag","image_id":"ID","image":"alpine@ID"}`, false},
+		{"untag requires immutable image", `{"action":"image.untag","image":"alpine:edge"}`, false},
+		{"untag cannot force", `{"action":"image.untag","image_id":"ID","image":"alpine:edge","overwrite":true}`, false},
+		{"untag cannot select registry credentials", `{"action":"image.untag","image_id":"ID","image":"alpine:edge","registry_id":"example"}`, false},
 		{"delete immutable image", `{"action":"image.delete","image_id":"ID"}`, true},
 		{"delete requires full ID", `{"action":"image.delete","image_id":"app:latest"}`, false},
 		{"delete cannot force", `{"action":"image.delete","image_id":"ID","overwrite":true}`, false},

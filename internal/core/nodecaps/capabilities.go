@@ -58,6 +58,7 @@ func Supported() []string {
 		nodeops.RegistryPull,
 		nodeops.ImageTagPreview,
 		nodeops.ImageTag,
+		nodeops.ImageUntag,
 		nodeops.ImageDelete,
 		nodeops.ImagePush,
 		nodeops.ImageExport,

@@ -39,6 +39,7 @@ const (
 	RegistryPull             Action = "image.pull"
 	ImageTagPreview          Action = "image.tag-preview"
 	ImageTag                 Action = "image.tag"
+	ImageUntag               Action = "image.untag"
 	ImageDelete              Action = "image.delete"
 	ImagePush                Action = "image.push"
 	ImageExport              Action = "image.export"
@@ -144,7 +145,7 @@ func (r Request) Validate() error {
 	if r.ComposeSource != nil {
 		return ErrInvalid
 	}
-	if r.Action == ImageTagPreview || r.Action == ImageTag || r.Action == ImageDelete || r.Action == ImagePush || r.Action.Archive() {
+	if r.Action == ImageTagPreview || r.Action == ImageTag || r.Action == ImageUntag || r.Action == ImageDelete || r.Action == ImagePush || r.Action.Archive() {
 		return r.validateImageOperation()
 	}
 	if r.ImageID != "" || r.ExpectedImageID != nil || r.Overwrite {

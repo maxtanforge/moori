@@ -1215,14 +1215,16 @@ try {
       const imageRefreshAt = new Date().toISOString();
       const pullObserved = Date.parse(imageRefreshAt) + 120000;
       const wallClock = Date.now;
-      let pullPolls = 0, postPullReads = 0;
+      let pullPolls = 0, postPullReads = 0, untagFinished = false, untagRefreshReads = 0;
+      const untagObserved = new Date(Date.parse(imageRefreshAt)+61000).toISOString();
       const operations = '/api/v1/nodes/%40local/operations';
       window.fetch = (path,options) => {
         if (path === '/api/v1/nodes/%40local/resources') return imageFetch(path,{...options,headers:{}}).then(async response => {
           const snapshot = await response.json();
           const before = !imageCalls.some(item=>item.action==='image.delete') || ++imageRefreshReads === 1;
           if (before) {
-            snapshot.overview.images.push({full_id:'sha256:'+'b'.repeat(64),tags:['unused:v1'],container_count:0});
+            const tags = untagFinished && ++untagRefreshReads > 1 ? ['unused:v1'] : ['unused:v1','unused:backup'];
+            snapshot.overview.images.push({full_id:'sha256:'+'b'.repeat(64),tags,container_count:0});
             snapshot.overview.image_count++;
           }
           snapshot.updated_at = before ? new Date(Date.parse(imageRefreshAt)-1).toISOString() : imageRefreshAt;
@@ -1256,6 +1258,13 @@ try {
         }
         if (path.startsWith(operations + '/image.')) {
           const action = path.split('/').at(-1);
+          if (action === 'image.untag') {
+            untagFinished = true;
+            return Promise.resolve(Response.json({id:action,state:'succeeded',action,result:{
+              image_id:'sha256:'+'b'.repeat(64),resource_observed_at:untagObserved,
+              image_references:{tags:['unused:v1'],digests:[]}
+            }}));
+          }
           if (action === 'image.pull') {
             if (++pullPolls === 1) {
               Date.now = () => wallClock() + 46000;
@@ -1286,7 +1295,20 @@ try {
     assert.match(await evaluate("deleteTestList.textContent"), /未使用/);
     assert.match(await evaluate("deleteTestList.textContent"), /使用状态未知/);
     assert.deepEqual(await evaluate("[...deleteTestList.querySelectorAll('button.danger')].map(button=>button.disabled)"),[true,false,true]);
-    await evaluate("[...document.querySelectorAll('#resource-view tbody tr')].find(row=>row.textContent.includes('unused:v1')).querySelector('button.danger').click()");
+    const unusedRow = "[...document.querySelectorAll('#resource-view tbody tr')].find(row=>row.textContent.includes('unused:v1'))";
+    assert.equal(await evaluate(unusedRow + ".querySelector('button.danger').disabled"),true);
+    await evaluate(unusedRow + ".querySelector('a[data-list-key]').click()");
+    await until("document.querySelector('.image-tag-list button[aria-label=\"移除标签 unused:backup\"]')");
+    await evaluate('document.querySelector(\'.image-tag-list button[aria-label="移除标签 unused:backup"]\').click()');
+    assert.equal(await evaluate("imageCalls.some(item=>item.action==='image.untag')"),false);
+    await evaluate("[...document.querySelectorAll('#management-content button')].find(button=>button.textContent==='确认移除标签').click()");
+    await until("document.querySelector('.image-tag-list button[aria-label=\"移除标签 unused:v1\"]')?.disabled === true && !document.querySelector('.image-tag-list').textContent.includes('unused:backup')");
+    assert.deepEqual(await evaluate("imageCalls.find(item=>item.action==='image.untag')"),{
+      action:'image.untag',image_id:'sha256:'+'b'.repeat(64),image:'unused:backup',generation:1
+    });
+    await evaluate("document.querySelector('#node-resource-nav a[data-category=images]').click()");
+    await until(unusedRow + "?.querySelector('button.danger')?.disabled === false");
+    await evaluate(unusedRow + ".querySelector('button.danger').click()");
     assert.equal(await evaluate("imageCalls.some(item=>item.action==='image.delete')"),false,'opening confirmation must not delete');
     assert.match(await evaluate("document.getElementById('management-title').textContent"),/删除.*unused:v1/);
     await evaluate("[...document.querySelectorAll('#management-content button')].find(button=>button.textContent==='确认删除').click()");

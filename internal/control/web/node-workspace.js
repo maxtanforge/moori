@@ -1745,7 +1745,7 @@ function buildResourceDetail(id,category,key,view) {
     related = containers.filter(container => containerImage(container,view) === item);
     facts = [['镜像 ID',copyableID(key)],['镜像版本',item.version || '—'],['本地标签',joined(item.tags)],['镜像摘要',joined(item.digests)],['使用状态',imageUsage(item)],
       ['大小',formatBytes(item.size)],['创建时间',inventoryCreatedTime(item.created)]];
-    page.append(...buildImageTagPanels(node,item,key,manageable));
+    page.append(...buildImageTagPanels(node,item,key,manageable,nodeSnapshot?.capabilities || []));
     actions = imageManagementActions(node,item,true);
   } else if (category === 'networks') {
     related = containers.filter(container => container.networks?.includes(item.name));

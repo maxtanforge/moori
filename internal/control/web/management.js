@@ -4,7 +4,7 @@ import {listContainerWebhooks,editContainerWebhook} from './webhook-management.j
 import {listAlertSettings} from './alert-settings.js';
 import {clearCICredential,parseCISettingsRoute,listCITargets,listCITokens} from './ci-management.js';
 import {listPlatformAudit} from './platform-audit.js';
-import {discoveredRegistryHosts,imageRegistryChoices,imageRegistryParts,imageRegistryScopes,registryScopeOptions} from './image-management.js';
+import {discoveredRegistryHosts,imageRegistryChoices,imageRegistryParts,imageRegistryScopes,registryScopeOptions,forgetRemovedImageTag} from './image-management.js';
 import {nodePath,nodeCategories,nodeRoute,assertNodeManagementReady,rememberNodeResourceChange,rememberContainerLifecycle,captureInventoryPosition,restoreInventoryPosition,renderWorkspaceBody,resourceLink,workspaceNodeName} from './node-workspace.js';
 import {openMaintainedDeployment} from './compose-maintenance.js';
 import {resourceChoiceOptions} from './container-maintenance.js';
@@ -254,7 +254,7 @@ const operationLabels = {
   'container.resources':'更新资源限制', 'container.rename':'容器改名', 'container.remove':'删除容器', 'container.replace':'重建容器', 'container.release':'发布容器',
   'compose.remove':'删除 Compose 项目', 'compose.source-create':'创建 Compose 项目',
   'compose.source-save':'保存 Compose 源文件', 'compose.source-deploy':'部署 Compose 源文件',
-  'image.pull':'拉取镜像', 'image.tag':'标记镜像', 'image.delete':'删除镜像',
+  'image.pull':'拉取镜像', 'image.tag':'标记镜像', 'image.untag':'移除镜像标签', 'image.delete':'删除镜像',
   'image.push':'推送镜像', 'image.import':'导入镜像',
   'network.create':'创建网络', 'network.delete':'删除网络', 'network.connect':'连接网络',
   'network.disconnect':'断开网络', 'volume.create':'创建卷', 'volume.delete':'删除卷'
@@ -270,7 +270,7 @@ const operationInventorySections = {
   'container.pause':['containers'], 'container.resume':['containers'],
   'compose.remove':composeInventory, 'compose.source-create':composeInventory,
   'compose.source-deploy':composeInventory,
-  'image.pull':['images'], 'image.tag':['images'], 'image.delete':['images'], 'image.import':['images'],
+  'image.pull':['images'], 'image.tag':['images'], 'image.untag':['images'], 'image.delete':['images'], 'image.import':['images'],
   'network.create':['networks'], 'network.delete':['networks'],
   'network.connect':['networks','containers'], 'network.disconnect':['networks','containers'],
   'volume.create':['volumes'], 'volume.delete':['volumes']
@@ -334,6 +334,15 @@ function applyConfirmedResourceOperation(node,command,job) {
     case 'network.delete':
     case 'container.remove':
       return rememberNodeResourceChange(node,operationCategories[command.action.split('.')[0]],command.target,null,observed);
+    case 'image.untag':
+      if (result.image_id !== command.image_id) return;
+      forgetRemovedImageTag(node,command.image_id,command.image);
+      if (result.image_removed_at) return rememberNodeResourceChange(node,'images',command.image_id,null,result.image_removed_at);
+      if (observed && result.image_references) {
+        const {tags,digests} = result.image_references;
+        return rememberNodeResourceChange(node,'images',command.image_id,{tags:tags || [],digests:digests || []},observed);
+      }
+      break;
     case 'image.delete':
       return rememberNodeResourceChange(node,'images',command.image_id,null,result.image_removed_at);
     default:
@@ -618,7 +627,8 @@ export async function reportOperation(node, initial, surface) {
       back.textContent = '返回容器列表';
     }
   }
-  if (job.state === 'succeeded' && command?.action === 'image.delete' &&
+  if (job.state === 'succeeded' && (command?.action === 'image.delete' ||
+      command?.action === 'image.untag' && job.result?.image_removed_at) &&
       nodeRoute?.id === node.id && nodeRoute.category === 'images') {
     if (nodeRoute.resource === command.image_id) {
       surface.leave();
@@ -633,6 +643,11 @@ export async function reportOperation(node, initial, surface) {
     } else {
       renderWorkspaceBody();
     }
+  }
+  if (job.state === 'succeeded' && command?.action === 'image.untag' && !job.result?.image_removed_at &&
+      nodeRoute?.id === node.id && nodeRoute.category === 'images') {
+    surface.leave?.();
+    renderWorkspaceBody();
   }
   if (job.state === 'succeeded' && nodeRoute?.id === node.id && nodeRoute.category === 'containers' && lifecycleLabel) {
     surface.leave?.();
@@ -652,6 +667,9 @@ export function containerOperationMessage(message) {
   if (message === 'Docker stopped reporting image pull progress') return 'Docker 已连续 15 分钟未返回拉取进度，等待已结束。';
   if (message === 'The node restarted before confirming the Docker operation. Refresh resources before retrying.') return '节点在确认操作结果前已重启。';
   if (message === 'Docker did not confirm the result. Refresh resources before retrying.') return 'Docker 执行中断，节点未收到最终确认。';
+  if (message === 'the image tag changed; refresh the image tags') return '标签已变更，请刷新镜像详情后重试。';
+  if (message === 'use delete image to remove its last tag') return '这是最后一个标签，请通过「删除镜像」操作移除。';
+  if (message === 'remove extra image tags before deleting the image') return '此镜像有多个标签，请先在镜像详情中移除多余标签。';
   if (message === 'Docker image is used by a container; remove the container first') return '镜像被容器使用，无法删除。请先删除引用它的容器（包括已停止的容器）。';
   if (message === 'Docker volume is referenced by a container') return '卷仍被容器引用，无法删除。请检查关联容器，包括已经停止的容器。';
   if (message === 'Docker network is referenced by a container') return '网络仍连着容器，无法删除。请先断开连接，或通过 Compose 项目调整。';

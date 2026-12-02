@@ -23,7 +23,7 @@ func nodeOperationHistoryTarget(req nodeops.Request) string {
 	switch req.Action {
 	case nodeops.ContainerRename, nodeops.ContainerCreate, nodeops.ContainerRelease, nodeops.VolumeCreate, nodeops.NetworkCreate:
 		return req.Name
-	case nodeops.RegistryPull, nodeops.ImagePush, nodeops.ImageTag:
+	case nodeops.RegistryPull, nodeops.ImagePush, nodeops.ImageTag, nodeops.ImageUntag:
 		return req.Image
 	case nodeops.ImageDelete:
 		return req.ImageID

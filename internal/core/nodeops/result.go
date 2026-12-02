@@ -24,9 +24,15 @@ type Result struct {
 	Truncated          bool                       `json:"truncated,omitempty"`
 	Image              string                     `json:"image,omitempty"`
 	ImageID            string                     `json:"image_id,omitempty"`
+	ImageReferences    *ImageReferences           `json:"image_references,omitempty"`
 	ImageRemovedAt     string                     `json:"image_removed_at,omitempty"`
 	CurrentImageID     string                     `json:"current_image_id,omitempty"`
 	Images             []string                   `json:"images,omitempty"`
+}
+
+type ImageReferences struct {
+	Tags    []string `json:"tags"`
+	Digests []string `json:"digests"`
 }
 
 const MaxContainerEditConfigBytes = 64 << 10

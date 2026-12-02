@@ -102,6 +102,8 @@ func (r Runner) Run(ctx context.Context, req nodeops.Request) (nodeops.Result, e
 		return r.releaseContainer(ctx, req)
 	case nodeops.ImageTagPreview, nodeops.ImageTag:
 		return r.tagImage(ctx, req)
+	case nodeops.ImageUntag:
+		return r.untagImage(ctx, req)
 	case nodeops.ImageDelete:
 		return r.deleteImage(ctx, req)
 	case nodeops.ContainerCreate:

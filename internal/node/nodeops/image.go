@@ -22,6 +22,16 @@ func (r Runner) deleteImage(ctx context.Context, req nodeops.Request) (nodeops.R
 			return nodeops.Result{}, errors.New("Docker image is used by a container; remove the container first")
 		}
 	}
+	current, err := r.Docker.ImageInspect(ctx, req.ImageID)
+	if err != nil {
+		return nodeops.Result{}, dockerError(err)
+	}
+	if current.ID != req.ImageID {
+		return nodeops.Result{}, errors.New("Docker image identity changed")
+	}
+	if len(imageTags(current.RepoTags)) > 1 {
+		return nodeops.Result{}, errors.New("remove extra image tags before deleting the image")
+	}
 	// Docker rechecks references at removal, including containers created after
 	// the list above. Never force deletion or prune parent images implicitly.
 	_, err = r.Docker.ImageRemove(ctx, req.ImageID, image.RemoveOptions{Force: false, PruneChildren: false})
@@ -29,6 +39,59 @@ func (r Runner) deleteImage(ctx context.Context, req nodeops.Request) (nodeops.R
 		return nodeops.Result{}, dockerMutationError(err)
 	}
 	return nodeops.Result{ImageID: req.ImageID, ImageRemovedAt: time.Now().UTC().Format(time.RFC3339Nano)}, nil
+}
+
+func imageTags(refs []string) map[string]struct{} {
+	tags := make(map[string]struct{}, len(refs))
+	for _, ref := range refs {
+		if tag, err := nodeops.TaggedImage(ref); err == nil {
+			tags[tag] = struct{}{}
+		}
+	}
+	return tags
+}
+
+func (r Runner) untagImage(ctx context.Context, req nodeops.Request) (nodeops.Result, error) {
+	tag, err := nodeops.TaggedImage(req.Image)
+	if err != nil {
+		return nodeops.Result{}, err
+	}
+	current, err := r.Docker.ImageInspect(ctx, tag)
+	if errdefs.IsNotFound(err) || err == nil && current.ID != req.ImageID {
+		return nodeops.Result{}, errors.New("the image tag changed; refresh the image tags")
+	}
+	if err != nil {
+		return nodeops.Result{}, dockerError(err)
+	}
+	tags := imageTags(current.RepoTags)
+	if _, ok := tags[tag]; !ok {
+		return nodeops.Result{}, errors.New("the image tag changed; refresh the image tags")
+	}
+	if len(tags) <= 1 {
+		return nodeops.Result{}, errors.New("use delete image to remove its last tag")
+	}
+	// Docker's tag removal does not expose a compare-and-delete operation.
+	// The dispatch fence serializes Moori mutations on this node. Docker also
+	// checks references at removal, with force and parent pruning disabled.
+	_, err = r.Docker.ImageRemove(ctx, tag, image.RemoveOptions{})
+	if err != nil {
+		return nodeops.Result{}, dockerMutationError(err)
+	}
+	observed := time.Now().UTC().Format(time.RFC3339Nano)
+	after, err := r.Docker.ImageInspect(ctx, req.ImageID)
+	if errdefs.IsNotFound(err) {
+		return nodeops.Result{Image: tag, ImageID: req.ImageID, ImageRemovedAt: observed}, nil
+	}
+	if err != nil || after.ID != req.ImageID {
+		return nodeops.Result{}, nodeops.ErrOutcomeUnknown
+	}
+	if _, stillTagged := imageTags(after.RepoTags)[tag]; stillTagged {
+		return nodeops.Result{}, nodeops.ErrOutcomeUnknown
+	}
+	return nodeops.Result{
+		Image: tag, ImageID: req.ImageID, ResourceObservedAt: observed,
+		ImageReferences: &nodeops.ImageReferences{Tags: after.RepoTags, Digests: after.RepoDigests},
+	}, nil
 }
 
 func (r Runner) tagImage(ctx context.Context, req nodeops.Request) (nodeops.Result, error) {
