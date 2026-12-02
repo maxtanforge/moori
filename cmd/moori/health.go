@@ -173,7 +173,16 @@ func evaluateHosts(ctx context.Context, control *storage.Store, metrics *observa
 			if agent.ID == storage.LocalExecutorID && !includeLocal {
 				continue
 			}
-			if err := metrics.EvaluateWithPolicy(ctx, agent.ID, agent.Generation, time.Now(), policy); err != nil && firstError == nil {
+			now := time.Now()
+			planned, err := control.PlannedAgentRestart(ctx, agent.ID, agent.Generation, now)
+			if err != nil && firstError == nil {
+				firstError = err
+			}
+			evaluate := metrics.EvaluateWithPolicy
+			if planned {
+				evaluate = metrics.EvaluateDuringRestart
+			}
+			if err := evaluate(ctx, agent.ID, agent.Generation, now, policy); err != nil && firstError == nil {
 				firstError = err
 			}
 		}

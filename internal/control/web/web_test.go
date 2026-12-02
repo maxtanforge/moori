@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -106,7 +107,10 @@ func TestConsoleModulesResolveImports(t *testing.T) {
 		}
 		return string(data)
 	}
-	modules := []string{"app.js", "api.js", "ui-components.js", "management.js", "terminal.js", "user-management.js", "webhook-management.js", "alert-settings.js", "ci-management.js", "platform-audit.js", "image-management.js", "monitoring.js", "node-workspace.js", "maintenance-page.js", "compose-maintenance.js", "container-maintenance.js"}
+	modules, err := fs.Glob(assets, "*.js")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, module := range modules {
 		exports[module] = map[string]bool{}
 		source := read(module)

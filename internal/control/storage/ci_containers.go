@@ -13,17 +13,22 @@ import (
 // The receipt ties a CI operation to a live token and the original placement.
 // Other node operations keep their existing platform administrator check.
 const nodeOperationPrincipalAllowed = `((substr(q.actor,1,3)<>'ci:' AND EXISTS(SELECT 1 FROM platform_admins WHERE user_id=q.actor))
- OR (q.action='container.release' AND EXISTS (
+ OR (EXISTS (
  SELECT 1 FROM ci_container_deliveries d JOIN service_credentials c ON c.id=d.credential
  JOIN ci_container_targets b ON b.target=d.target JOIN targets t ON t.id=b.target
  JOIN target_assignments a ON a.target=t.id
- JOIN ci_credential_grants g ON g.credential=c.id AND g.project=t.project AND g.target=t.id
+ JOIN ci_effective_grants g ON g.credential=c.id AND g.project=t.project AND g.target=t.id
+ LEFT JOIN ci_declaration_runs r ON r.operation=d.operation AND r.credential=c.id AND r.target=d.target
  WHERE d.operation=q.id AND q.actor='ci:'||c.id
+ AND (q.action='container.release' OR (q.action='container.create' AND r.operation IS NOT NULL AND json_extract(q.request,'$.ci_declaration')=1))
+ AND (r.operation IS NULL OR g.agent IS NOT NULL)
  AND c.revoked=0 AND c.expires_ms>?
  AND a.agent=b.agent AND a.generation=b.generation AND q.agent=b.agent AND q.generation=b.generation)))`
 
 type CIPipelineTarget struct {
-	InstanceID string `json:"instance_id"`
+	DeclarationSource string `json:"declaration_source,omitempty"`
+	Revision          int64  `json:"revision,omitempty"`
+	InstanceID        string `json:"instance_id"`
 	// Drift fields describe an older partial assignment, only when it differs.
 	AssignmentMismatch   bool   `json:"assignment_mismatch,omitempty"`
 	AssignedNode         string `json:"assigned_node,omitempty"`
@@ -84,6 +89,14 @@ func (s *Store) createPipelineTarget(ctx context.Context, session string, b *CIP
 			return err
 		}
 	}
+	if err := createCITargetTx(ctx, tx, actor, b); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func createCITargetTx(ctx context.Context, tx *sql.Tx, actor string, b *CIPipelineTarget) error {
+	var err error
 	if err = requireRecoveryComplete(ctx, tx); err != nil {
 		return err
 	}
@@ -129,7 +142,7 @@ func (s *Store) createPipelineTarget(ctx context.Context, session string, b *CIP
 	if err = addProjectAudit(ctx, tx, b.Project, "ci_target.created", actor, b.Target, b.Node+" / "+b.Container); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (b *CIPipelineTarget) validate() error {
@@ -197,6 +210,9 @@ func (s *Store) QueueCIContainerDeployment(ctx context.Context, token, project, 
 	if err != nil {
 		return op, err
 	}
+	if err := requireUndeclaredTarget(ctx, tx, target); err != nil {
+		return op, err
+	}
 	b := CIPipelineTarget{Project: project, Target: target}
 	var placementOK bool
 	err = tx.QueryRowContext(ctx, `SELECT b.agent,b.generation,b.name,b.repository,b.registry_id,b.migration_container_id,
@@ -215,6 +231,13 @@ func (s *Store) QueueCIContainerDeployment(ctx context.Context, token, project, 
  FROM ci_container_deliveries d JOIN node_operations q ON q.id=d.operation WHERE d.credential=? AND d.target=? AND d.delivery_key=?`, credential, target, key).
 		Scan(&op.ID, &op.Agent, &op.Generation, &op.Action, &op.State, &op.Error, &previous)
 	if err == nil {
+		var allowed bool
+		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM ci_effective_grants WHERE credential=? AND target=? AND (agent IS NULL OR (agent=? AND generation=?)))", credential, target, op.Agent, op.Generation).Scan(&allowed); err != nil {
+			return nodeops.Operation{}, err
+		}
+		if !allowed {
+			return nodeops.Operation{}, ErrForbidden
+		}
 		if previous != image {
 			return nodeops.Operation{}, ErrConflict
 		}
@@ -251,6 +274,14 @@ func (s *Store) QueueCIContainerDeployment(ctx context.Context, token, project, 
 }
 
 func (s *Store) ReadCIContainerDeployment(ctx context.Context, token, id string, now time.Time) (nodeops.Operation, error) {
+	return s.ciContainerReceipt(ctx, token, id, now, false)
+}
+
+func (s *Store) CancelCIContainerDeployment(ctx context.Context, token, id string, now time.Time) (nodeops.Operation, error) {
+	return s.ciContainerReceipt(ctx, token, id, now, true)
+}
+
+func (s *Store) ciContainerReceipt(ctx context.Context, token, id string, now time.Time, cancel bool) (nodeops.Operation, error) {
 	var op nodeops.Operation
 	hash, err := credentialHash(token)
 	if err != nil {
@@ -270,7 +301,12 @@ func (s *Store) ReadCIContainerDeployment(ctx context.Context, token, id string,
 		return op, err
 	}
 	var node string
-	err = tx.QueryRowContext(ctx, `SELECT q.agent FROM ci_container_deliveries d JOIN ci_credential_grants g ON g.credential=d.credential AND g.target=d.target JOIN node_operations q ON q.id=d.operation WHERE d.credential=? AND d.operation=?`, credential, id).Scan(&node)
+	err = tx.QueryRowContext(ctx, `SELECT q.agent FROM ci_container_deliveries d JOIN node_operations q ON q.id=d.operation
+ WHERE d.credential=? AND d.operation=? AND (
+    EXISTS (SELECT 1 FROM ci_node_grants g JOIN agent_certificates a ON a.agent=g.agent AND a.generation=g.generation
+            WHERE g.credential=d.credential AND g.agent=q.agent AND g.generation=q.generation)
+    OR (NOT EXISTS (SELECT 1 FROM ci_declaration_runs r WHERE r.operation=q.id)
+        AND EXISTS (SELECT 1 FROM ci_credential_grants g WHERE g.credential=d.credential AND g.target=d.target)))`, credential, id).Scan(&node)
 	if err != nil {
 		return op, err
 	}
@@ -280,6 +316,26 @@ func (s *Store) ReadCIContainerDeployment(ctx context.Context, token, id string,
 	err = tx.QueryRowContext(ctx, `SELECT id,agent,generation,action,state,error FROM node_operations WHERE id=?`, id).Scan(&op.ID, &op.Agent, &op.Generation, &op.Action, &op.State, &op.Error)
 	if err != nil {
 		return op, err
+	}
+	if cancel {
+		const reason = "CI canceled this release before dispatch."
+		switch {
+		case op.State == nodeops.Queued:
+			res, e := tx.ExecContext(ctx, "UPDATE node_operations SET state='failed',error=?,completed_ms=?,request=CASE WHEN action IN "+privateNodeOperationActions+" THEN '{}' ELSE request END WHERE id=? AND state='queued'", reason, now.UnixMilli(), id)
+			if e = expectOne(res, e, ErrState); e != nil {
+				return op, e
+			}
+			op.State = nodeops.Failed
+			op.Error = reason
+		case op.State != nodeops.Failed || op.Error != reason:
+			return op, ErrState
+		}
+	}
+	if op.State == nodeops.Queued {
+		op.WaitingReason, err = s.ciWaitingReason(ctx, tx, op.Agent, op.Generation)
+		if err != nil {
+			return op, err
+		}
 	}
 	return op, tx.Commit()
 }

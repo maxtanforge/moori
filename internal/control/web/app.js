@@ -953,7 +953,7 @@ action('download-credential', () => {
 });
 action('download-compose', () => {
   if (!issuedAgentID) return;
-  const compose = `services:\n  moori-agent:\n    image: \${MOORI_AGENT_IMAGE:-ghcr.io/maxtanforge/moori-agent:0.4.2}\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock\n      - moori-agent-data:/data\n      - /proc:/host/proc:ro\n      - /sys:/host/sys:ro\n      - /etc/os-release:/host/etc/os-release:ro\n      - /etc/hostname:/host/etc/hostname:ro\n    environment:\n      MOORI_ENDPOINT: "\${MOORI_ENDPOINT:?set Agent WebSocket endpoint}"\n      MOORI_AGENT_TOKEN: "\${MOORI_AGENT_TOKEN:-}"\n      MOORI_HOST_ROOT: /host\n    restart: unless-stopped\nvolumes:\n  moori-agent-data:\n`;
+  const compose = `services:\n  moori-agent:\n    image: \${MOORI_AGENT_IMAGE:-ghcr.io/maxtanforge/moori-agent:0.5.0}\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock\n      - moori-agent-data:/data\n      - /proc:/host/proc:ro\n      - /sys:/host/sys:ro\n      - /etc/os-release:/host/etc/os-release:ro\n      - /etc/hostname:/host/etc/hostname:ro\n    environment:\n      MOORI_ENDPOINT: "\${MOORI_ENDPOINT:?set Agent WebSocket endpoint}"\n      MOORI_AGENT_TOKEN: "\${MOORI_AGENT_TOKEN:-}"\n      MOORI_HOST_ROOT: /host\n    restart: unless-stopped\nvolumes:\n  moori-agent-data:\n`;
   download('compose.' + issuedAgentID + '.yml', compose);
 });
 window.addEventListener('beforeunload', event => {

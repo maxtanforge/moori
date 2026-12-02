@@ -53,8 +53,10 @@ jobs:
           api -H 'Content-Type: application/json' --data "$release" "$base/api/v1/releases" >/dev/null
           request=$(jq -nc --arg project "$MOORI_PROJECT" --arg target "$MOORI_TARGET" --arg release "$MOORI_RELEASE" \
             '{project:$project,target:$target,release:$release}')
+          : "${GITHUB_SERVER_URL:?}" "${GITHUB_REPOSITORY:?}" "${GITHUB_JOB:?}" "${GITHUB_RUN_ID:?}"
+          checksum=$(printf '%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_JOB" "$MOORI_PROJECT" "$MOORI_TARGET" | sha256sum)
           receipt=$(api -H 'Content-Type: application/json' \
-            -H "Idempotency-Key: gitea-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}" \
+            -H "Idempotency-Key: ci-${checksum%% *}" \
             --data "$request" "$base/api/v1/deployments")
           id=$(printf '%s' "$receipt" | jq -er '.id | strings | select(length > 0)')
           printf 'Moori deployment %s (%s)\n' "$id" "$MOORI_IMAGE"

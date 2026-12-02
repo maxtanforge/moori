@@ -37,9 +37,13 @@ func (s *Store) ResolveAgent(ctx context.Context, fingerprint [32]byte) (string,
 var ErrAgentVerificationUnavailable = errors.New("agent credential lookup unavailable")
 
 func (s *Store) ValidateAgent(ctx context.Context, id string, generation int64) error {
+	return validateAgentAt(ctx, s.db, id, generation, time.Now())
+}
+
+func validateAgentAt(ctx context.Context, q queryRower, id string, generation int64, now time.Time) error {
 	var active bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_certificates WHERE agent=? AND generation=? AND NOT EXISTS (SELECT 1 FROM agent_credentials c WHERE c.agent=agent_certificates.agent AND c.generation=agent_certificates.generation AND (c.revoked=1 OR c.recovery_pending=1 OR c.expires_ms<=?)))`,
-		id, generation, time.Now().UnixMilli()).Scan(&active); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_certificates WHERE agent=? AND generation=? AND NOT EXISTS (SELECT 1 FROM agent_credentials c WHERE c.agent=agent_certificates.agent AND c.generation=agent_certificates.generation AND (c.revoked=1 OR c.recovery_pending=1 OR c.expires_ms<=?)))`,
+		id, generation, now.UnixMilli()).Scan(&active); err != nil {
 		return errors.Join(ErrAgentVerificationUnavailable, err)
 	}
 	if !active {

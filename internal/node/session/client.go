@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +19,8 @@ import (
 )
 
 type Client struct {
+	UpgradeEvidence func(context.Context) (agentwire.UpgradePoll, bool)
+	UpgradeCommand  func(context.Context, agentwire.UpgradeCommand) error
 	// Streams runs the negotiated ephemeral relays for this control connection.
 	Streams     func(context.Context, *agentwire.Channel)
 	outputAfter *time.Time
@@ -149,15 +152,53 @@ func (c Client) connected(ctx context.Context, ch messageChannel, active *worker
 	}()
 	stop := context.AfterFunc(ctx, func() { ch.Close() })
 	defer stop()
+	var nextIdentity time.Time
 	var progress inventoryProgress
 	var nextSample time.Time
 	var latest *agentwire.Message
+	if wire, ok := ch.(*agentwire.Channel); ok && c.UpgradeEvidence != nil && slices.Contains(wire.Capabilities(), nodecaps.AgentIdentity) {
+		if err := c.upgradeHeartbeat(ctx, ch, active); err != nil {
+			return err
+		}
+	}
 	for ctx.Err() == nil {
 		if err := operations.flush(ctx, ch, machine, c.Session.Ledger); err != nil {
 			return err
 		}
 		if err := c.cycle(ctx, ch, active, wake, &progress, &nextSample, operations); err != nil {
 			return err
+		}
+		if wire, ok := ch.(*agentwire.Channel); ok && c.UpgradeEvidence != nil && slices.Contains(wire.Capabilities(), nodecaps.AgentIdentity) && !time.Now().Before(nextIdentity) {
+			evidence, ok := c.UpgradeEvidence(ctx)
+			if ok {
+				m, err := agentwire.Encode(agentwire.KindUpgradePoll, evidence)
+				if err != nil {
+					return err
+				}
+				r, err := exchange(ch, m)
+				if err != nil {
+					return err
+				}
+				var command agentwire.UpgradeCommand
+				if err := agentwire.Decode(r, agentwire.KindUpgradeCommand, &command); err != nil {
+					return err
+				}
+				if command.Action == "start" {
+					idle, err := c.Session.Ledger.UpgradeIdle(ctx)
+					if err != nil {
+						return err
+					}
+					if !idle || active.busy() || operations.results.hasResults() {
+						command.Action = ""
+					}
+				}
+				if command.Action != "" && c.UpgradeCommand != nil {
+					if err := c.UpgradeCommand(ctx, command); err != nil {
+						return err
+					}
+				}
+			}
+			nextIdentity = time.Now().Add(5 * time.Second)
 		}
 		if err := machine.send(ch, &latest); err != nil {
 			return err
@@ -271,6 +312,28 @@ func (c Client) cycle(ctx context.Context, ch messageChannel, active *workerStat
 	return nil
 }
 
+// Establish liveness on this specific connection before sending upgrade identity.
+func (c Client) upgradeHeartbeat(ctx context.Context, ch messageChannel, active *workerState) error {
+	m, err := agentwire.Encode(agentwire.KindHeartbeat, struct{}{})
+	if err != nil {
+		return err
+	}
+	reply, err := exchange(ch, m)
+	if err != nil {
+		return err
+	}
+	switch reply.Kind {
+	case agentwire.KindIdle:
+		return agentwire.Decode(reply, agentwire.KindIdle, &struct{}{})
+	case agentwire.KindCancel:
+		return c.cancelExecution(ctx, ch, active, reply)
+	case agentwire.KindRecovery:
+		// The regular cycle drains queued operation receipts before recovery inventory.
+		return agentwire.Decode(reply, agentwire.KindRecovery, &agentwire.Recovery{})
+	default:
+		return errors.New("unexpected initial Agent heartbeat response")
+	}
+}
 func exchange(ch messageChannel, m agentwire.Message) (agentwire.Message, error) {
 	if err := ch.Send(m); err != nil {
 		return agentwire.Message{}, err

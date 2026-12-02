@@ -28,7 +28,7 @@ type PublishedRelease struct {
 
 func requirePublish(ctx context.Context, q queryRower, hash [32]byte, project, target string) error {
 	var permitted bool
-	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM service_credentials c JOIN ci_credential_grants g ON g.credential=c.id
+	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM service_credentials c JOIN ci_effective_grants g ON g.credential=c.id
  WHERE c.token_hash=? AND g.project=? AND g.target=? AND c.revoked=0 AND c.expires_ms>? AND g.can_publish=1
  AND NOT EXISTS(SELECT 1 FROM ci_container_targets ct WHERE ct.target=g.target))`, hash[:], project, target, time.Now().UnixMilli()).Scan(&permitted)
 	if err != nil {
@@ -147,7 +147,7 @@ func (s *Store) ReadPublishedRelease(ctx context.Context, token, project, target
 	var item PublishedRelease
 	item.ID = id
 	err = s.db.QueryRowContext(ctx, `SELECT v.digest FROM (`+visibleReleases+`) v WHERE EXISTS(
- SELECT 1 FROM service_credentials c JOIN ci_credential_grants g ON g.credential=c.id
+ SELECT 1 FROM service_credentials c JOIN ci_effective_grants g ON g.credential=c.id
  WHERE c.token_hash=? AND g.project=? AND g.target=? AND c.revoked=0 AND c.expires_ms>?)
  ORDER BY v.precedence LIMIT 1`,
 		project, target, id, project, id, hash[:], project, target, time.Now().UnixMilli()).Scan(&item.Digest)

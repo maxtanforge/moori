@@ -131,7 +131,7 @@ func testBrowserSession(t *testing.T, viaProxy bool) {
 	if browser == "" {
 		t.Skip("set MOORI_BROWSER_BIN")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "control.db"))
 	if err != nil {

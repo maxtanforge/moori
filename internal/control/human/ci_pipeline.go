@@ -24,6 +24,8 @@ func (h *handler) mountCIPipeline(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE "+targets+"/{target}", h.guard(h.ciDeleteTarget))
 	mux.HandleFunc("PUT /api/v1/ci/tokens/{id}/grants/{target}", h.guard(h.ciGrant))
 	mux.HandleFunc("DELETE /api/v1/ci/tokens/{id}/grants/{target}", h.guard(h.ciGrant))
+	mux.HandleFunc("PUT /api/v1/ci/tokens/{id}/node-grants/{node}", h.guard(h.ciNodeGrant))
+	mux.HandleFunc("DELETE /api/v1/ci/tokens/{id}/node-grants/{node}", h.guard(h.ciNodeGrant))
 	mux.HandleFunc("GET "+targets+"/{target}/runs", h.guard(h.ciRuns))
 }
 
@@ -120,7 +122,8 @@ func (h *handler) ciIssueToken(w http.ResponseWriter, r *http.Request) {
 		ID       string `json:"id"`
 		TTLHours int    `json:"ttl_hours"`
 
-		Grants []storage.CIPipelineGrant `json:"grants"`
+		NodeGrants []storage.CINodeGrant     `json:"node_grants"`
+		Grants     []storage.CIPipelineGrant `json:"grants"`
 	}
 	if !decodeTemplate(w, r, &body) {
 		return
@@ -131,7 +134,7 @@ func (h *handler) ciIssueToken(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	token, err := h.store.IssueCIPipelineToken(r.Context(), h.getSession(r), body.ID, body.TTLHours, body.Grants...)
+	token, err := h.store.IssueCIPipelineTokenWithNodes(r.Context(), h.getSession(r), body.ID, body.TTLHours, body.Grants, body.NodeGrants)
 	writeCIJSON(w, http.StatusCreated, map[string]string{"id": body.ID, "token": token}, err)
 }
 
@@ -175,6 +178,23 @@ func deploymentRunLimit(value string) (int, error) {
 		return 0, storage.ErrInvalid
 	}
 	return limit, nil
+}
+
+func (h *handler) ciNodeGrant(w http.ResponseWriter, r *http.Request) {
+	var g storage.CINodeGrant
+	if !decodeTemplate(w, r, &g) {
+		return
+	}
+	if g.Node != r.PathValue("node") || g.Generation <= 0 {
+		writeError(w, storage.ErrInvalid)
+		return
+	}
+	err := h.store.SetCINodeGrant(r.Context(), h.getSession(r), r.PathValue("id"), g, r.Method == http.MethodDelete)
+	if err != nil {
+		writeNodeOperationError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *handler) ciGrant(w http.ResponseWriter, r *http.Request) {

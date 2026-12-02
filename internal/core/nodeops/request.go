@@ -65,31 +65,63 @@ var (
 )
 
 type Request struct {
-	Resources       *ContainerResources `json:"resources,omitempty"`
-	TmpfsSizeMiB    int64               `json:"tmpfs_size_mib,omitempty"`
-	ComposeSource   *ComposeSourceEdit  `json:"compose_source,omitempty"`
-	Edit            *ContainerEdit      `json:"edit,omitempty"`
-	ForceRecreate   bool                `json:"force_recreate,omitempty"`
-	RemoveVolumes   bool                `json:"remove_volumes,omitempty"`
-	Action          Action              `json:"action"`
-	Target          string              `json:"target,omitempty"`
-	Container       string              `json:"container,omitempty"`
-	ExpectedName    string              `json:"expected_name,omitempty"`
-	Name            string              `json:"name,omitempty"`
-	Tail            int                 `json:"tail,omitempty"`
-	Timestamps      bool                `json:"timestamps,omitempty"`
-	AllLogRuns      bool                `json:"all_log_runs,omitempty"`
-	Generation      int64               `json:"generation,omitempty"`
-	RegistryID      string              `json:"registry_id,omitempty"`
-	Project         string              `json:"project,omitempty"`
-	Image           string              `json:"image,omitempty"`
-	ImageID         string              `json:"image_id,omitempty"`
-	ExpectedImageID *string             `json:"expected_image_id,omitempty"`
-	Overwrite       bool                `json:"overwrite,omitempty"`
-	Operation       string              `json:"-"`
+	ProtectedAgentID string              `json:"protected_agent_id,omitempty"`
+	CIRuntime        map[string]string   `json:"ci_runtime,omitempty"`
+	CIDeclaration    bool                `json:"ci_declaration,omitempty"`
+	CIVolumeOwner    string              `json:"ci_volume_owner,omitempty"`
+	Resources        *ContainerResources `json:"resources,omitempty"`
+	TmpfsSizeMiB     int64               `json:"tmpfs_size_mib,omitempty"`
+	ComposeSource    *ComposeSourceEdit  `json:"compose_source,omitempty"`
+	Edit             *ContainerEdit      `json:"edit,omitempty"`
+	ForceRecreate    bool                `json:"force_recreate,omitempty"`
+	RemoveVolumes    bool                `json:"remove_volumes,omitempty"`
+	Action           Action              `json:"action"`
+	Target           string              `json:"target,omitempty"`
+	Container        string              `json:"container,omitempty"`
+	ExpectedName     string              `json:"expected_name,omitempty"`
+	Name             string              `json:"name,omitempty"`
+	Tail             int                 `json:"tail,omitempty"`
+	Timestamps       bool                `json:"timestamps,omitempty"`
+	AllLogRuns       bool                `json:"all_log_runs,omitempty"`
+	Generation       int64               `json:"generation,omitempty"`
+	RegistryID       string              `json:"registry_id,omitempty"`
+	Project          string              `json:"project,omitempty"`
+	Image            string              `json:"image,omitempty"`
+	ImageID          string              `json:"image_id,omitempty"`
+	ExpectedImageID  *string             `json:"expected_image_id,omitempty"`
+	Overwrite        bool                `json:"overwrite,omitempty"`
+	Operation        string              `json:"-"`
 }
 
 func (r Request) Validate() error {
+	if r.ProtectedAgentID != "" && (r.Action != ContainerRelease || !fullID.MatchString(r.ProtectedAgentID)) {
+		return ErrInvalid
+	}
+	if len(r.CIRuntime) > 0 && (!r.CIDeclaration || r.Action != ContainerRelease || r.Container == "" || r.CIVolumeOwner == "") {
+		return ErrInvalid
+	}
+	if r.CIDeclaration {
+		switch r.Action {
+		case ContainerCreate:
+			if r.Edit == nil || r.Edit.Binds != nil && len(*r.Edit.Binds) > 0 {
+				return ErrInvalid
+			}
+			if _, err := ContainerReleaseImage(r.Edit.Image); err != nil {
+				return ErrInvalid
+			}
+		case ContainerRelease:
+			if !fullID.MatchString(r.Container) {
+				return ErrInvalid
+			}
+		default:
+			return ErrInvalid
+		}
+	} else if r.CIVolumeOwner != "" && len(r.CIRuntime) == 0 {
+		return ErrInvalid
+	}
+	if r.CIVolumeOwner != "" && !ciTargetInstance.MatchString(r.CIVolumeOwner) {
+		return ErrInvalid
+	}
 	if (r.Resources != nil) != (r.Action == ContainerResourcesUpdate) ||
 		r.Resources != nil && (!r.Resources.valid() ||
 			r.Resources.NanoCPUs != nil && *r.Resources.NanoCPUs == 0 ||

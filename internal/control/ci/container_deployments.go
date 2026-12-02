@@ -17,6 +17,7 @@ import (
 )
 
 func MountContainerDeployments(mux *http.ServeMux, store *storage.Store) {
+	mountDeclarations(mux, store)
 	const path = "/api/v1/container-deployments"
 	handle := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -31,13 +32,17 @@ func MountContainerDeployments(mux *http.ServeMux, store *storage.Store) {
 		var op nodeops.Operation
 		var err error
 		status := http.StatusOK
-		if r.Method == http.MethodGet {
+		if r.PathValue("id") != "" {
 			id := r.PathValue("id")
 			if !validID(id, 128) {
 				http.NotFound(w, r)
 				return
 			}
-			op, err = store.ReadCIContainerDeployment(ctx, token, id, now)
+			if r.Method == http.MethodPost {
+				op, err = store.CancelCIContainerDeployment(ctx, token, id, now)
+			} else {
+				op, err = store.ReadCIContainerDeployment(ctx, token, id, now)
+			}
 		} else {
 			keys := r.Header.Values("Idempotency-Key")
 			if len(keys) != 1 || !validID(keys[0], 128) {
@@ -74,6 +79,8 @@ func MountContainerDeployments(mux *http.ServeMux, store *storage.Store) {
 		switch {
 		case errors.Is(err, storage.ErrForbidden):
 			unauthorized(w)
+		case errors.Is(err, storage.ErrState):
+			http.Error(w, "Only queued container releases can be canceled.", http.StatusConflict)
 		case errors.Is(err, storage.ErrInvalid):
 			http.Error(w, "expected a fully qualified image pinned by SHA-256 digest", http.StatusBadRequest)
 		case errors.Is(err, storage.ErrAccessDenied):
@@ -96,4 +103,5 @@ func MountContainerDeployments(mux *http.ServeMux, store *storage.Store) {
 	}
 	mux.HandleFunc("POST "+path, handle)
 	mux.HandleFunc("GET "+path+"/{id}", handle)
+	mux.HandleFunc("POST "+path+"/{id}/cancel", handle)
 }

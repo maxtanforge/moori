@@ -93,6 +93,12 @@ func updateCIBindingTx(ctx context.Context, tx *sql.Tx, actor string, before, ne
 			return before, err
 		}
 	}
+	if current.DeclarationSource != "" && (placementChanged || next.Container != current.Container || next.MigrationContainerID != "" && next.MigrationContainerID != current.MigrationContainerID) {
+		// An ID previously observed on the old node cannot authorize replacing resources on the new placement.
+		if _, err = tx.ExecContext(ctx, "UPDATE ci_declarations SET container_id=?,adopted_id=? WHERE target=?", next.MigrationContainerID, next.MigrationContainerID, next.Target); err != nil {
+			return before, err
+		}
+	}
 	if err = addProjectAudit(ctx, tx, next.Project, "ci_target.updated", actor, next.Target, next.Node+" / "+next.Container+" / "+next.Repository); err != nil {
 		return before, err
 	}

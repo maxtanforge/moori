@@ -58,13 +58,14 @@ func createServiceToken(ctx context.Context, tx *sql.Tx, id string, expires time
 }
 
 type ServiceDeployment struct {
-	ID         string           `json:"id"`
-	State      deployment.State `json:"state"`
-	Error      string           `json:"error,omitempty"`
-	Target     string           `json:"target"`
-	Release    string           `json:"release"`
-	RollbackOf string           `json:"rollback_of,omitempty"`
-	Execution  string           `json:"-"`
+	WaitingReason string           `json:"waiting_reason,omitempty"`
+	ID            string           `json:"id"`
+	State         deployment.State `json:"state"`
+	Error         string           `json:"error,omitempty"`
+	Target        string           `json:"target"`
+	Release       string           `json:"release"`
+	RollbackOf    string           `json:"rollback_of,omitempty"`
+	Execution     string           `json:"-"`
 }
 
 // ReadServiceDeployment returns only a deployment submitted by the bearer.
@@ -74,10 +75,15 @@ func (s *Store) ReadServiceDeployment(ctx context.Context, token, id string) (Se
 		return ServiceDeployment{}, err
 	}
 	var item ServiceDeployment
-	err = s.db.QueryRowContext(ctx, `SELECT d.id,d.state,CASE WHEN d.state='failed' THEN d.last_reason ELSE '' END,d.target,d.release_id,coalesce(d.rollback_of,''),coalesce(d.execution_id,'') FROM deployments d
- JOIN service_credentials c ON c.id=d.credential_id JOIN ci_credential_grants g ON g.credential=c.id AND g.target=d.target
+	var node string
+	var generation int64
+	err = s.db.QueryRowContext(ctx, `SELECT d.id,d.state,CASE WHEN d.state='failed' THEN d.last_reason ELSE '' END,d.target,d.release_id,coalesce(d.rollback_of,''),coalesce(d.execution_id,''),coalesce(d.ci_agent,''),coalesce(d.ci_generation,0) FROM deployments d
+ JOIN service_credentials c ON c.id=d.credential_id JOIN ci_deployment_grants g ON g.credential=c.id AND g.deployment=d.id
  WHERE d.id=? AND c.token_hash=? AND c.revoked=0 AND c.expires_ms>?`,
-		id, hash[:], time.Now().UnixMilli()).Scan(&item.ID, &item.State, &item.Error, &item.Target, &item.Release, &item.RollbackOf, &item.Execution)
+		id, hash[:], time.Now().UnixMilli()).Scan(&item.ID, &item.State, &item.Error, &item.Target, &item.Release, &item.RollbackOf, &item.Execution, &node, &generation)
+	if err == nil && item.State == "queued" && node != "" {
+		item.WaitingReason, err = s.ciWaitingReason(ctx, s.db, node, generation)
+	}
 	return item, err
 }
 
@@ -108,7 +114,7 @@ func (s *Store) revokeServiceCredential(ctx context.Context, session, id string)
 	if _, err := tx.ExecContext(ctx, `UPDATE service_credentials SET revoked=1 WHERE id=?`, id); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE node_operations SET state='failed',error='The CI credential was revoked before dispatch.'
+	if _, err := tx.ExecContext(ctx, `UPDATE node_operations SET state='failed',request=CASE WHEN action='container.create' THEN '{}' ELSE request END,error='The CI credential was revoked before dispatch.'
  WHERE state='queued' AND id IN (SELECT operation FROM ci_container_deliveries WHERE credential=?)`, id); err != nil {
 		return err
 	}
@@ -135,7 +141,7 @@ type queryRower interface {
 
 func findCredential(ctx context.Context, q queryRower, hash [32]byte, project, target string) (string, error) {
 	var id string
-	err := q.QueryRowContext(ctx, `SELECT c.id FROM service_credentials c JOIN ci_credential_grants g ON g.credential=c.id
+	err := q.QueryRowContext(ctx, `SELECT c.id FROM service_credentials c JOIN ci_effective_grants g ON g.credential=c.id
  WHERE c.token_hash=? AND g.project=? AND g.target=? AND c.revoked=0 AND c.expires_ms>?`, hash[:], project, target, time.Now().UnixMilli()).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrForbidden
@@ -253,7 +259,8 @@ func (s *Store) bindReleaseSnapshot(ctx context.Context, a *Admission, artifact 
 // Check current authority on new or unconfirmed offers. Work already running
 // retains its assigned execution identity and can still report its outcome.
 const credentialActive = `((d.credential_id IS NULL OR EXISTS (
- SELECT 1 FROM service_credentials c JOIN ci_credential_grants g ON g.credential=c.id AND g.target=d.target WHERE c.id=d.credential_id AND c.revoked=0 AND c.expires_ms>?))
+ SELECT 1 FROM service_credentials c JOIN ci_deployment_grants g ON g.credential=c.id AND g.deployment=d.id WHERE c.id=d.credential_id AND c.revoked=0 AND c.expires_ms>?))
+ AND (d.ci_agent IS NULL OR EXISTS (SELECT 1 FROM target_assignments a WHERE a.target=d.target AND a.agent=d.ci_agent AND a.generation=d.ci_generation))
  AND (d.human_submitter IS NULL OR EXISTS (SELECT 1 FROM platform_admins WHERE user_id=d.human_submitter)
  OR (d.release_id NOT GLOB 'console-template-*' AND EXISTS (SELECT 1 FROM project_members m WHERE m.project=d.project AND m.user_id=d.human_submitter
   AND m.role IN ('project_admin','operator')))))`

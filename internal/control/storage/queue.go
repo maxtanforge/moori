@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/maxtanforge/moori/internal/core/deployment"
+	"github.com/maxtanforge/moori/internal/core/nodeops"
+	"github.com/maxtanforge/moori/internal/core/release"
 )
 
 // RegisterAssignedTarget provisions a new target only if the Agent generation
@@ -150,10 +152,23 @@ func claimQueued(ctx context.Context, tx *sql.Tx, agent string, generation int64
  AND `+canDispatchTarget+`
  AND `+credentialActive+`
  AND NOT (`+invalidExternalAssignment+`)
+ AND NOT EXISTS (SELECT 1 FROM agent_upgrades u WHERE u.agent=a.agent AND u.generation=a.generation AND u.active=1)
  AND NOT EXISTS (SELECT 1 FROM target_slots slot WHERE slot.target=d.target)
  ORDER BY d.rowid LIMIT 1`, agent, generation, deployment.Queued, now.UnixMilli()).Scan(&id, &target)
 	if err != nil {
 		return Offer{}, err
+	}
+	if err := guardAgentWorkload(ctx, tx, agent, generation, &nodeops.Request{Action: nodeops.ComposeSourceDeploy, Target: release.ComposeProjectName(target)}); err != nil {
+		if !errors.Is(err, ErrAccessDenied) {
+			return Offer{}, err
+		}
+		if _, e := tx.ExecContext(ctx, "UPDATE deployments SET state='failed',last_reason=? WHERE id=?", protectedAgentReason, id); e != nil {
+			return Offer{}, e
+		}
+		if _, e := tx.ExecContext(ctx, "INSERT INTO deployment_audit(deployment_id,state,reason) VALUES(?,'failed',?)", id, protectedAgentReason); e != nil {
+			return Offer{}, e
+		}
+		return Offer{}, sql.ErrNoRows
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO target_slots(target,deployment_id) VALUES (?,?)", target, id); err != nil {
 		return Offer{}, err

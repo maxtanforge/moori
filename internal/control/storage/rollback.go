@@ -56,7 +56,7 @@ func (s *Store) requestRollback(ctx context.Context, r RollbackRequest, hash *[3
 	}
 	if hash != nil {
 		query += ` AND EXISTS(SELECT 1 FROM service_credentials c WHERE c.id=d.credential_id
- AND c.token_hash=? AND c.revoked=0 AND c.expires_ms>?)`
+ AND c.token_hash=? AND c.revoked=0 AND c.expires_ms>? AND EXISTS(SELECT 1 FROM ci_deployment_grants g WHERE g.credential=c.id AND g.deployment=d.id))`
 		args = append(args, hash[:], time.Now().UnixMilli())
 	}
 	var document, digest string
@@ -90,6 +90,15 @@ func validateRollbackSource(ctx context.Context, tx *sql.Tx, a Admission, snapsh
 	}
 	if id, ok := credential.(string); ok && (!owner.Valid || owner.String != id) {
 		return ErrForbidden
+	}
+	if id, ok := credential.(string); ok {
+		var allowed bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM ci_deployment_grants WHERE deployment=? AND credential=?)", a.rollbackOf, id).Scan(&allowed); err != nil {
+			return err
+		}
+		if !allowed {
+			return ErrForbidden
+		}
 	}
 	return nil
 }

@@ -13,6 +13,7 @@ const (
 // Result lists the supported data explicitly without serializing raw Docker
 // inspections. Only the dedicated edit-config action returns EditConfig.
 type Result struct {
+	CIRuntime          map[string]string          `json:"ci_runtime,omitempty"`
 	ResourceObservedAt string                     `json:"resource_observed_at,omitempty"`
 	ComposeSource      *ComposeSourceResult       `json:"compose_source,omitempty"`
 	EditConfig         *ContainerEditConfigResult `json:"edit_config,omitempty"`
@@ -38,13 +39,14 @@ type ContainerEditConfigResult struct {
 }
 
 type Operation struct {
-	ID         string  `json:"id"`
-	Agent      string  `json:"agent"`
-	Generation int64   `json:"generation"`
-	Action     Action  `json:"action"`
-	State      State   `json:"state"`
-	Error      string  `json:"error,omitempty"`
-	Result     *Result `json:"result,omitempty"`
+	WaitingReason string  `json:"waiting_reason,omitempty"`
+	ID            string  `json:"id"`
+	Agent         string  `json:"agent"`
+	Generation    int64   `json:"generation"`
+	Action        Action  `json:"action"`
+	State         State   `json:"state"`
+	Error         string  `json:"error,omitempty"`
+	Result        *Result `json:"result,omitempty"`
 }
 
 type Reference struct {

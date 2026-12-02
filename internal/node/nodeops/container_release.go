@@ -23,9 +23,15 @@ func (r Runner) releaseContainer(ctx context.Context, req nodeops.Request) (node
 	if old.ContainerJSONBase == nil || old.Name != "/"+req.Name || old.Config == nil {
 		return nodeops.Result{}, errors.New("无法核实部署目标的容器名称")
 	}
+	if req.ProtectedAgentID != "" && req.ProtectedAgentID == old.ID {
+		return nodeops.Result{}, errors.New("This container runs the node Agent. Use the Agent upgrade workflow.")
+	}
 	// Older queued releases may pin the original container ID explicitly.
 	if req.Container != "" && old.ID != req.Container {
 		return nodeops.Result{}, fmt.Errorf("容器 %q 已重新创建，请在部署环境中重新核对当前容器", req.Name)
+	}
+	if err := checkRuntimeFingerprints(old, req.CIRuntime, req.CIVolumeOwner); err != nil {
+		return nodeops.Result{}, err
 	}
 	desired, _ := nodeops.ContainerReleaseImage(req.Image) // validated by Run
 	replacement := nodeops.Request{Action: nodeops.ContainerReplace, Target: old.ID, Edit: &nodeops.ContainerEdit{Image: req.Image}}
@@ -53,6 +59,11 @@ func (r Runner) releaseContainer(ctx context.Context, req nodeops.Request) (node
 		return nodeops.Result{}, err
 	}
 	if old.Config.Image == runtimeRef && (runtimeRef == req.Image || old.Image == pinned.ID) {
+		if req.CIDeclaration {
+			if err := r.verifyReplacement(ctx, old.ID, hasReplacementHealthCheck(old.Config.Healthcheck)); err != nil {
+				return nodeops.Result{}, err
+			}
+		}
 		return nodeops.Result{Container: &nodeops.Container{FullID: old.ID, Name: req.Name, Image: runtimeRef}}, nil
 	}
 	replacement.Edit.Image = runtimeRef
@@ -61,6 +72,8 @@ func (r Runner) releaseContainer(ctx context.Context, req nodeops.Request) (node
 		expectedImageID = pinned.ID
 	}
 	cancel()
+	replacement.CIRuntime = req.CIRuntime
+	replacement.CIVolumeOwner = req.CIVolumeOwner
 	return r.replaceContainer(ctx, replacement, &old, expectedImageID)
 }
 

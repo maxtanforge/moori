@@ -14,13 +14,14 @@ WORKDIR /src
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 ARG VERSION=dev
+ARG AGENT_BUILD_TAGS=
 ARG GITCOMMIT=unknown
 ENV CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH
 COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
-RUN go build -trimpath \
+RUN go build -tags "$AGENT_BUILD_TAGS" -trimpath \
     -ldflags "-s -w \
       -X github.com/maxtanforge/moori/internal/version.Version=${VERSION} \
       -X github.com/maxtanforge/moori/internal/version.GitCommit=${GITCOMMIT}" \

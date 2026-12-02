@@ -130,10 +130,17 @@ func (s *Store) admitNodeOperation(ctx context.Context, token, agent string, gen
 }
 
 func (s *Store) queueNodeOperation(ctx context.Context, tx *sql.Tx, actor, agent string, generation int64, req nodeops.Request, now time.Time) (nodeops.Operation, error) {
+	return s.queueNodeOperationUntil(ctx, tx, actor, agent, generation, req, now, time.Time{})
+}
+
+func (s *Store) queueNodeOperationUntil(ctx context.Context, tx *sql.Tx, actor, agent string, generation int64, req nodeops.Request, now, declarationExpiry time.Time) (nodeops.Operation, error) {
 	var op nodeops.Operation
 	if agent == "" || len(agent) > 128 || generation <= 0 || req.Operation != "" ||
 		req.Generation != 0 && req.Generation != generation || now.IsZero() || req.Validate() != nil {
 		return op, ErrInvalid
+	}
+	if err := guardAgentWorkload(ctx, tx, agent, generation, &req); err != nil {
+		return op, err
 	}
 	req.Generation = generation
 	request, err := json.Marshal(req)
@@ -147,11 +154,23 @@ func (s *Store) queueNodeOperation(ctx context.Context, tx *sql.Tx, actor, agent
 	if err != nil {
 		return op, err
 	}
+	if !ready && !declarationExpiry.IsZero() {
+		// A declaration may wait for an enrolled Docker node to reconnect. The
+		// authenticated claim still verifies generation, capability and grants.
+		if err = tx.QueryRowContext(ctx, "SELECT "+activeOperationNode, agent, generation, now.UnixMilli()).Scan(&ready); err != nil {
+			return op, err
+		}
+	}
 	if !ready {
 		return op, ErrNodeOperationsUnavailable
 	}
 	if err := requireNodeCapability(ctx, tx, agent, generation, nodecaps.Operation(req.Action)); err != nil {
 		return op, err
+	}
+	if req.CIDeclaration {
+		if err := requireNodeCapability(ctx, tx, agent, generation, nodecaps.CIDeclaration); err != nil {
+			return op, err
+		}
 	}
 	if req.Action.Mutates() {
 		var placementReady, oldWorkActive bool
@@ -219,6 +238,7 @@ func (s *Store) queueNodeOperation(ctx context.Context, tx *sql.Tx, actor, agent
 	if _, err := tx.ExecContext(ctx, `DELETE FROM node_operations AS q WHERE created_ms<?
  AND NOT (q.action='container.rename' AND (q.state IN ('queued','running') OR
  (q.state='uncertain' AND `+renameOwnsBindings+`)))
+ AND NOT EXISTS (SELECT 1 FROM ci_declarations declaration WHERE declaration.last_operation=q.id)
  AND NOT EXISTS (SELECT 1 FROM ci_container_deliveries d JOIN service_credentials c ON c.id=d.credential
                  WHERE d.operation=q.id AND c.revoked=0 AND c.expires_ms>?)
  AND NOT EXISTS (SELECT 1 FROM container_webhook_deliveries d JOIN container_webhooks h ON h.id=d.webhook
@@ -243,8 +263,12 @@ func (s *Store) queueNodeOperation(ctx context.Context, tx *sql.Tx, actor, agent
 			return nodeops.Operation{}, err
 		}
 	}
+	expires := now.Add(nodeOperationQueueTTL)
+	if !declarationExpiry.IsZero() {
+		expires = declarationExpiry
+	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO node_operations(id,agent,generation,actor,action,request,mutation,state,created_ms,expires_ms,history_target)
- VALUES(?,?,?,?,?,?,?,'queued',?,?,?)`, op.ID, op.Agent, op.Generation, actor, op.Action, request, req.Action.Mutates(), now.UnixMilli(), now.Add(nodeOperationQueueTTL).UnixMilli(), nodeOperationHistoryTarget(req))
+ VALUES(?,?,?,?,?,?,?,'queued',?,?,?)`, op.ID, op.Agent, op.Generation, actor, op.Action, request, req.Action.Mutates(), now.UnixMilli(), expires.UnixMilli(), nodeOperationHistoryTarget(req))
 	if err != nil {
 		return nodeops.Operation{}, err
 	}
@@ -294,8 +318,11 @@ func (s *Store) claimNodeOperation(ctx context.Context, tx *sql.Tx, agent string
 	var raw []byte
 	err := tx.QueryRowContext(ctx, `SELECT q.id,q.action,q.request FROM node_operations q
  WHERE q.agent=? AND q.generation=? AND q.state='queued' AND q.expires_ms>?
+ AND NOT EXISTS(SELECT 1 FROM agent_upgrades u WHERE u.agent=q.agent AND u.generation=q.generation AND u.active=1)
  AND NOT EXISTS (SELECT 1 FROM agent_credentials c WHERE c.agent=q.agent AND c.generation=q.generation
  AND (NOT EXISTS(SELECT 1 FROM json_each(c.reported_capabilities) WHERE value=q.action||'/1')
+ OR (EXISTS(SELECT 1 FROM ci_declaration_runs r WHERE r.operation=q.id)
+ AND NOT EXISTS(SELECT 1 FROM json_each(c.reported_capabilities) WHERE value='container.declare/1'))
  OR (CASE WHEN q.action='container.release' THEN json_extract(q.request,'$.container') END IS NOT NULL
  AND NOT EXISTS(SELECT 1 FROM json_each(c.reported_capabilities) WHERE value=?))))
  AND `+activeOperationNode+`
@@ -329,6 +356,18 @@ func (s *Store) claimNodeOperation(ctx context.Context, tx *sql.Tx, agent string
 	}
 	if err := req.Validate(); err != nil {
 		return req, none, err
+	}
+	if err := guardAgentWorkload(ctx, tx, agent, generation, &req); err != nil {
+		if !errors.Is(err, ErrAccessDenied) {
+			return req, none, err
+		}
+		if _, e := tx.ExecContext(ctx, "UPDATE node_operations SET state='failed',error=?,completed_ms=?,request=CASE WHEN action IN "+privateNodeOperationActions+" THEN '{}' ELSE request END WHERE id=?", protectedAgentReason, ms, id); e != nil {
+			return req, none, e
+		}
+		if e := tx.Commit(); e != nil {
+			return req, none, e
+		}
+		return req, none, sql.ErrNoRows
 	}
 	req.Operation = id
 	deadline := now.Add(nodeOperationStartWindow + req.Action.Timeout())
@@ -428,6 +467,11 @@ func (s *Store) CompleteNodeOperation(ctx context.Context, agent string, generat
 		}
 		if sensitive {
 			transient, encoded = encoded, nil
+		}
+		if state == nodeops.Succeeded && (action == nodeops.ContainerRelease || action == nodeops.ContainerCreate) {
+			if err := recordCIDeclaredContainer(ctx, tx, id, result); err != nil {
+				return err
+			}
 		}
 		if action == nodeops.ContainerRename && state == nodeops.Succeeded {
 			if err := completeContainerRename(ctx, tx, id, result); err != nil {

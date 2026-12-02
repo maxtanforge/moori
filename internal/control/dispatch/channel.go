@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/maxtanforge/moori/internal/control/storage"
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/transport/agentwire"
 )
 
@@ -136,13 +138,33 @@ func (s Session) idleOrRecovery(ctx context.Context) (agentwire.Message, error) 
 func (s Session) Serve(ctx context.Context, peer agentwire.Peer, c *agentwire.Channel) error {
 	stop := context.AfterFunc(ctx, func() { c.Close() })
 	defer stop()
+	var heartbeat bool
 	var lastContact time.Time
 	for ctx.Err() == nil {
 		m, err := c.Receive()
 		if err != nil {
 			return err
 		}
-		reply, err := s.Reply(ctx, peer, m)
+		var reply agentwire.Message
+		if m.Kind == agentwire.KindUpgradePoll {
+			var evidence agentwire.UpgradePoll
+			if err = agentwire.Decode(m, m.Kind, &evidence); err != nil {
+				return err
+			}
+			var cmd agentwire.UpgradeCommand
+			if slices.Contains(c.Capabilities(), nodecaps.AgentIdentity) && evidence.Version == c.ReportedVersion() && heartbeat {
+				cmd, err = s.Store.PollAgentUpgrade(ctx, peer.ID, peer.Generation, c.SessionID(), evidence, time.Now())
+				if err != nil && !errors.Is(err, storage.ErrInvalid) {
+					return err
+				}
+			}
+			reply, err = agentwire.Encode(agentwire.KindUpgradeCommand, cmd)
+		} else {
+			reply, err = s.Reply(ctx, peer, m)
+			if err == nil && m.Kind == agentwire.KindHeartbeat {
+				heartbeat = true
+			}
+		}
 		if err != nil {
 			return err
 		}

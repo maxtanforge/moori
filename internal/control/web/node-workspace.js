@@ -1,5 +1,6 @@
 import {workspaceLink,workspaceText,uiIcon,option,workspaceGlyph,statusPill,routeHref,resourceTable,snapshotFacts,actionIcon,managementActions,dateTime,row,formatBytes,percent,bytePair,joined,publishedPortLabels} from './ui-components.js';
 import {stopContainerLogs,renderContainerLogs,nodeById,renderNodeOperationHistory,managementButton,containerLogsLink,containerTerminalLink,containerRemoveButton,composeRemoveButton,maintenanceOperationButton,performOperation,dialogOperationSurface,nodeOperationPath,operationStates,containerOperationMessage,operationPending,managementDialog,isMissingContainer,networkMaintenance,guardedResourceRemoval} from './management.js';
+import {attachUpgradeEntry,parseUpgradeRoute,renderAgentUpgrade} from './agent-upgrade.js';
 import {stopContainerTerminal,renderContainerTerminal} from './terminal.js';
 import {openContainerWebhookSettings} from './webhook-management.js';
 import {openContainerCISettings} from './ci-management.js';
@@ -58,6 +59,7 @@ export function parseNodeRoute(value) {
   try {
     const id = decodeURIComponent(node);
     if (id !== '@local' && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id)) return null;
+    if (category === 'upgrades' || category === 'upgrade-preview') return parseUpgradeRoute(id,category,target,mode);
     if (category === 'monitor' && target === undefined) return {id,category:'overview',monitor:true};
     if (!nodeCategories.some(([key]) => key === category)) return null;
     if (target === undefined) return {id,category};
@@ -758,6 +760,11 @@ export function renderWorkspaceBody() {
   element('resource-title').textContent = category === 'containers' ? '容器列表' : nodeCategories.find(([key]) => key === category)[1];
   element('resource-title-icon').replaceChildren(uiIcon(nodeCategoryIcons[category]));
   const body = element('resource-view');
+  if (nodeRoute.upgrade) {
+    element('resource-title').textContent = 'Agent 升级';
+    renderAgentUpgrade(body,nodeRoute,nodeSnapshot?.agent === id ? nodeSnapshot.capabilities || [] : []);
+    return;
+  }
   if (category === 'operations') {
     renderNodeOperationHistory(nodeRoute,body);
     return;
@@ -911,6 +918,7 @@ function buildNodeOverview(id,view) {
     hostIndicator('内存使用率',memoryPercent,memoryUsed == null ? '—' : bytePair(memoryUsed,host.memory_total_bytes)),
     snapshotFacts([['操作系统',host?.os], ['Docker 版本',view.engine?.version]]),links);
   layout.append(inventory,snapshot);
+  if (id !== '@local') void attachUpgradeEntry(links,nodeById(id),'',nodeSnapshot?.capabilities || []);
   return layout;
 }
 
@@ -1492,6 +1500,11 @@ function buildContainerDetails(id,target,view) {
   title.insertBefore(diagnostics,back);
   page.append(title);
   if (manageable) page.append(actionPanel);
+  if (id !== '@local') {
+    const upgrade = workspaceText('div','','management-actions');
+    page.append(upgrade);
+    void attachUpgradeEntry(upgrade,node,target,nodeSnapshot?.capabilities || [],actionGroups);
+  }
   const content = workspaceText('div','','container-detail-content');
   content.append(bar,...tabEntries.map(({panel}) => panel));
   page.append(content);

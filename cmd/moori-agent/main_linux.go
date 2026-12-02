@@ -30,6 +30,7 @@ import (
 	"github.com/maxtanforge/moori/internal/node/management"
 	noderegistry "github.com/maxtanforge/moori/internal/node/registry"
 	"github.com/maxtanforge/moori/internal/node/secrets"
+	"github.com/maxtanforge/moori/internal/node/selfupgrade"
 	"github.com/maxtanforge/moori/internal/node/session"
 	"github.com/maxtanforge/moori/internal/platform/execlog"
 	"github.com/maxtanforge/moori/internal/platform/maintenance"
@@ -41,6 +42,9 @@ import (
 )
 
 func run(ctx context.Context, args []string) error {
+	if len(args) == 1 && args[0] == "supervise-upgrade" {
+		return selfupgrade.Supervise(ctx)
+	}
 	if len(args) > 0 && args[0] == "gc-secrets" {
 		return gcSecrets(ctx, args[1:])
 	}
@@ -201,6 +205,10 @@ func run(ctx context.Context, args []string) error {
 		slog.Warn("container terminals unavailable", "err", err)
 	} else {
 		defer closeDocker()
+		upgrade := selfupgrade.New(terminalDocker, *db)
+		capabilities = append(capabilities, upgrade.Capabilities(ctx)...)
+		client.UpgradeEvidence = upgrade.Evidence
+		client.UpgradeCommand = upgrade.Command
 	}
 	client.Streams = func(ctx context.Context, ch *agentwire.Channel) {
 		selected := ch.Capabilities()

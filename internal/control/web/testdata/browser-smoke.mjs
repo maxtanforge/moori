@@ -197,6 +197,123 @@ try {
       return [added.grants[0].target,added.grants[0].allow_publish,edited.grants[0].allow_publish,
         removed.grants.length,(await readToken()).revoked,(await request('/api/v1/auth/me')).username,document.getElementById('login-panel').hidden];
     })()`);
+    const upgradeAccess = await evaluate(`(async()=>{
+      const {attachUpgradeEntry,parseUpgradeRoute} = await import('/agent-upgrade.js');
+      const panel = document.body.appendChild(document.createElement('section'));
+      const host = {id:'edge',generation:3};
+      const container = '7'.repeat(64);
+      const fetchBefore = window.fetch;
+      try {
+        window.fetch = async () => new Response(JSON.stringify({installation:{container_id:container,install_mode:'docker',version:'0.3.0'},task:null}));
+        await attachUpgradeEntry(panel,host,container,[]);
+        const manual = panel.querySelector('a').textContent;
+        panel.replaceChildren();
+        await attachUpgradeEntry(panel,host,container,['agent.identity/1','agent.upgrade.docker/1']);
+        const direct=panel.querySelector('a').pathname;
+        panel.replaceChildren();
+        await attachUpgradeEntry(panel,host,'6'.repeat(64),['agent.identity/1','agent.upgrade.docker/1']);
+        return [manual,direct,panel.childElementCount,parseUpgradeRoute('edge','upgrades','3','task123').upgradeGeneration];
+      } finally {window.fetch=fetchBefore;panel.remove();}
+    })()`);
+    const upgradeCancel = await evaluate(`(async()=>{
+      const {renderAgentUpgrade} = await import('/agent-upgrade.js');
+      const view=document.body.appendChild(document.createElement('section'));
+      const saved=window.fetch;
+      let state='waiting', cancelRequest;
+      try {
+        window.fetch=async (path,opt)=>{
+          if(opt.method==='DELETE'){state='canceled';cancelRequest=path;return new Response(null,{status:204});}
+          return new Response(JSON.stringify({installation:null,task:{id:'task123',state,source_version:'0.4.0',target_version:'0.5.0',updated_ms:Date.now()}}));
+        };
+        renderAgentUpgrade(view,{id:'edge',upgrade:'task123',upgradeGeneration:3},[]);
+        for(let i=0;i<50 && !view.querySelector('button');i++) await new Promise(done=>setTimeout(done,10));
+        view.querySelector('button').click();
+        for(let i=0;i<50 && !view.textContent.includes('已取消');i++) await new Promise(done=>setTimeout(done,10));
+        return [cancelRequest,view.textContent.includes('已取消'),!!view.querySelector('button')];
+      }finally{window.fetch=saved;view.remove();}
+    })()`);
+    const upgradeRecovery = await evaluate(`(async()=>{
+      const {renderAgentUpgrade} = await import('/agent-upgrade.js');
+      const savedFetch = window.fetch, savedConfirm = window.confirm;
+      const view = document.body.appendChild(document.createElement('section'));
+      const image='registry.test/agent@sha256:'+'b'.repeat(64);
+      const install={version:'0.4.0',image_digest:image,container_id:'a'.repeat(64),seen_ms:Date.now()-120000};
+      const task={id:'recover',state:'manual',source_version:'0.4.0',source_image:image,target_version:'0.5.0',updated_ms:Date.now()};
+      let sent;
+      try {
+        window.confirm=()=>true;
+        window.fetch=async(path,options)=>{
+          if (path.includes('/resolve?')) {sent=JSON.parse(options.body);task.state='resolved';return new Response(null,{status:204});}
+          return new Response(JSON.stringify({installation:install,task}));
+        };
+        const route={id:'edge',upgrade:'recover',upgradeGeneration:1};
+        renderAgentUpgrade(view,route,[]);
+        for(let i=0;i<50 && !view.textContent.includes('待人工恢复');i++) await new Promise(done=>setTimeout(done,10));
+        const stale=!!view.querySelector('button');
+        install.seen_ms=Date.now();
+        view.replaceChildren();
+        renderAgentUpgrade(view,route,[]);
+        for(let i=0;i<50 && !view.querySelector('button');i++) await new Promise(done=>setTimeout(done,10));
+        view.querySelector('button').click();
+        for(let i=0;i<50 && !view.textContent.includes('已人工核实');i++) await new Promise(done=>setTimeout(done,10));
+        return [stale,sent?.container_id,view.textContent.includes('已人工核实')];
+      } finally {window.fetch=savedFetch;window.confirm=savedConfirm;view.remove();}
+    })()`);
+    assert.deepEqual(upgradeRecovery,[false,'a'.repeat(64),true]);
+    assert.deepEqual(upgradeCancel,['/api/v1/nodes/edge/upgrades/task123?generation=3',true,false]);
+    assert.deepEqual(upgradeAccess,['查看升级方式','/node/edge/upgrade-preview/3/'+'7'.repeat(64),0,3]);
+    await evaluate(`(async()=>{
+      const {request} = await import('/api.js');
+      await request('/api/v1/ci/tokens',{id:'node-grant-only',ttl_hours:1,node_grants:[{node:'@local',generation:1}]});
+      const {goToConsoleView} = await import('/app.js');
+      goToConsoleView('settings/ci/apps/app/environments/compose');
+    })()`);
+    const grantRow = "[...document.querySelectorAll('#settings-list tr')].find(row=>row.textContent.includes('node-grant-only'))";
+    await until(grantRow);
+    assert.equal(await evaluate(grantRow+".textContent.includes('管理节点授权')"),true);
+    assert.equal(await evaluate(grantRow+".textContent.includes('解除本环境授权')"),false);
+    await evaluate(`(async()=>{
+      const {goToConsoleView} = await import('/app.js');
+      window.originalDeclaredFetch = window.fetch;
+      window.fetch = async(path,options)=>{
+        const response = await originalDeclaredFetch(path,options);
+        if (String(path)==='/api/v1/ci/targets' && (!options?.method || options.method==='GET')) {
+          const page=await response.json();
+          for (const item of page.items || []) if (item.target==='compose') Object.assign(item,{declaration_source:'ci.example/app',revision:5});
+          return Response.json(page);
+        }
+        return response;
+      };
+      goToConsoleView('settings/ci/apps/app/environments/compose/edit');
+    })()`);
+    await until("location.pathname.endsWith('/environments/compose') && document.querySelector('#settings-list').textContent.includes('ci.example/app')");
+    assert.equal(await evaluate(`!!document.querySelector('#settings-list a[href="/settings/ci/workflow"]')`),true);
+    assert.equal(await evaluate("document.querySelector('#settings-list').textContent.includes('编辑部署环境') || !!document.querySelector('#ci-token-form')"),false);
+    await evaluate("window.fetch=window.originalDeclaredFetch; delete window.originalDeclaredFetch");
+    await evaluate(`document.querySelector('#settings-list a[href="/settings/ci/workflow"]').click()`);
+    await until("document.getElementById('declare-script')?.textContent.includes('MOORI_TOKEN')");
+    const workflowConfig = await evaluate(`(async()=>{
+      const kind=document.querySelector('[name=declare_kind]');
+      const copy=[...document.querySelectorAll('#settings-list button')].find(b=>b.textContent==='复制 deploy/moori.json');
+      const original = Object.getOwnPropertyDescriptor(navigator,'clipboard');
+      const results = [];
+      try {
+        Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>results.push(JSON.parse(text))}});
+        for (const value of ['container','compose']) {
+          kind.value=value;kind.dispatchEvent(new Event('change'));copy.click();
+          await new Promise(done=>setTimeout(done,0));
+        }
+        const script=await (await fetch('/moori-declare.sh')).text();
+        const step=document.getElementById('declare-step').textContent;
+        return [results.map(x=>[x.kind,x.repository || '',x.container || '']),
+          script===document.getElementById('declare-script').textContent,
+          step.includes('secrets.MOORI_TOKEN') && step.includes('secrets.MOORI_URL')];
+      } finally {
+        if(original) Object.defineProperty(navigator,'clipboard',original);else delete navigator.clipboard;
+      }
+    })()`);
+    assert.deepEqual(workflowConfig,[[['container','ghcr.io','my-app'],['compose','','']],true,true]);
+
     assert.deepEqual(tokenEdits,['compose',false,true,0,true,'admin',true],'token grant changes preserve the administrator session');
     await evaluate(`document.querySelector('#console-nav [data-view=settings]').click();
       document.querySelector('#settings-tabs a[href$=webhooks]').click()`);

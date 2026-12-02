@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 
 	"strconv"
 	"strings"
@@ -12,9 +13,9 @@ import (
 const containerRunsProjection = `SELECT q.id,q.state,q.error,q.created_ms,q.agent,coalesce(json_extract(q.request,'$.name'),q.history_target,''),
  coalesce(c.image,w.image,json_extract(q.request,'$.history_image'),json_extract(q.result,'$.container.image'),''),
  coalesce(c.credential,w.webhook,''),
- CASE WHEN c.operation IS NOT NULL THEN 'ci' WHEN w.operation IS NOT NULL THEN 'webhook' ELSE 'manual' END`
+ CASE WHEN c.operation IS NOT NULL THEN 'ci' WHEN w.operation IS NOT NULL THEN 'webhook' ELSE 'manual' END,coalesce(dr.run_url,''),coalesce(dr.commit_sha,''),coalesce(dr.revision,0)`
 
-const containerRunsScope = ` FROM node_operations q LEFT JOIN ci_container_deliveries c ON c.operation=q.id
+const containerRunsScope = ` FROM node_operations q LEFT JOIN ci_declaration_runs dr ON dr.operation=q.id LEFT JOIN ci_container_deliveries c ON c.operation=q.id
  LEFT JOIN container_webhook_deliveries w ON w.operation=q.id
  WHERE (q.action IN ('container.create','container.replace','container.release')
  OR (q.action='container.rename' AND EXISTS(SELECT 1 FROM container_renames r WHERE r.operation=q.id AND r.replacement=1)))
@@ -101,10 +102,12 @@ func pageComposeDeploymentRuns(ctx context.Context, tx *sql.Tx, target, after st
  AND (?='' OR rowid<(SELECT rowid FROM deployments WHERE target=? AND id=?))
  ORDER BY rowid DESC LIMIT ?
 )
- SELECT d.id,coalesce(d.agent,''),d.state,d.release_id,d.digest,d.caller,d.created_at,d.last_reason,
+ SELECT d.id,coalesce(d.agent,dr.node,''),d.state,d.release_id,d.digest,coalesce(dr.credential,d.caller),d.created_at,d.last_reason,
  CASE WHEN d.rollback_of IS NOT NULL THEN 'rollback' WHEN d.caller GLOB 'integration:*' THEN 'webhook'
- WHEN d.credential_id IS NOT NULL THEN 'ci' ELSE 'manual' END
- FROM recent JOIN deployments d ON d.id=recent.id
+ WHEN d.credential_id IS NOT NULL THEN 'ci' ELSE 'manual' END,coalesce(dr.run_url,''),coalesce(dr.commit_sha,''),coalesce(dr.revision,0),
+ CASE WHEN dr.operation IS NOT NULL THEN (SELECT json_group_object(images.key,json_extract(images.value,'$.image'))
+ FROM target_releases r,json_each(r.compose,'$.services') images WHERE r.target=d.target AND r.project=d.project AND r.id=d.release_id) ELSE '{}' END
+ FROM recent JOIN deployments d ON d.id=recent.id LEFT JOIN ci_declaration_runs dr ON dr.operation=d.id
  ORDER BY recent.position DESC`, target, after, target, after, limit+1)
 	if err != nil {
 		return page, err
@@ -116,8 +119,11 @@ func pageComposeDeploymentRuns(ctx context.Context, tx *sql.Tx, target, after st
 			break
 		}
 		item := CIPipelineRun{Kind: "compose"}
-		var created string
-		if err := rows.Scan(&item.ID, &item.Node, &item.State, &item.Release, &item.Digest, &item.CredentialID, &created, &item.Error, &item.Source); err != nil {
+		var created, images string
+		if err := rows.Scan(&item.ID, &item.Node, &item.State, &item.Release, &item.Digest, &item.CredentialID, &created, &item.Error, &item.Source, &item.RunURL, &item.Commit, &item.Revision, &images); err != nil {
+			return page, err
+		}
+		if err := json.Unmarshal([]byte(images), &item.Images); err != nil {
 			return page, err
 		}
 		item.CreatedAt, _ = time.Parse(time.DateTime, created)
@@ -199,7 +205,7 @@ func pageContainerDeploymentRuns(ctx context.Context, tx *sql.Tx, agent string, 
 		}
 		item := CIPipelineRun{Kind: "container"}
 		var ms int64
-		if err := rows.Scan(&item.ID, &item.State, &item.Error, &ms, &item.Node, &item.Container, &item.Image, &item.CredentialID, &item.Source); err != nil {
+		if err := rows.Scan(&item.ID, &item.State, &item.Error, &ms, &item.Node, &item.Container, &item.Image, &item.CredentialID, &item.Source, &item.RunURL, &item.Commit, &item.Revision); err != nil {
 			return page, err
 		}
 		item.CreatedAt = time.UnixMilli(ms).UTC()

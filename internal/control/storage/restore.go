@@ -50,11 +50,16 @@ func enterRecovery(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO project_audit(project,action,actor,subject,detail)
  SELECT g.project,'ci_credential.revoked','system',c.id,g.target
  FROM service_credentials c JOIN ci_credential_grants g ON g.credential=c.id WHERE c.revoked=0;
+ INSERT INTO project_audit(project,action,actor,subject,detail)
+ SELECT '','ci_credential.node_revoked','system',c.id,g.agent||' / '||g.generation
+ FROM service_credentials c JOIN ci_node_grants g ON g.credential=c.id WHERE c.revoked=0;
  DELETE FROM recovery_operation_nodes;
  INSERT INTO recovery_operation_nodes(epoch,agent,generation)
  SELECT r.epoch,a.agent,a.generation FROM recovery_state r CROSS JOIN agent_certificates a;
  UPDATE service_credentials SET revoked=1 WHERE revoked=0;
  UPDATE agent_credentials SET revoked=1,recovery_pending=1,pairing_handoff=0;
+ DELETE FROM agent_installations;
+ UPDATE agent_upgrades SET task=json_insert(json_set(task,'$.state','manual','$.reason','主库从快照恢复，请核对实际运行的 Agent','$.updated_ms',CAST(unixepoch('subsec')*1000 AS INTEGER)),'$.history[#]',json_object('state','manual','at_ms',CAST(unixepoch('subsec')*1000 AS INTEGER))) WHERE active=1;
  DELETE FROM human_sessions;
  DELETE FROM agent_enrollment_tokens;`); err != nil {
 		return err

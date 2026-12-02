@@ -46,11 +46,12 @@ func TestContainerReleaseAcceptsAnyCurrentImageAndChecksExplicitContainerID(t *t
 	const repo = "registry.example/team/spic-server"
 	ref := repo + "@sha256:" + strings.Repeat("d", 64)
 	for _, tc := range []struct {
-		name, source, approvedID       string
-		compose, pullFails, startFails bool
+		name, source, approvedID, protectedAgentID string
+		compose, pullFails, startFails             bool
 	}{
 		{name: "success", source: repo + ":v1"},
 		{name: "same digest", source: ref},
+		{name: "Agent renamed after dispatch", source: ref, protectedAgentID: strings.Repeat("a", 64)},
 		{name: "confirmed rename", source: "registry.example/team/spic-go-server:v1", approvedID: strings.Repeat("a", 64)},
 		{name: "replaced since confirmation", source: "registry.example/team/spic-go-server:v1", approvedID: strings.Repeat("c", 64)},
 		{name: "invalid approval", source: "registry.example/team/spic-go-server:v1", approvedID: "short"},
@@ -77,7 +78,7 @@ func TestContainerReleaseAcceptsAnyCurrentImageAndChecksExplicitContainerID(t *t
 				}
 				return nil
 			}}
-			result, err := r.Run(t.Context(), nodeops.Request{Action: nodeops.ContainerRelease, Name: "web", Container: tc.approvedID, Image: ref})
+			result, err := r.Run(t.Context(), nodeops.Request{Action: nodeops.ContainerRelease, Name: "web", Container: tc.approvedID, ProtectedAgentID: tc.protectedAgentID, Image: ref})
 			switch tc.name {
 			case "success", "confirmed rename", "different repository", "different registry", "local image ID", "unparseable current reference":
 				if err != nil || result.Container.FullID != d.newID || d.createConfig.Image != ref ||

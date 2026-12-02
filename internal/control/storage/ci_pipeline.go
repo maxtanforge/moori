@@ -17,25 +17,30 @@ type CIPipelineGrant struct {
 }
 
 type CIPipelineToken struct {
-	ID        string            `json:"id"`
-	ExpiresAt time.Time         `json:"expires_at"`
-	Revoked   bool              `json:"revoked"`
-	Grants    []CIPipelineGrant `json:"grants"`
+	ID         string            `json:"id"`
+	ExpiresAt  time.Time         `json:"expires_at"`
+	Revoked    bool              `json:"revoked"`
+	NodeGrants []CINodeGrant     `json:"node_grants"`
+	Grants     []CIPipelineGrant `json:"grants"`
 }
 
 type CIPipelineRun struct {
-	Node         string        `json:"node,omitempty"`
-	Container    string        `json:"container,omitempty"`
-	Source       string        `json:"source"`
-	Kind         string        `json:"kind"`
-	Release      string        `json:"release,omitempty"`
-	Digest       string        `json:"digest,omitempty"`
-	ID           string        `json:"id"`
-	State        nodeops.State `json:"state"`
-	Image        string        `json:"image"`
-	Error        string        `json:"error,omitempty"`
-	CreatedAt    time.Time     `json:"created_at"`
-	CredentialID string        `json:"credential_id"`
+	Images       map[string]string `json:"images,omitempty"`
+	RunURL       string            `json:"run_url,omitempty"`
+	Commit       string            `json:"commit,omitempty"`
+	Revision     int64             `json:"revision,omitempty"`
+	Node         string            `json:"node,omitempty"`
+	Container    string            `json:"container,omitempty"`
+	Source       string            `json:"source"`
+	Kind         string            `json:"kind"`
+	Release      string            `json:"release,omitempty"`
+	Digest       string            `json:"digest,omitempty"`
+	ID           string            `json:"id"`
+	State        nodeops.State     `json:"state"`
+	Image        string            `json:"image"`
+	Error        string            `json:"error,omitempty"`
+	CreatedAt    time.Time         `json:"created_at"`
+	CredentialID string            `json:"credential_id"`
 }
 
 func (s *Store) FindCIContainerTarget(ctx context.Context, session, node, name string, generation int64) (CIPipelineTarget, error) {
@@ -61,12 +66,12 @@ func (s *Store) FindCIContainerTarget(ctx context.Context, session, node, name s
 const ciTargetSelect = `SELECT t.instance_id,t.project,t.id,CASE WHEN b.target IS NULL THEN 'compose' ELSE 'container' END,
  coalesce(b.agent,a.agent,''),coalesce(b.generation,a.generation,0),coalesce(b.name,''),coalesce(b.repository,''),coalesce(b.registry_id,''),coalesce(b.migration_container_id,''),
  b.target IS NOT NULL AND (b.agent IS NOT a.agent OR b.generation IS NOT a.generation),
- coalesce(a.agent,''),coalesce(a.generation,0)
- FROM targets t LEFT JOIN target_assignments a ON a.target=t.id LEFT JOIN ci_container_targets b ON b.target=t.id
+ coalesce(a.agent,''),coalesce(a.generation,0),coalesce(d.source,''),coalesce(d.revision,0)
+ FROM targets t LEFT JOIN target_assignments a ON a.target=t.id LEFT JOIN ci_container_targets b ON b.target=t.id LEFT JOIN ci_declarations d ON d.target=t.id
 `
 
 func (b *CIPipelineTarget) scan(row interface{ Scan(...any) error }) error {
-	err := row.Scan(&b.InstanceID, &b.Project, &b.Target, &b.Kind, &b.Node, &b.Generation, &b.Container, &b.Repository, &b.RegistryID, &b.MigrationContainerID, &b.AssignmentMismatch, &b.AssignedNode, &b.AssignedGeneration)
+	err := row.Scan(&b.InstanceID, &b.Project, &b.Target, &b.Kind, &b.Node, &b.Generation, &b.Container, &b.Repository, &b.RegistryID, &b.MigrationContainerID, &b.AssignmentMismatch, &b.AssignedNode, &b.AssignedGeneration, &b.DeclarationSource, &b.Revision)
 	if !b.AssignmentMismatch {
 		b.AssignedNode = ""
 		b.AssignedGeneration = 0
@@ -136,12 +141,13 @@ func (s *Store) PageCIPipelineTokens(ctx context.Context, session, target, after
 	const projection = `SELECT c.id,c.expires_ms,c.revoked,`
 	const grants = `
  (SELECT json_group_array(json_object('instance_id',t.instance_id,'project',x.project,'target',x.target,'allow_publish',json(CASE WHEN x.can_publish THEN 'true' ELSE 'false' END)))
- FROM ci_credential_grants x JOIN targets t ON t.id=x.target WHERE x.credential=c.id)
+ FROM ci_credential_grants x JOIN targets t ON t.id=x.target WHERE x.credential=c.id),
+ (SELECT json_group_array(json_object('node',g.agent,'generation',g.generation)) FROM ci_node_grants g WHERE g.credential=c.id)
 `
 	scope := " FROM service_credentials c WHERE 1=1"
 	var args []any
 	if target != "" {
-		scope = " FROM ci_credential_grants g JOIN service_credentials c ON c.id=g.credential WHERE g.target=?"
+		scope = " FROM service_credentials c WHERE EXISTS(SELECT 1 FROM ci_effective_grants g WHERE g.target=? AND g.credential=c.id AND (g.agent IS NOT NULL OR NOT EXISTS(SELECT 1 FROM ci_declarations d WHERE d.target=g.target)))"
 		args = []any{target}
 	}
 	page.TotalPages, err = countPages(ctx, tx, 100, scope, args...)
@@ -160,11 +166,14 @@ func (s *Store) PageCIPipelineTokens(ctx context.Context, session, target, after
 		}
 		var item CIPipelineToken
 		var ms int64
-		var grants string
-		if err = rows.Scan(&item.ID, &ms, &item.Revoked, &grants); err != nil {
+		var grants, nodes string
+		if err = rows.Scan(&item.ID, &ms, &item.Revoked, &grants, &nodes); err != nil {
 			return page, err
 		}
 		if err = json.Unmarshal([]byte(grants), &item.Grants); err != nil {
+			return page, err
+		}
+		if err = json.Unmarshal([]byte(nodes), &item.NodeGrants); err != nil {
 			return page, err
 		}
 		item.ExpiresAt = time.UnixMilli(ms).UTC()
@@ -174,6 +183,13 @@ func (s *Store) PageCIPipelineTokens(ctx context.Context, session, target, after
 }
 
 func (s *Store) IssueCIPipelineToken(ctx context.Context, session, id string, ttlHours int, grants ...CIPipelineGrant) (string, error) {
+	return s.IssueCIPipelineTokenWithNodes(ctx, session, id, ttlHours, grants, nil)
+}
+
+func (s *Store) IssueCIPipelineTokenWithNodes(ctx context.Context, session, id string, ttlHours int, grants []CIPipelineGrant, nodes []CINodeGrant) (string, error) {
+	if len(nodes) > 50 {
+		return "", ErrInvalid
+	}
 	if !webhookKey.MatchString(id) || ttlHours < 1 || ttlHours > 3*365*24 || len(grants) > 50 {
 		return "", ErrInvalid
 	}
@@ -201,6 +217,11 @@ func (s *Store) IssueCIPipelineToken(ctx context.Context, session, id string, tt
 			return "", err
 		}
 		if err = grantCITarget(ctx, tx, actor, id, grant); err != nil {
+			return "", err
+		}
+	}
+	for _, node := range nodes {
+		if err = grantCINode(ctx, tx, actor, id, node); err != nil {
 			return "", err
 		}
 	}
@@ -268,7 +289,7 @@ func (s *Store) SetCIGrant(ctx context.Context, session, id string, g CIPipeline
 		if count == 0 {
 			return tx.Commit()
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE node_operations SET state='failed',error='Environment access was removed.' WHERE state='queued' AND id IN (SELECT operation FROM ci_container_deliveries WHERE credential=? AND target=?)`, id, g.Target); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE node_operations SET state='failed',request=CASE WHEN action='container.create' THEN '{}' ELSE request END,error='Environment access was removed.' WHERE state='queued' AND id IN (SELECT operation FROM ci_container_deliveries WHERE credential=? AND target=?)`, id, g.Target); err != nil {
 			return err
 		}
 		// Remove queued Compose work now so regranting cannot revive it.

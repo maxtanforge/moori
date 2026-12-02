@@ -79,6 +79,26 @@ func PullableContainerImage(image string) bool {
 	return err == nil
 }
 
+var ciTargetInstance = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// CIDeclaredCreate binds caller-supplied runtime settings to the image authenticated
+// by the controller. The controller attaches the persisted target instance before dispatch.
+func CIDeclaredCreate(name, image, registryID string, edit *ContainerEdit) (Request, error) {
+	var config ContainerEdit
+	if edit != nil {
+		config = *edit
+	}
+	if config.Image != "" || config.PullScope != nil {
+		return Request{}, ErrInvalid
+	}
+	config.Image = image
+	if registryID != "" {
+		config.PullScope = &RegistryScope{RegistryID: registryID}
+	}
+	req := Request{Action: ContainerCreate, Name: name, Edit: &config, CIDeclaration: true}
+	return req, req.Validate()
+}
+
 var envKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 func RestartPolicy(value string) (name string, retries int, ok bool) {

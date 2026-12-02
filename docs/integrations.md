@@ -36,6 +36,59 @@ Compose 默认读取仓库中的 `compose.yaml`，用 `MOORI_COMPOSE_FILE` 更�
 
 回滚时，独立容器提交旧镜像摘要；Compose 提交 Git 中的原配置及原镜像摘要，或使用已有部署回滚流程。独立 Webhook 和 Gitea Release Webhook 属于可选接入方式，常规 CI 无需配置它们。
 
+## 从应用流水线首次部署
+
+管理员在「系统设置 → 流水线令牌」签发一个平台 Token，为它勾选允许执行部署的节点。一个 Token 可以覆盖本机和多个远程 Agent，可随时按节点撤销。把它保存在 CI 的 Secret `MOORI_TOKEN`，把 Runner 可访问的主服务地址保存在 `MOORI_URL`。节点授权包含凭证代次，节点删除后重建需重新授权。
+
+进入「系统设置 → 流水线接入 → 从流水线部署」复制配置、脚本及 Actions 步骤。将配置和脚本提交到**应用仓库**。无需事先创建应用或部署环境。下面的配置将服务部署到本机，把 `@local` 换成已授权的 Agent 标识即可部署到远程。
+
+```json
+{
+  "project": "spic-server",
+  "target": "spic-server-production",
+  "node": "@local",
+  "kind": "container",
+  "container": "spic-server",
+  "repository": "registry.cn-hangzhou.aliyuncs.com"
+}
+```
+
+保存为 `deploy/moori.json`。将[部署脚本](../internal/control/web/moori-declare.sh)保存为应用的 `deploy/moori-declare.sh`。在推送镜像之后执行脚本，把实际推送返回的完整镜像引用（含摘要）放入 `MOORI_IMAGE`。Runner 需要 curl、jq 和 sha256sum。若在同一作业向多个目标发布，给每个目标单独设置 `MOORI_CONFIG` 指向它的配置。
+
+```yaml
+- name: Deploy with Moori
+  env:
+    MOORI_URL: ${{ secrets.MOORI_URL }}
+    MOORI_TOKEN: ${{ secrets.MOORI_TOKEN }}
+  run: sh deploy/moori-declare.sh
+```
+
+Compose 使用 `"kind": "compose"`，配置保留 project、target、node，省略 container 和 repository。脚本默认读取 `compose.yaml`，使用 `MOORI_IMAGE` 更新 web 服务。多服务用 `MOORI_IMAGES` 指定服务到摘要的映射。可通过 `repositories` 指定允许的仓库域名，否则首次声明从已校验的服务镜像中登记域名。
+
+独立容器的可选 `runtime` 用于首次创建，例如 `{"ports":["8080:80"],"restart":"unless-stopped","resources":{"memory_bytes":268435456}}`。命名卷由所属部署环境创建或复用。后续可以省略 runtime；只发布新镜像时保留原运行配置。如果声明中的运行配置改变，服务会返回 `runtime_changed`。需要随 Git 一起变更服务拓扑或挂载时，使用 Compose 声明。
+
+将同一环境改绑至另一节点时，在声明里填新 `node`、当前 `expected_revision`，并用 `rebind_from` 指明原 node、generation 和 instance_id。管理员可以在部署环境 API 中读取这些值。令牌需要同时获准访问原节点和新节点。旧节点上的数据和容器需要另行安排迁移。
+
+### 请求、重试与结果
+
+`POST /api/v1/ci/declarations` 要求 Bearer Token、JSON 正文和 `Idempotency-Key`。脚本自动填入来源、运行序号、提交和 CI 运行链接。其他 CI 指定稳定的 `MOORI_SOURCE`、逐次递增的 `MOORI_RUN_NUMBER` 和同一次发布重试时保持一致的 `MOORI_DELIVERY_KEY`，可选填 `MOORI_COMMIT`、`MOORI_RUN_URL`。同一环境应由同一条有序发布流水线维护。手动回滚后，先核对控制台或冲突响应中的环境修订号；确认要发布下一版时，设置 `MOORI_EXPECTED_REVISION` 后重新提交。
+
+| 场景 | 行为 |
+| --- | --- |
+| 首次提交 | 在同一事务内登记应用、环境和发布任务。响应包含记录 ID、修订号、状态查询地址及控制台环境链接。 |
+| Runner 重跑 | 相同投递键和相同声明取回原记录。更换摘要或仓库配置后复用同一键会收到冲突。 |
+| 并发或迟到的运行 | 过时序号、错误的 `expected_revision` 或已占用的目标返回 HTTP 409。先核对当前绑定和发布记录。 |
+| 同名容器已存在 | 首次创建不覆盖它。接管已有容器时，管理员先在控制台绑定，流水线再提交 `adopt_container_id` 指明完整实例 ID。 |
+| 后续发布 | 核对容器身份和受声明管理的运行配置后更新镜像。卷、网络、端口等字段沿用对应部署规则。 |
+| 多节点部署 | 每个节点使用独立环境标识。CI 可用作业矩阵部署，一项失败时可凭原键重试该目标。 |
+| Runner 超时 | 超时不会取消节点上的任务。凭响应 ID 继续查询；重新执行同一次发布取回原结果。 |
+
+同一 CI 凭证可发送 `POST /api/v1/container-deployments/{id}/cancel` 取消尚未派发的独立容器发布，无需请求体。成功后返回 HTTP 200，状态为 `failed`，原因标明由 CI 取消。重复取消返回同一结果。节点已认领任务或任务已形成其他终态时返回 HTTP 409，可继续用原状态地址查询。
+
+节点授权与单环境授权都是有效授权来源。撤销某一种授权后，管理员可在令牌页核对剩余范围。备份恢复会吊销备份中的 CI 凭证。授权范围内的 Runner 代表同一个平台身份，仓库来源字符串用于归属和查重。需要隔离互不信任的仓库时，应分别签发令牌并限制其节点范围。
+
+外部 Git 维护的 Agent Compose 项目从原基础设施仓库更新版本。业务流水线 Token 用于应用发布；Agent 远程升级入口、发布门槛和恢复行为见[升级设计](design.md#agent-容器远程升级)。
+
 ## 由 Git 触发部署
 
 ### Gitea Actions 直接部署 Compose

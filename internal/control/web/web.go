@@ -11,11 +11,11 @@ import (
 	"strings"
 )
 
-//go:embed index.html app.js api.js ui-components.js management.js terminal.js user-management.js webhook-management.js alert-settings.js ci-management.js platform-audit.js image-management.js monitoring.js node-workspace.js maintenance-page.js compose-maintenance.js container-maintenance.js style.css favicon.ico vendor/xterm.js vendor/xterm.css vendor/addon-fit.js vendor/uplot.js vendor/uplot.css
+//go:embed index.html app.js api.js ui-components.js management.js terminal.js user-management.js webhook-management.js alert-settings.js ci-management.js moori-declare.sh platform-audit.js image-management.js monitoring.js node-workspace.js agent-upgrade.js maintenance-page.js compose-maintenance.js container-maintenance.js style.css favicon.ico vendor/xterm.js vendor/xterm.css vendor/addon-fit.js vendor/uplot.js vendor/uplot.css
 var assets embed.FS
 
 func Mount(mux *http.ServeMux) {
-	for _, path := range []string{"/", "/app.js", "/api.js", "/ui-components.js", "/management.js", "/terminal.js", "/user-management.js", "/webhook-management.js", "/alert-settings.js", "/ci-management.js", "/platform-audit.js", "/image-management.js", "/monitoring.js", "/node-workspace.js", "/maintenance-page.js", "/compose-maintenance.js", "/container-maintenance.js", "/style.css", "/favicon.ico", "/vendor/xterm.js", "/vendor/xterm.css", "/vendor/addon-fit.js", "/vendor/uplot.js", "/vendor/uplot.css"} {
+	for _, path := range []string{"/", "/app.js", "/api.js", "/ui-components.js", "/management.js", "/terminal.js", "/user-management.js", "/webhook-management.js", "/alert-settings.js", "/ci-management.js", "/moori-declare.sh", "/platform-audit.js", "/image-management.js", "/monitoring.js", "/node-workspace.js", "/agent-upgrade.js", "/maintenance-page.js", "/compose-maintenance.js", "/container-maintenance.js", "/style.css", "/favicon.ico", "/vendor/xterm.js", "/vendor/xterm.css", "/vendor/addon-fit.js", "/vendor/uplot.js", "/vendor/uplot.css"} {
 		name := path[1:]
 		if name == "" {
 			name = "index.html"

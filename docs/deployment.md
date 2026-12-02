@@ -21,7 +21,7 @@
 希望预演升级或完整保留原卷时，仍可使用离线工具。在旧实例已停止的 Docker 宿主机执行，参数依次是原卷、空的目标卷、包含迁移命令的新镜像。
 
 ```sh
-sh scripts/migrate-volume.sh moori-old-data moori-new-data ghcr.io/maxtanforge/moori:0.4.2
+sh scripts/migrate-volume.sh moori-old-data moori-new-data ghcr.io/maxtanforge/moori:0.5.0
 ```
 
 脚本保留主库及其目录的属主、属组和权限位，只读挂载旧卷，同时复制主库、密钥、本机账本、指标、日志和受管 Compose 文件。完成后把新主服务的 `/data` 指向新卷。自定义数据库路径可用 `moori migrate-db -from /old/moori.db -out /new/moori.db` 生成新主库，并另行复制上述配套文件。
@@ -126,13 +126,13 @@ moori revoke-agent-credential -agent node-1
 
 ## 容器部署
 
-Compose 示例默认拉取 0.4.2 发布镜像。如需从源码部署，可在仓库根目录构建，并通过环境变量选择本地镜像。
+Compose 示例默认拉取 0.5.0 发布镜像。如需从源码部署，可在仓库根目录构建，并通过环境变量选择本地镜像。
 
 ```bash
-export MOORI_SERVER_IMAGE=moori:0.4.2
-export MOORI_AGENT_IMAGE=moori-agent:0.4.2
-docker build --build-arg VERSION=0.4.2 -f deploy/Dockerfile -t "$MOORI_SERVER_IMAGE" .
-docker build --build-arg VERSION=0.4.2 -f deploy/Dockerfile.agent -t "$MOORI_AGENT_IMAGE" .
+export MOORI_SERVER_IMAGE=moori:0.5.0
+export MOORI_AGENT_IMAGE=moori-agent:0.5.0
+docker build --build-arg VERSION=0.5.0 -f deploy/Dockerfile -t "$MOORI_SERVER_IMAGE" .
+docker build --build-arg VERSION=0.5.0 -f deploy/Dockerfile.agent -t "$MOORI_AGENT_IMAGE" .
 ```
 
 主服务使用 `deploy/compose.example.yml`，只需这一个服务即可部署本机应用。主服务镜像包含 Docker CLI 和 Compose 插件。服务在容器内监听 `0.0.0.0:8080`。宿主端口默认发布到 `0.0.0.0:8080`，浏览器和 Agent 可使用可达的宿主地址直连。通过 `MOORI_BIND_IP` 可限定为私网地址或回环地址。首次初始化前限制端口访问范围。

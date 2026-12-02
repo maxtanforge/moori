@@ -19,7 +19,7 @@ docker compose -f deploy/compose.example.yml up -d
 
 ## 接入和升级远程 Agent
 
-1. 在远程主机准备 Agent 的 Compose 配置，默认镜像为 `ghcr.io/maxtanforge/moori-agent:0.4.2`。
+1. 在远程主机准备 Agent 的 Compose 配置，默认镜像为 `ghcr.io/maxtanforge/moori-agent:0.5.0`。
 2. 在控制台「运行环境」创建 Agent Token，复制完整邀请，30 分钟内完成首次配对。
 3. 在远程主机配置 `MOORI_ENDPOINT` 和 `MOORI_AGENT_TOKEN`，使用 Agent 镜像启动，并挂载该机的 Docker socket 和持久化数据目录。
 4. 在「运行环境」确认该节点在线，进入节点即可管理其 Docker 资源。[远程接入步骤](docs/deployment.md#在网页接入远程机器) · [Agent 部署示例](deploy/compose.agent.example.yml)
@@ -27,6 +27,10 @@ docker compose -f deploy/compose.example.yml up -d
 私有镜像仓库的凭证在控制台保存一次。执行节点通过已配对的通道，按具体任务领取匹配的仓库凭证。[共享仓库凭证](docs/docker-management.md#registry)
 
 升级 Agent 时，在远程宿主机更新镜像并重建 Agent 容器，沿用原数据卷中的账本与节点身份。升级主服务时也可沿用原卷，启动会为需要迁移的主库保存快照。[主库升级与回退](docs/deployment.md#从旧主库迁移) · [Agent 升级与中断恢复](docs/deployment.md#升级远程-agent) · [删除远程节点](docs/deployment.md#删除远程节点)
+
+## 从应用流水线首次部署
+
+在系统设置签发流水线令牌，选择本机或允许发布到的远程节点，将令牌存为 CI Secret `MOORI_TOKEN`。进入「流水线接入 → 从流水线部署」复制应用仓库配置与脚本。首次发布会登记环境，重复提交同一次运行可查回原记录。支持独立容器和 Compose。[接入示例与重试规则](docs/integrations.md#从应用流水线首次部署)
 
 ## 使用指南
 

@@ -14,6 +14,7 @@ import (
 
 	"github.com/maxtanforge/moori/internal/core/deployment"
 	"github.com/maxtanforge/moori/internal/core/nodecaps"
+	"github.com/maxtanforge/moori/internal/core/nodeops"
 	"github.com/maxtanforge/moori/internal/core/release"
 	"github.com/maxtanforge/moori/internal/platform/sqlite"
 )
@@ -59,6 +60,9 @@ const pairingHandoffSchema = "ALTER TABLE agent_credentials ADD COLUMN pairing_h
 var controlMigrations = [...]string{schema + "\n" + indexes + "\n" + agentIdentityHistory + "\n" + retiredWorkSchema, pairingHandoffSchema, recoveryOperationSchema,
 	"ALTER TABLE ci_container_targets ADD COLUMN migration_container_id TEXT NOT NULL DEFAULT ''", containerRenameSchema,
 	releaseRegistryHostsSchema,
+	ciNodeGrantSchema,
+	ciDeclarationSchema,
+	agentUpgradeSchema,
 }
 
 // Earlier versions stored canonical full repositories. Preserve each binding
@@ -126,6 +130,15 @@ func (s *Store) admitSnapshot(ctx context.Context, a Admission, snapshot release
 		return "", err
 	}
 	defer tx.Rollback()
+	id, err := admitSnapshotTx(ctx, tx, a, snapshot, hash, principal)
+	if err != nil {
+		return "", err
+	}
+	return id, tx.Commit()
+}
+
+func admitSnapshotTx(ctx context.Context, tx *sql.Tx, a Admission, snapshot release.Snapshot, hash *[32]byte, principal string) (string, error) {
+	var err error
 	var credential, humanSubmitter any
 	if a.session != nil {
 		if a.session.project != a.Project {
@@ -144,6 +157,11 @@ func (s *Store) admitSnapshot(ctx context.Context, a Admission, snapshot release
 		credentialID, err := findCredential(ctx, tx, *hash, a.Project, a.Target)
 		if err != nil {
 			return "", err
+		}
+		if !strings.HasPrefix(principal, "declaration:") && a.rollbackOf == "" {
+			if err := requireUndeclaredTarget(ctx, tx, a.Target); err != nil {
+				return "", err
+			}
 		}
 		credential = credentialID
 		a.Caller = "service:" + credentialID
@@ -166,7 +184,16 @@ func (s *Store) admitSnapshot(ctx context.Context, a Admission, snapshot release
 	id, err := findAdmission(ctx, tx, a, matchDigest)
 	switch {
 	case err == nil:
-		return id, tx.Commit()
+		if credential != nil {
+			var allowed bool
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM ci_deployment_grants WHERE credential=? AND deployment=?)", credential, id).Scan(&allowed); err != nil {
+				return "", err
+			}
+			if !allowed {
+				return "", ErrForbidden
+			}
+		}
+		return id, nil
 	case !errors.Is(err, sql.ErrNoRows):
 		return "", err
 	}
@@ -225,6 +252,9 @@ func (s *Store) admitSnapshot(ctx context.Context, a Admission, snapshot release
 		return "", err
 	}
 	if assigned != "" {
+		if err := guardAgentWorkload(ctx, tx, assigned, generation, &nodeops.Request{Action: nodeops.ComposeSourceDeploy, Target: release.ComposeProjectName(a.Target)}); err != nil {
+			return "", err
+		}
 		if err := requireNodeCapability(ctx, tx, assigned, generation, nodecaps.Deployment); err != nil {
 			return "", err
 		}
@@ -245,8 +275,10 @@ func (s *Store) admitSnapshot(ctx context.Context, a Admission, snapshot release
 	if _, err := tx.ExecContext(ctx, "INSERT INTO deployment_audit(deployment_id,state,reason) VALUES (?,?,?)", a.ID, initial, a.rollbackReason); err != nil {
 		return "", err
 	}
-	if err := tx.Commit(); err != nil {
-		return "", err
+	if a.rollbackOf != "" {
+		if _, err := tx.ExecContext(ctx, "UPDATE ci_declarations SET revision=revision+1,revision_required=1,last_operation=? WHERE target=?", a.ID, a.Target); err != nil {
+			return "", err
+		}
 	}
 	return a.ID, nil
 }
@@ -353,7 +385,7 @@ func (s *Store) Claim(ctx context.Context, id, execution, agent string, generati
 		return ErrConflict
 	}
 	var authorized bool
-	if err := tx.QueryRowContext(ctx, "SELECT "+credentialActive+" FROM deployments d WHERE d.id=?", time.Now().UnixMilli(), id).Scan(&authorized); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT "+credentialActive+" AND (ci_agent IS NULL OR (ci_agent=? AND ci_generation=?)) FROM deployments d WHERE d.id=?", time.Now().UnixMilli(), agent, generation, id).Scan(&authorized); err != nil {
 		return err
 	}
 	if !authorized {

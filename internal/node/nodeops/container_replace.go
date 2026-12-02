@@ -40,6 +40,9 @@ func (r Runner) replaceContainer(ctx context.Context, req nodeops.Request, expec
 		old.Config == nil || old.Config.Image != expected.Config.Image) {
 		return nodeops.Result{}, errors.New("the webhook container changed while preparing the update")
 	}
+	if err := checkRuntimeFingerprints(old, req.CIRuntime, req.CIVolumeOwner); err != nil {
+		return nodeops.Result{}, err
+	}
 	renaming := req.Action == nodeops.ContainerRename
 	if renaming {
 		if err := checkRenameSource(old, req.ExpectedName); err != nil {
