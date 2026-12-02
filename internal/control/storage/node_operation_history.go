@@ -21,7 +21,7 @@ type NodeOperationHistoryEntry struct {
 
 func nodeOperationHistoryTarget(req nodeops.Request) string {
 	switch req.Action {
-	case nodeops.ContainerCreate, nodeops.ContainerRelease, nodeops.VolumeCreate, nodeops.NetworkCreate:
+	case nodeops.ContainerRename, nodeops.ContainerCreate, nodeops.ContainerRelease, nodeops.VolumeCreate, nodeops.NetworkCreate:
 		return req.Name
 	case nodeops.RegistryPull, nodeops.ImagePush, nodeops.ImageTag:
 		return req.Image

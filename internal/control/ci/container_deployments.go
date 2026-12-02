@@ -77,7 +77,7 @@ func MountContainerDeployments(mux *http.ServeMux, store *storage.Store) {
 		case errors.Is(err, storage.ErrInvalid):
 			http.Error(w, "expected a fully qualified image pinned by SHA-256 digest", http.StatusBadRequest)
 		case errors.Is(err, storage.ErrAccessDenied):
-			http.Error(w, "image is outside the target repository", http.StatusForbidden)
+			http.Error(w, "image registry host does not match the deployment target", http.StatusForbidden)
 		case errors.Is(err, sql.ErrNoRows):
 			http.NotFound(w, r)
 		case errors.Is(err, storage.ErrConflict), errors.Is(err, storage.ErrTargetBusy), errors.Is(err, storage.ErrNodeOperationsBusy), errors.Is(err, registry.ErrDenied):

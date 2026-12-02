@@ -16,7 +16,8 @@ const containerRunsProjection = `SELECT q.id,q.state,q.error,q.created_ms,q.agen
 
 const containerRunsScope = ` FROM node_operations q LEFT JOIN ci_container_deliveries c ON c.operation=q.id
  LEFT JOIN container_webhook_deliveries w ON w.operation=q.id
- WHERE q.action IN ('container.create','container.replace','container.release')
+ WHERE (q.action IN ('container.create','container.replace','container.release')
+ OR (q.action='container.rename' AND EXISTS(SELECT 1 FROM container_renames r WHERE r.operation=q.id AND r.replacement=1)))
  AND `
 
 const containerRunsByName = `(q.history_target=? OR (q.action='container.replace' AND json_extract(q.result,'$.container.name')=?))`

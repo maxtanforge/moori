@@ -48,7 +48,7 @@ func (h *handler) submitNodeOperation(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var op nodeops.Operation
-	direct := agent == storage.LocalExecutorID && h.runLocalOperation != nil && req.Action.LocalDirect()
+	direct := agent == storage.LocalExecutorID && h.runLocalOperation != nil && req.LocalDirect()
 	if direct {
 		op, err = h.store.StartLocalNodeOperation(ctx, token, req.Generation, req, time.Now())
 	} else {

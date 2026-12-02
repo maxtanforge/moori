@@ -205,12 +205,12 @@ func TestCIContainerTargetSelectsSharedRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := CIPipelineTarget{Project: "app", Target: "prod", Node: LocalExecutorID, Generation: 1, Container: "web", Repository: "registry.example/teamwork/web", RegistryID: reg.ID}
+	b := CIPipelineTarget{Project: "app", Target: "prod", Node: LocalExecutorID, Generation: 1, Container: "web", Repository: "other.example", RegistryID: reg.ID}
 	if _, err := s.CreateCIPipelineTarget(ctx, admin, b); !errors.Is(err, registry.ErrDenied) {
 		t.Fatalf("selected credential outside its repository: %v", err)
 	}
 	b.Repository = "registry.example/team/web:1.2"
-	if target, err := s.CreateCIPipelineTarget(ctx, admin, b); err != nil || target.Repository != "registry.example/team/web" {
+	if target, err := s.CreateCIPipelineTarget(ctx, admin, b); err != nil || target.Repository != "registry.example" {
 		t.Fatal(target, err)
 	}
 }
@@ -281,7 +281,8 @@ func TestCIBindingMoveKeepsHistoryAndTokenScope(t *testing.T) {
 	queue := func(key, image string) (nodeops.Operation, error) {
 		return s.QueueCIContainerDeployment(ctx, token, "team", "prod", key, image+suffix, time.Now())
 	}
-	op, err := queue("first", old.Repository)
+	originalImage := old.Repository + "/team/web"
+	op, err := queue("first", originalImage)
 	must(err)
 	_, err = s.UpdateCIBinding(ctx, admin, old, next, BindingDecision{})
 	var busy *BindingBusyError
@@ -290,7 +291,7 @@ func TestCIBindingMoveKeepsHistoryAndTokenScope(t *testing.T) {
 	}
 	_, _, err = s.NextNodeOperation(ctx, old.Node, 1, time.Now())
 	must(err)
-	must(s.CompleteNodeOperation(ctx, old.Node, 1, op.ID, nodeops.Succeeded, "", &nodeops.Result{Image: old.Repository + suffix}, time.Now()))
+	must(s.CompleteNodeOperation(ctx, old.Node, 1, op.ID, nodeops.Succeeded, "", &nodeops.Result{Image: originalImage + suffix}, time.Now()))
 	bad := next
 	bad.RegistryID = "missing"
 	if _, err = s.UpdateCIBinding(ctx, admin, old, bad, BindingDecision{}); err == nil {
@@ -310,7 +311,7 @@ func TestCIBindingMoveKeepsHistoryAndTokenScope(t *testing.T) {
 	if _, err = s.UpdateCIBinding(ctx, admin, old, stale, BindingDecision{}); !errors.Is(err, ErrConflict) {
 		t.Fatal("stale write", err)
 	}
-	repeat, err := queue("first", old.Repository)
+	repeat, err := queue("first", originalImage)
 	must(err)
 	if repeat.ID != op.ID {
 		t.Fatal("new operation for retry")
@@ -329,7 +330,7 @@ func TestCIBindingMoveKeepsHistoryAndTokenScope(t *testing.T) {
 	must(err)
 	found := false
 	for _, row := range page.Items {
-		if row.ID == op.ID && row.Node == old.Node && row.Container == old.Container && row.Image == old.Repository+suffix {
+		if row.ID == op.ID && row.Node == old.Node && row.Container == old.Container && row.Image == originalImage+suffix {
 			found = true
 		}
 	}

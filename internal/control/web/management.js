@@ -251,7 +251,7 @@ export function nodeOperationPath(node) { return '/api/v1/nodes/' + enc(node.id)
 const operationLabels = {
   'container.create':'创建容器', 'container.start':'启动容器', 'container.stop':'停止容器',
   'container.restart':'重启容器', 'container.pause':'暂停容器', 'container.resume':'恢复容器',
-  'container.resources':'更新资源限制', 'container.remove':'删除容器', 'container.replace':'重建容器', 'container.release':'发布容器',
+  'container.resources':'更新资源限制', 'container.rename':'容器改名', 'container.remove':'删除容器', 'container.replace':'重建容器', 'container.release':'发布容器',
   'compose.remove':'删除 Compose 项目', 'compose.source-create':'创建 Compose 项目',
   'compose.source-save':'保存 Compose 源文件', 'compose.source-deploy':'部署 Compose 源文件',
   'image.pull':'拉取镜像', 'image.tag':'标记镜像', 'image.delete':'删除镜像',
@@ -264,7 +264,7 @@ const operationCategories = {container:'containers',compose:'compose',image:'ima
 const composeInventory = ['containers','images','networks','volumes'];
 const operationInventorySections = {
   'container.create':composeInventory, 'container.replace':composeInventory, 'container.release':composeInventory,
-  'container.resources':['containers'],
+  'container.rename':composeInventory, 'container.resources':['containers'],
   'container.remove':['containers','networks','volumes'],
   'container.start':['containers'], 'container.stop':['containers'], 'container.restart':['containers'],
   'container.pause':['containers'], 'container.resume':['containers'],
@@ -285,10 +285,14 @@ function applyConfirmedResourceOperation(node,command,job) {
   const observed = result.resource_observed_at;
   switch (command.action) {
     case 'container.create':
+    case 'container.rename':
     case 'container.replace': {
       const item = result.container;
       if (observed && /^[a-f0-9]{64}$/.test(item?.full_id) && item.state) {
-        if (command.action === 'container.replace' && command.target !== item.full_id) {
+        if (command.action === 'container.rename' && command.target === item.full_id) {
+          return rememberNodeResourceChange(node,'containers',item.full_id,{name:item.name},observed);
+        }
+        if (command.target && command.target !== item.full_id) {
           rememberNodeResourceChange(node,'containers',command.target,null,observed);
         }
         return rememberNodeResourceChange(node,'containers',item.full_id,item,observed,true);
@@ -565,7 +569,7 @@ export async function reportOperation(node, initial, surface) {
     if (nodeRoute?.id === node.id && (applied || lifecycleLabel && job.state === 'succeeded')) renderWorkspaceBody();
     return job.state;
   }
-  if (applied && ['container.create','container.replace'].includes(command?.action) && !nodeRoute?.mode) renderWorkspaceBody();
+  if (applied && ['container.create','container.rename','container.replace'].includes(command?.action) && !nodeRoute?.mode) renderWorkspaceBody();
   if (applied && ['volume.create','volume.delete','network.create','network.delete','container.remove'].includes(command?.action)) {
     const category = inventory[0];
     surface.leave?.();
@@ -604,11 +608,11 @@ export async function reportOperation(node, initial, surface) {
     if (surface.leave) link.addEventListener('click',surface.leave);
     surface.results.append(link);
   }
-  if (job.state === 'succeeded' && ['container.create','container.replace'].includes(job.action) && /^[0-9a-f]{64}$/.test(job.result?.container?.full_id)) {
-    const link = workspaceLink(nodePath(node.id,'containers',job.result.container.full_id),'查看新容器','workspace-link');
+  if (job.state === 'succeeded' && ['container.create','container.rename','container.replace'].includes(job.action) && /^[0-9a-f]{64}$/.test(job.result?.container?.full_id)) {
+    const link = workspaceLink(nodePath(node.id,'containers',job.result.container.full_id),job.action === 'container.rename' ? '查看容器' : '查看新容器','workspace-link');
     if (surface.leave) link.addEventListener('click',surface.leave);
     surface.results.prepend(link);
-    if (job.action === 'container.replace' && surface.containerList) {
+    if ((job.action === 'container.replace' || job.action === 'container.rename' && command?.target !== job.result.container.full_id) && surface.containerList) {
       const back = element('maintenance-back');
       back.href = routeHref(surface.containerList);
       back.textContent = '返回容器列表';

@@ -37,7 +37,7 @@ func (r Request) RegistryAccess() (RegistryScope, string, bool) {
 	switch {
 	case r.Action.Registry() || r.Action == ContainerRelease:
 		return RegistryScope{RegistryID: r.RegistryID, Project: r.Project, Target: r.Target}, r.Image, true
-	case (r.Action == ContainerReplace || r.Action == ContainerCreate) && r.Edit != nil && PullableContainerImage(r.Edit.Image):
+	case (r.Action == ContainerReplace || r.Action == ContainerRename || r.Action == ContainerCreate) && r.Edit != nil && PullableContainerImage(r.Edit.Image):
 		if r.Edit.PullScope != nil {
 			return *r.Edit.PullScope, r.Edit.Image, true
 		}
@@ -58,6 +58,14 @@ type ContainerEdit struct {
 	Networks    *[]string           `json:"networks,omitempty"`
 	Environment map[string]*string  `json:"environment,omitempty"`
 	Labels      map[string]*string  `json:"labels,omitempty"`
+}
+
+// Empty reports whether an edit changes any configuration field. An explicit
+// empty list clears that collection, whereas an empty map contains no edits.
+func (e *ContainerEdit) Empty() bool {
+	return e == nil || e.Image == "" && e.PullScope == nil && e.Resources == nil && e.Restart == nil &&
+		e.Ports == nil && e.Volumes == nil && e.Binds == nil && e.Networks == nil &&
+		len(e.Environment) == 0 && len(e.Labels) == 0
 }
 
 var localImageID = regexp.MustCompile(`^(sha256:)?[a-f0-9]{12,64}$`)

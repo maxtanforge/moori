@@ -40,6 +40,12 @@ func (r Runner) replaceContainer(ctx context.Context, req nodeops.Request, expec
 		old.Config == nil || old.Config.Image != expected.Config.Image) {
 		return nodeops.Result{}, errors.New("the webhook container changed while preparing the update")
 	}
+	renaming := req.Action == nodeops.ContainerRename
+	if renaming {
+		if err := checkRenameSource(old, req.ExpectedName); err != nil {
+			return nodeops.Result{}, err
+		}
+	}
 	config, host, endpoints, err := prepareReplacement(old, *req.Edit)
 	if err != nil {
 		return nodeops.Result{}, err
@@ -60,7 +66,16 @@ func (r Runner) replaceContainer(ctx context.Context, req nodeops.Request, expec
 			return nodeops.Result{}, err
 		}
 	}
-	stage, err := r.Docker.ContainerCreate(ctx, config, host, endpoints, nil, "moori-stage-"+strings.ToLower(rand.Text()))
+	stageName := "moori-stage-" + strings.ToLower(rand.Text())
+	if renaming {
+		// Reserve the requested name before stopping the original. It can keep
+		// its own name until removal, including throughout a rollback.
+		stageName = req.Name
+	}
+	stage, err := r.Docker.ContainerCreate(ctx, config, host, endpoints, nil, stageName)
+	if renaming && errdefs.IsConflict(err) {
+		return nodeops.Result{}, errContainerNameInUse
+	}
 	if errdefs.IsNotFound(err) {
 		return nodeops.Result{}, errors.New("Docker could not find the replacement image or an attached resource")
 	}
@@ -88,7 +103,11 @@ func (r Runner) replaceContainer(ctx context.Context, req nodeops.Request, expec
 	restore := func() (nodeops.Result, error) {
 		recovery, done := recoveryContext()
 		defer done()
-		if err := r.restoreOriginal(recovery, old.ID, stage.ID, name, old.State.Running); err != nil {
+		restoreName := name
+		if renaming {
+			restoreName = ""
+		}
+		if err := r.restoreOriginal(recovery, old.ID, stage.ID, restoreName, old.State.Running); err != nil {
 			return nodeops.Result{}, nodeops.ErrOutcomeUnknown
 		}
 		return nodeops.Result{}, errors.New("Docker could not apply the replacement. The original container was restored.")
@@ -116,6 +135,18 @@ func (r Runner) replaceContainer(ctx context.Context, req nodeops.Request, expec
 			expectsHealth = hasReplacementHealthCheck(staged.Config.Healthcheck)
 		}
 	}
+	if renaming {
+		live, err := r.exactContainer(ctx, req.Target)
+		if err != nil {
+			return discardStage(err)
+		}
+		if err := checkRenameSource(live, req.ExpectedName); err != nil {
+			return discardStage(err)
+		}
+		if live.State == nil || live.State.Running != old.State.Running || live.State.Paused || live.State.Restarting || live.State.Dead {
+			return discardStage(errors.New("Docker container state changed during preparation"))
+		}
+	}
 	if old.State.Running {
 		if err := r.Docker.ContainerStop(ctx, old.ID, container.StopOptions{}); err != nil {
 			if errors.Is(dockerMutationError(err), nodeops.ErrOutcomeUnknown) {
@@ -125,11 +156,15 @@ func (r Runner) replaceContainer(ctx context.Context, req nodeops.Request, expec
 			return restore()
 		}
 	}
-	if err := r.Docker.ContainerRename(ctx, old.ID, "moori-previous-"+strings.ToLower(rand.Text())); err != nil {
-		return restore()
-	}
-	if err := r.Docker.ContainerRename(ctx, stage.ID, name); err != nil {
-		return restore()
+	if renaming {
+		name = req.Name
+	} else {
+		if err := r.Docker.ContainerRename(ctx, old.ID, "moori-previous-"+strings.ToLower(rand.Text())); err != nil {
+			return restore()
+		}
+		if err := r.Docker.ContainerRename(ctx, stage.ID, name); err != nil {
+			return restore()
+		}
 	}
 	if old.State.Running {
 		if err := r.Docker.ContainerStart(ctx, stage.ID, container.StartOptions{}); err != nil {
@@ -142,10 +177,22 @@ func (r Runner) replaceContainer(ctx context.Context, req nodeops.Request, expec
 			return restore()
 		}
 	}
+	var renamed nodeops.Result
+	if renaming {
+		// Retain the original until Docker confirms the staged ID still owns
+		// the requested name, even when the replacement stays stopped.
+		renamed, err = r.confirmRename(ctx, stage.ID, name)
+		if err != nil {
+			return restore()
+		}
+	}
 	// Never remove any volume. A daemon failure at this point must not
 	// cause a second container to start while the replacement may be live.
 	if err := r.Docker.ContainerRemove(ctx, old.ID, container.RemoveOptions{}); err != nil {
 		return nodeops.Result{}, nodeops.ErrOutcomeUnknown
+	}
+	if renaming {
+		return renamed, nil
 	}
 	replacement := nodeops.Container{FullID: stage.ID, Name: name, Image: config.Image}
 	return r.confirmedContainerResult(ctx, replacement), nil
@@ -238,7 +285,7 @@ func (r Runner) restoreOriginal(ctx context.Context, original, candidate, name s
 	if err != nil || item.State == nil {
 		return nodeops.ErrOutcomeUnknown
 	}
-	if strings.TrimPrefix(item.Name, "/") != name {
+	if name != "" && strings.TrimPrefix(item.Name, "/") != name {
 		if err := r.Docker.ContainerRename(ctx, original, name); err != nil {
 			return err
 		}

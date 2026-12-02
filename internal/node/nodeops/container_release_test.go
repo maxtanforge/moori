@@ -42,7 +42,7 @@ func (d releaseDocker) ImageInspect(_ context.Context, ref string, _ ...client.I
 	return image.InspectResponse{}, errdefs.NotFound(errors.New("not pulled"))
 }
 
-func TestContainerReleaseChecksRepositoryAndApprovedContainer(t *testing.T) {
+func TestContainerReleaseAcceptsAnyCurrentImageAndChecksExplicitContainerID(t *testing.T) {
 	const repo = "registry.example/team/spic-server"
 	ref := repo + "@sha256:" + strings.Repeat("d", 64)
 	for _, tc := range []struct {
@@ -55,7 +55,11 @@ func TestContainerReleaseChecksRepositoryAndApprovedContainer(t *testing.T) {
 		{name: "replaced since confirmation", source: "registry.example/team/spic-go-server:v1", approvedID: strings.Repeat("c", 64)},
 		{name: "invalid approval", source: "registry.example/team/spic-go-server:v1", approvedID: "short"},
 		{name: "confirmed compose", source: "registry.example/team/spic-go-server:v1", approvedID: strings.Repeat("a", 64), compose: true},
-		{name: "wrong repository", source: "registry.example/team/other:v1"},
+		{name: "different repository", source: "registry.example/team/other:v1"},
+		{name: "different registry", source: "old.example/other/team:v1"},
+		{name: "local image ID", source: "sha256:" + strings.Repeat("c", 64)},
+		{name: "unparseable current reference", source: "<none>:<none>"},
+
 		{name: "compose", source: repo + ":v1", compose: true},
 		{name: "failed pull", source: repo + ":v1", pullFails: true},
 		{name: "failed start restores original", source: repo + ":v1", startFails: true},
@@ -75,7 +79,7 @@ func TestContainerReleaseChecksRepositoryAndApprovedContainer(t *testing.T) {
 			}}
 			result, err := r.Run(t.Context(), nodeops.Request{Action: nodeops.ContainerRelease, Name: "web", Container: tc.approvedID, Image: ref})
 			switch tc.name {
-			case "success", "confirmed rename":
+			case "success", "confirmed rename", "different repository", "different registry", "local image ID", "unparseable current reference":
 				if err != nil || result.Container.FullID != d.newID || d.createConfig.Image != ref ||
 					!slices.Contains(d.createConfig.Env, "MODE=old") || len(d.createHost.Mounts) != 1 ||
 					!slices.Equal(d.steps, []string{"pull", "create", "stop-old", "rename-old", "rename-new", "start-new", "remove-old"}) {

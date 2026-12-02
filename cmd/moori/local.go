@@ -95,7 +95,7 @@ func parseLocal(f *flag.FlagSet, command string, args []string) (localAction, er
 		agent := f.String("agent", "", "bound Agent ID or @local")
 		generation := f.Int64("generation", 1, "bound Agent generation")
 		name := f.String("container", "", "Docker container name")
-		repository := f.String("repository", "", "fully qualified image repository without tag or digest")
+		repository := f.String("repository", "", "allowed image registry host, optionally including a port")
 		registryID := f.String("registry", "", "optional shared registry ID")
 		if err := parseFlags(f, args); err != nil {
 			return nil, err

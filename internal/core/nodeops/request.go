@@ -23,6 +23,7 @@ const (
 	ContainerResume          Action = "container.resume"
 	ContainerRemove          Action = "container.remove"
 	ContainerResourcesUpdate Action = "container.resources"
+	ContainerRename          Action = "container.rename"
 	ContainerReplace         Action = "container.replace"
 	ContainerRelease         Action = "container.release"
 	ComposeRemove            Action = "compose.remove"
@@ -73,6 +74,7 @@ type Request struct {
 	Action          Action              `json:"action"`
 	Target          string              `json:"target,omitempty"`
 	Container       string              `json:"container,omitempty"`
+	ExpectedName    string              `json:"expected_name,omitempty"`
 	Name            string              `json:"name,omitempty"`
 	Tail            int                 `json:"tail,omitempty"`
 	Timestamps      bool                `json:"timestamps,omitempty"`
@@ -95,6 +97,9 @@ func (r Request) Validate() error {
 		r.TmpfsSizeMiB != 0 && (r.Action != VolumeCreate || r.TmpfsSizeMiB < 1 || r.TmpfsSizeMiB > 1<<20) {
 		return ErrInvalid
 	}
+	if r.ExpectedName != "" && r.Action != ContainerRename {
+		return ErrInvalid
+	}
 	if r.RemoveVolumes && r.Action != ContainerRemove && r.Action != ComposeRemove {
 		return ErrInvalid
 	}
@@ -113,7 +118,7 @@ func (r Request) Validate() error {
 	if r.ImageID != "" || r.ExpectedImageID != nil || r.Overwrite {
 		return ErrInvalid
 	}
-	if (r.Edit != nil) != (r.Action == ContainerReplace || r.Action == ContainerCreate) ||
+	if r.Action != ContainerRename && (r.Edit != nil) != (r.Action == ContainerReplace || r.Action == ContainerCreate) ||
 		r.Edit != nil && !r.Edit.valid() {
 		return ErrInvalid
 	}
@@ -135,7 +140,7 @@ func (r Request) Validate() error {
 	}
 	if r.RegistryID != "" || r.Project != "" || r.Image != "" ||
 		r.Action != ContainerLogs && (r.Tail != 0 || r.Timestamps || r.AllLogRuns) ||
-		r.Action != VolumeCreate && r.Action != NetworkCreate && r.Action != ContainerCreate && r.Name != "" ||
+		r.Action != VolumeCreate && r.Action != NetworkCreate && r.Action != ContainerCreate && r.Action != ContainerRename && r.Name != "" ||
 		r.Action != NetworkConnect && r.Action != NetworkDisconnect && r.Container != "" {
 		return ErrInvalid
 	}
@@ -160,6 +165,10 @@ func (r Request) Validate() error {
 		if r.Target == "" && resourceName.MatchString(r.Name) {
 			return nil
 		}
+	case ContainerRename:
+		if fullID.MatchString(r.Target) && resourceName.MatchString(r.ExpectedName) && len(r.Name) >= 2 && resourceName.MatchString(r.Name) && r.Name != r.ExpectedName {
+			return nil
+		}
 	case ContainerCreate:
 		if r.Target == "" && len(r.Name) >= 2 && resourceName.MatchString(r.Name) && r.Edit.Image != "" {
 			return nil
@@ -179,6 +188,11 @@ func ValidExistingComposeName(name string) bool {
 func (a Action) Registry() bool { return a == RegistryVerify || a == RegistryPull || a == ImagePush }
 
 func (a Action) Archive() bool { return a == ImageExport || a == ImageImport }
+
+// A name-only edit can finish inline. A rename with replacement uses the queue.
+func (r Request) LocalDirect() bool {
+	return r.Action.LocalDirect() || r.Action == ContainerRename && r.Edit.Empty()
+}
 
 // LocalDirect reports whether an idle local executor can serve this operation
 // within the HTTP request.
@@ -208,7 +222,7 @@ func (a Action) Timeout() time.Duration {
 	if a == ContainerCreate || a == ContainerRelease || a == ComposeSourceCreate || a == ImagePush || a.Archive() {
 		return 15 * time.Minute
 	}
-	if a == ComposeRemove || a == ContainerReplace || a == ComposeSourceDeploy {
+	if a == ComposeRemove || a == ContainerReplace || a == ContainerRename || a == ComposeSourceDeploy {
 		return 3 * time.Minute
 	}
 	return 25 * time.Second

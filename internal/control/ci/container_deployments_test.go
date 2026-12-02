@@ -72,11 +72,11 @@ func TestScopedContainerDeploymentWithoutWebhook(t *testing.T) {
 		return res
 	}
 	version := repository + "@sha256:" + strings.Repeat("a", 64)
-	v2 := repository + "@sha256:" + strings.Repeat("b", 64)
+	v2 := "registry.example/other/service" + "@sha256:" + strings.Repeat("b", 64)
 	body := func(image string) string { return `{"project":"team","target":"production","image":"` + image + `"}` }
 	call("POST", path, other, "run-1", body(version), 401)
 	call("POST", path, token, "run-1", body(repository+":latest"), 400)
-	call("POST", path, token, "run-1", body(strings.Replace(version, "/app@", "/elsewhere@", 1)), 403)
+	call("POST", path, token, "run-1", body(strings.Replace(version, "registry.example/", "registry.example.evil/", 1)), 403)
 	var op, replay nodeops.Operation
 	must(json.Unmarshal(call("POST", path, token, "run-1", body(version), 202).Body.Bytes(), &op))
 	must(json.Unmarshal(call("POST", path, token, "run-1", body(version), 202).Body.Bytes(), &replay))

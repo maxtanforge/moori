@@ -76,10 +76,19 @@ func updateCIBindingTx(ctx context.Context, tx *sql.Tx, actor string, before, ne
 		}
 	}
 	if next.Kind == "container" {
-		if err = authorizeWebhookRegistry(ctx, tx, next.binding(), next.probeImage()); err != nil {
+		// Repairing assignment drift alone does not confirm the Docker name.
+		moved := next.Node != current.Node || next.Generation != current.Generation || next.Container != current.Container
+		if moved {
+			for _, b := range []CIPipelineTarget{current, next} {
+				if err := requireRenameNameAvailable(ctx, tx, b.Node, b.Generation, b.Container, current.Target); err != nil {
+					return before, err
+				}
+			}
+		}
+		if err = validateBindingRegistry(ctx, tx, next.binding()); err != nil {
 			return before, err
 		}
-		res, err := tx.ExecContext(ctx, `UPDATE OR IGNORE ci_container_targets SET agent=?,generation=?,name=?,repository=?,registry_id=?,migration_container_id=? WHERE target=?`, next.Node, next.Generation, next.Container, next.Repository, next.RegistryID, next.MigrationContainerID, next.Target)
+		res, err := tx.ExecContext(ctx, `UPDATE OR IGNORE ci_container_targets SET rename_operation=CASE WHEN ? THEN NULL ELSE rename_operation END, agent=?,generation=?,name=?,repository=?,registry_id=?,migration_container_id=? WHERE target=?`, moved, next.Node, next.Generation, next.Container, next.Repository, next.RegistryID, next.MigrationContainerID, next.Target)
 		if err = expectOne(res, err, ErrConflict); err != nil {
 			return before, err
 		}

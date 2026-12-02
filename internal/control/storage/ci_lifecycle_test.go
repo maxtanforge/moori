@@ -28,7 +28,7 @@ func TestCITargetDeleteDoesNotDeleteOrReauthorizeToken(t *testing.T) {
 	other, err := s.CreateCIPipelineTarget(ctx, admin, CIPipelineTarget{Project: "app", Target: "stage", Node: LocalExecutorID, Generation: 1, Container: "worker", Repository: "nginx"})
 	must(err)
 	queue := func(b CIPipelineTarget, key string) error {
-		_, err := s.QueueCIContainerDeployment(ctx, token, b.Project, b.Target, key, b.Repository+"@sha256:"+strings.Repeat("a", 64), time.Now())
+		_, err := s.QueueCIContainerDeployment(ctx, token, b.Project, b.Target, key, b.Repository+"/library/nginx@sha256:"+strings.Repeat("a", 64), time.Now())
 		return err
 	}
 	if err := queue(old, "ungranted"); !errors.Is(err, ErrForbidden) {

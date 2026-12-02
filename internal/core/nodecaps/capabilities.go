@@ -38,6 +38,7 @@ func Supported() []string {
 		nodeops.ContainerResume,
 		nodeops.ContainerRemove,
 		nodeops.ContainerResourcesUpdate,
+		nodeops.ContainerRename,
 		nodeops.ContainerReplace,
 		nodeops.ContainerRelease,
 		nodeops.ComposeRemove,

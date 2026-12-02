@@ -4,12 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/nodeops"
-	"github.com/maxtanforge/moori/internal/core/registry"
 )
 
 // The receipt ties a CI operation to a live token and the original placement.
@@ -109,7 +107,10 @@ func (s *Store) createPipelineTarget(ctx context.Context, session string, b *CIP
 		return err
 	}
 	if b.Kind == "container" {
-		if err := authorizeWebhookRegistry(ctx, tx, b.binding(), b.probeImage()); err != nil {
+		if err := requireRenameNameAvailable(ctx, tx, b.Node, b.Generation, b.Container, ""); err != nil {
+			return err
+		}
+		if err := validateBindingRegistry(ctx, tx, b.binding()); err != nil {
 			return err
 		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO ci_container_targets(target,agent,generation,name,repository,registry_id,migration_container_id) VALUES(?,?,?,?,?,?,?) ON CONFLICT(agent,generation,name) DO NOTHING`, b.Target, b.Node, b.Generation, b.Container, b.Repository, b.RegistryID, b.MigrationContainerID)
@@ -131,9 +132,6 @@ func (s *Store) createPipelineTarget(ctx context.Context, session string, b *CIP
 	return tx.Commit()
 }
 
-func (b CIPipelineTarget) probeImage() string {
-	return b.Repository + "@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-}
 func (b *CIPipelineTarget) validate() error {
 	if b.Kind == "" {
 		b.Kind = "container"
@@ -152,18 +150,12 @@ func (b *CIPipelineTarget) validate() error {
 	}
 
 	if b.Kind == "container" {
-		image, err := registry.ParseImage(b.Repository)
-		if err != nil || strings.HasPrefix(b.Repository, "sha256:") {
-			return CITargetInputError("镜像仓库需要填写镜像名称，例如 nginx:latest 或 ghcr.io/team/app。")
+		host, err := releaseRegistryHost(b.Repository)
+		if err != nil {
+			return CITargetInputError("请填写镜像源域名，可包含端口，例如 registry.example:5000。")
 		}
-		if image.Host == "docker.io" && !strings.Contains(image.Repository, "/") {
-			image.Repository = "library/" + image.Repository
-		}
-		b.Repository = image.Host + "/" + image.Repository
-		if !nodeops.ContainerRepository(b.Repository) {
-			return CITargetInputError("镜像仓库路径无效或过长，请检查仓库地址和镜像名称。")
-		}
-		probe := b.probeImage()
+		b.Repository = host
+		probe := b.binding().probeImage()
 		op := b.binding().operation(probe)
 		op.RegistryID = ""
 		if op.Validate() != nil {
@@ -231,7 +223,7 @@ func (s *Store) QueueCIContainerDeployment(ctx context.Context, token, project, 
 	if !errors.Is(err, sql.ErrNoRows) {
 		return op, err
 	}
-	if parsed.Host+"/"+parsed.Repository != b.Repository {
+	if parsed.Host != b.Repository {
 		return op, ErrAccessDenied
 	}
 	if !placementOK {

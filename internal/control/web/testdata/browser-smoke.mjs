@@ -1564,6 +1564,14 @@ try {
             return Promise.resolve(Response.json({id:'create',action:'container.create',state:'succeeded',
               result:{resource_observed_at:new Date().toISOString(),container:{full_id:'d'.repeat(64),name:body.name,image:body.edit.image,state:'running'}}}));
           }
+          if (body.action === 'container.rename') {
+            window.renameBody = body;
+            if (body.name === 'occupied-name') return Promise.resolve(Response.json({
+              id:'rename-conflict',action:body.action,state:'failed',error:'名称已被使用'
+            }));
+            return Promise.resolve(Response.json({id:'rename',action:body.action,state:'succeeded',
+              result:{resource_observed_at:new Date().toISOString(),container:{full_id:body.target,name:body.name,state:'running'}}}));
+          }
           if (body.action === 'container.replace') {
             window.replacementBody = body;
             return Promise.resolve(Response.json({id:'replace',action:'container.replace',state:'succeeded',
@@ -1636,6 +1644,33 @@ try {
     await until("document.querySelector('#maintenance-page form')");
     assert.equal(await evaluate("document.getElementById('maintenance-status').textContent"),'');
     assert.ok(await evaluate("document.querySelector('#maintenance-page select[name=image-source] option[value=\"registry.example.test\"]')"));
+    assert.equal(await evaluate("document.querySelector('.standalone-editor [name=name]')?.value"),'edge-proxy');
+    await evaluate(`
+      const form = document.querySelector('.standalone-editor');
+      form.elements.name.value = 'occupied-name';
+      form.elements.pids.value = '65';
+      form.requestSubmit();
+    `);
+    assert.match(await evaluate("document.querySelector('.compose-preview').textContent"), /重建容器.*PID 上限/);
+    await evaluate("document.querySelector('.compose-preview button').click()");
+    await until("document.getElementById('maintenance-status').textContent.includes('名称已被使用')");
+    assert.deepEqual(await evaluate('renameBody.edit'),{resources:{pids:65}});
+    await evaluate(`
+      form.elements.pids.value = '64';
+      form.elements.name.value = 'edge-gateway';
+      form.requestSubmit();
+    `);
+    assert.match(await evaluate("document.querySelector('.compose-preview').textContent"), /edge-proxy → edge-gateway.*CI.*Webhook/);
+    await evaluate("document.querySelector('.compose-preview button').click()");
+    await until("document.getElementById('maintenance-status').textContent.includes('操作成功')");
+    assert.deepEqual(await evaluate("({action:renameBody.action,target:renameBody.target,name:renameBody.name,old:renameBody.expected_name,hasEdit:'edit' in renameBody})"),
+      {action:'container.rename',target:'c'.repeat(64),name:'edge-gateway',old:'edge-proxy',hasEdit:false});
+    assert.match(await evaluate("document.querySelector('#maintenance-results a').pathname"), /cccc$/);
+    assert.equal(await evaluate("nodeSnapshot.overview.containers.find(item => item.full_id === renameBody.target)?.name"),'edge-gateway');
+    await evaluate("document.getElementById('maintenance-back').click()");
+    await until("!document.querySelector('.standalone-editor')");
+    await evaluate(`history.pushState(null, '', '/node/%40local/containers/' + 'c'.repeat(64) + '/edit'); dispatchEvent(new PopStateEvent('popstate'))`);
+    await until("document.querySelector('.standalone-editor')");
     await evaluate(`
       var replacementForm = document.querySelector('#maintenance-page form');
       if (replacementForm.elements.nano_cpus.value !== '0.5' ||
@@ -2374,8 +2409,8 @@ try {
     await evaluate('history.back()');
     await until(hookEditorReady);
     assert.equal(await evaluate("document.getElementById('webhook-create-form').elements.container.value"), 'edge-proxy');
-    assert.equal(await evaluate("document.getElementById('webhook-create-form').elements.repository.value"), 'docker.io/library/nginx');
-    await evaluate(`var w=document.getElementById('webhook-create-form'); w.elements.repository.value='registry.example.test/team/app'; w.querySelector('details').open=true;`);
+    assert.equal(await evaluate("document.getElementById('webhook-create-form').elements.repository.value"), 'docker.io');
+    await evaluate(`var w=document.getElementById('webhook-create-form'); w.elements.repository.value='registry.example.test'; w.querySelector('details').open=true;`);
     await until("document.querySelector('#webhook-create-form [name=registry_id] option:nth-child(2)')?.textContent.includes('测试仓库')");
     await evaluate(`w.elements.registry_id.selectedIndex=1; w.requestSubmit();`);
     await until("document.getElementById('webhook-credential')");
@@ -2432,15 +2467,14 @@ try {
     await until("document.querySelector('#ci-target-form [name=node]')?.value === '@local'");
     assert.equal(await evaluate("document.getElementById('ci-target-form').elements.container.value"),'edge-proxy');
     await until("document.querySelector('#ci-container-options option[value=\"edge-proxy\"]')");
-    await evaluate(`const repoField=document.getElementById('ci-target-form').elements.repository;
-      repoField.value='registry.example/migrated/edge';repoField.dispatchEvent(new Event('input',{bubbles:true}));`);
-    assert.match(await evaluate("document.getElementById('ci-target-form').innerText"),/迁移仓库时/);
-    await evaluate("Array.from(document.querySelectorAll('#ci-target-form button')).find(b=>b.textContent.startsWith('采用当前镜像')).click()");
-    assert.doesNotMatch(await evaluate("document.getElementById('ci-target-form').innerText"),/迁移仓库时/);
-    await evaluate(`var ciTarget=document.getElementById('ci-target-form'); ciTarget.elements.project.value='my-app'; ciTarget.elements.target.value='edge-ci'; ciTarget.elements.repository.value='registry.example/team/spic-server'; ciTarget.elements.repository.dispatchEvent(new Event('input',{bubbles:true})); ciTarget.requestSubmit()`);
-    await until("document.getElementById('settings-list').textContent.includes('核对仓库迁移')");
-    assert.match(await evaluate("document.querySelector('#settings-list .snapshot-facts').textContent"), /registry.example\/team\/spic-server/);
-    await evaluate("[...document.querySelectorAll('#settings-list button')].find(b=>b.textContent==='确认迁移并保存').click()");
+    assert.equal(await evaluate("document.getElementById('ci-target-form').elements.repository.value"),'docker.io');
+    assert.deepEqual(await evaluate(`(async () => {
+      const {registryHost,containerImageHost} = await import('/webhook-management.js');
+      return [registryHost('REGISTRY-1.DOCKER.IO'),registryHost('registry.example:5000'),
+        registryHost('registry.example:5001'),containerImageHost('team/other:main'),
+        containerImageHost('registry.example:5000/team/other:main')];
+    })()`),['docker.io','registry.example:5000','registry.example:5001','docker.io','registry.example:5000']);
+    await evaluate(`var ciTarget=document.getElementById('ci-target-form'); ciTarget.elements.project.value='my-app'; ciTarget.elements.target.value='edge-ci'; ciTarget.elements.repository.value='registry.example'; ciTarget.elements.repository.dispatchEvent(new Event('input',{bubbles:true})); ciTarget.requestSubmit()`);
     await until("document.getElementById('ci-token-form')");
     assert.equal(await evaluate(`fetch('/api/v1/ci/targets',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({project:'second-app',target:'remote-ci',node:'test-worker',generation:1,container:'remote-app',repository:'docker.io/library/nginx'})}).then(async r=>{window.remoteCIInstance=(await r.json()).instance_id;return r.status})`),201);

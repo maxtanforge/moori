@@ -1,15 +1,6 @@
 package nodeops
 
-import (
-	"github.com/distribution/reference"
-	"github.com/maxtanforge/moori/internal/core/registry"
-)
-
-// ContainerRepository accepts an explicit, normalized registry repository.
-func ContainerRepository(value string) bool {
-	named, err := reference.ParseNormalizedNamed(value)
-	return err == nil && len(value) <= 310 && reference.IsNameOnly(named) && named.String() == value
-}
+import "github.com/maxtanforge/moori/internal/core/registry"
 
 func ContainerReleaseImage(value string) (registry.Image, error) {
 	image, err := registry.ParseImage(value)

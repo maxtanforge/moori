@@ -19,6 +19,18 @@ import (
 
 var errContainerGone = errors.New("Docker container no longer exists on this node")
 
+var errContainerNameInUse = errors.New("a container already uses this name")
+
+func checkRenameSource(c container.InspectResponse, expectedName string) error {
+	if strings.TrimPrefix(c.Name, "/") != expectedName {
+		return errors.New("Docker container name changed; refresh before renaming it")
+	}
+	if c.Config == nil || c.Config.Labels[composeProjectLabel] != "" || c.Config.Labels["com.docker.swarm.service.id"] != "" {
+		return errors.New("edit this container through its Compose project or service")
+	}
+	return nil
+}
+
 func (r Runner) exactContainer(ctx context.Context, id string) (container.InspectResponse, error) {
 	c, err := r.Docker.ContainerInspect(ctx, id)
 	if errdefs.IsNotFound(err) {
@@ -46,6 +58,17 @@ func (r Runner) container(ctx context.Context, req nodeops.Request) (nodeops.Res
 		return nodeops.Result{Container: &details}, nil
 	case nodeops.ContainerLogs:
 		return r.logs(ctx, req, c)
+	case nodeops.ContainerRename:
+		if err := checkRenameSource(c, req.ExpectedName); err != nil {
+			return nodeops.Result{}, err
+		}
+		if err := r.Docker.ContainerRename(ctx, c.ID, req.Name); err != nil {
+			if errdefs.IsConflict(err) {
+				return nodeops.Result{}, errContainerNameInUse
+			}
+			return nodeops.Result{}, dockerMutationError(err)
+		}
+		return r.confirmRename(ctx, c.ID, req.Name)
 	case nodeops.ContainerStart:
 		err = r.Docker.ContainerStart(ctx, c.ID, container.StartOptions{})
 	case nodeops.ContainerStop:
@@ -89,6 +112,19 @@ func (r Runner) container(ctx context.Context, req nodeops.Request) (nodeops.Res
 		}
 	}
 	return nodeops.Result{}, dockerMutationError(err)
+}
+
+// A pre-rename snapshot cannot confirm the ID and name after a concurrent
+// Docker change. Only persist the name that the daemon actually observed.
+func (r Runner) confirmRename(ctx context.Context, id, name string) (nodeops.Result, error) {
+	read, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	current, err := r.exactContainer(read, id)
+	if err != nil || strings.TrimPrefix(current.Name, "/") != name {
+		return nodeops.Result{}, nodeops.ErrOutcomeUnknown
+	}
+	details := containerDetails(current)
+	return nodeops.Result{Container: &details, ResourceObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}, nil
 }
 
 func (r Runner) confirmedContainerResult(ctx context.Context, fallback nodeops.Container) nodeops.Result {

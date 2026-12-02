@@ -6,7 +6,7 @@ import {editorCard,submitEditorOperation,showEditorPreview,showEditorForm} from 
 import {request,enc} from './api.js';
 import {action,selected} from './app.js';
 
-export function editStandaloneContainer(page,node,item,view,mode,configuration = {}) {
+export function editStandaloneContainer(page,node,item,view,mode,configuration = {},canRename = false) {
   const creating = mode === 'create';
   const recreate = mode === 'redeploy';
   const target = item?.full_id || item?.id;
@@ -50,8 +50,12 @@ export function editStandaloneContainer(page,node,item,view,mode,configuration =
     retries.lastElementChild.value = policyCount;
   }
   const runtimeFields = workspaceText('div','','editor-runtime-fields');
-  if (creating) runtimeFields.append(field('name','容器名称',{pattern:'[A-Za-z0-9][A-Za-z0-9._\\-]{1,127}',
-    maxLength:128,required:true,placeholder:'my-app'}));
+  if (!recreate) {
+    const nameField = field('name','容器名称',{value:creating ? '' : item.name,maxLength:128,
+      required:true,placeholder:'my-app',readOnly:!creating && !canRename});
+    runtimeFields.append(nameField);
+    if (!creating && !canRename) nameField.append(workspaceText('span','升级节点代理后可改名。','editor-hint'));
+  }
   runtimeFields.append(restart,retries);
   const basics = editorCard('基础配置',runtimeFields,image.fields,image.hint);
   basics.dataset.editGroup = 'basics';
@@ -65,6 +69,11 @@ export function editStandaloneContainer(page,node,item,view,mode,configuration =
   const readLists = recreate ? {} : collectLists();
   const form = managedForm(recreate ? [] : settings,creating ? '预览部署' : recreate ? '预览重建' : '预览变更',data => {
     preview.replaceChildren();
+    const newName = (data.get('name') || '').trim();
+    const renaming = !creating && !recreate && canRename && newName !== item.name;
+    if ((creating || renaming) && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{1,127}$/.test(newName)) {
+      throw new Error('容器名称须为 2 至 128 个字符，以字母或数字开头，可包含点、下划线和连字符。');
+    }
     const edit = {};
     if (!recreate) {
       const imageReference = image.read();
@@ -87,18 +96,24 @@ export function editStandaloneContainer(page,node,item,view,mode,configuration =
       }
       const limits = resources.read(data);
       if (Object.keys(limits).length) edit.resources = limits;
-      if (!Object.keys(edit).length) throw new Error('请至少修改一项配置，或使用重新部署。');
+      if (!renaming && !Object.keys(edit).length) throw new Error('请至少修改一项配置，或使用重新部署。');
     }
     const limits = edit.resources;
-    const live = !creating && !!limits && Object.keys(edit).length === 1 &&
+    const live = !creating && !renaming && !!limits && Object.keys(edit).length === 1 &&
       limits.nano_cpus !== 0 && limits.memory_bytes !== 0 &&
       !(configuration.legacy_cpu && Object.hasOwn(limits,'nano_cpus'));
-    const command = creating ? {action:'container.create',name:data.get('name').trim(),edit} :
+    const renameOnly = renaming && !Object.keys(edit).length;
+    const command = creating ? {action:'container.create',name:newName,edit} :
+      renaming ? {action:'container.rename',target,expected_name:item.name,name:newName,...(renameOnly ? {} : {edit})} :
       live ? {action:'container.resources',target,resources:limits} : {action:'container.replace',target,edit};
-    const confirmation = managementButton(creating ? '确认部署' : live ? '确认更新限制' : '确认替换',() =>
-      submitEditorOperation(page,form,confirmation,node,command),!creating && !live,page.status);
-    if (creating || live) confirmation.classList.add('primary');
+    const confirmLabel = creating ? '确认部署' : renameOnly ? '确认改名' : renaming ? '确认改名并重建' : live ? '确认更新限制' : '确认替换';
+    const confirmation = managementButton(confirmLabel,() =>
+      submitEditorOperation(page,form,confirmation,node,command),!creating && !live && !renameOnly,page.status);
+    if (creating || live || renameOnly) confirmation.classList.add('primary');
     const summary = creating ? [['名称',command.name],['节点',node.label]] : [];
+    if (renaming) summary.push(['名称',item.name + ' → ' + newName],
+      ['部署绑定','现有 CI 和 Webhook 绑定会随容器改名。'],
+      ['生效方式',renameOnly ? '原地改名，保留容器 ID 和运行状态' : '重建容器，可写层会被替换']);
     if (edit.image) summary.push(['镜像',edit.image]);
     if (edit.pull_scope) summary.push(['镜像仓库',image.registryName()]);
     if (edit.restart) summary.push(['重启策略',edit.restart]);
@@ -112,8 +127,8 @@ export function editStandaloneContainer(page,node,item,view,mode,configuration =
       if (Object.hasOwn(limits,'memory_bytes')) summary.push(['内存上限',limits.memory_bytes ? formatBytes(limits.memory_bytes) : '不限']);
       if (Object.hasOwn(limits,'pids')) summary.push(['PID 上限',limits.pids || '不限']);
     }
-    if (!creating && limits) summary.push(['生效方式',live ? 'Docker 原地更新，保留容器和可写层' : '重建容器，可写层会被替换']);
-    showEditorPreview(preview,creating ? '部署预览' : live ? '资源限制预览' : '替换预览',summary.length ? snapshotFacts(summary) :
+    if (!creating && !renaming && limits) summary.push(['生效方式',live ? 'Docker 原地更新，保留容器和可写层' : '重建容器，可写层会被替换']);
+    showEditorPreview(preview,creating ? '部署预览' : renaming ? '改名预览' : live ? '资源限制预览' : '替换预览',summary.length ? snapshotFacts(summary) :
       workspaceText('p','按当前配置和镜像重新创建。'),confirmation);
   },() => !page.pending && page.visible(),page.status);
   form.classList.add('compose-maintenance-form','editor-form','standalone-editor');

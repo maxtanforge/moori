@@ -53,7 +53,7 @@ func TestContainerWebhookDeploysSuccessiveDigests(t *testing.T) {
 		t.Fatal(err)
 	}
 	binding := `{"node":"@local","generation":1,"container":"web","repository":"registry.example/team/web","registry_id":"` + entry.ID + `"}`
-	call(http.MethodPost, adminPath, strings.Replace(binding, "registry.example/team/", "registry.example/another/", 1), "", "", true, http.StatusConflict)
+	call(http.MethodPost, adminPath, strings.Replace(binding, "registry.example/", "elsewhere.example/", 1), "", "", true, http.StatusConflict)
 	call(http.MethodPost, adminPath, binding, "", "", false, http.StatusUnauthorized)
 	w := call(http.MethodPost, adminPath, binding, "", "", true, http.StatusCreated)
 	var access struct{ ID, Token string }
@@ -66,11 +66,12 @@ func TestContainerWebhookDeploysSuccessiveDigests(t *testing.T) {
 	}
 	path := "/api/v1/webhooks/containers/" + access.ID
 	version1 := "registry.example/team/web@sha256:" + strings.Repeat("a", 64)
-	version2 := "registry.example/team/web@sha256:" + strings.Repeat("b", 64)
+	version2 := "registry.example/team/renamed@sha256:" + strings.Repeat("b", 64)
 	payload := func(image string) string { return `{"image":"` + image + `"}` }
+	call(http.MethodPost, path, payload(strings.Replace(version1, "/team/", "/team2/", 1)), access.Token, "wrong-prefix", false, http.StatusConflict)
 	call(http.MethodPost, path, payload(version1), "invalid", "release-1", false, http.StatusUnauthorized)
 	call(http.MethodPost, path, payload("registry.example/team/web:latest"), access.Token, "release-1", false, http.StatusBadRequest)
-	call(http.MethodPost, path, payload(strings.Replace(version1, "/web@", "/other@", 1)), access.Token, "release-1", false, http.StatusForbidden)
+	call(http.MethodPost, path, payload(strings.Replace(version1, "registry.example/", "registry.example:5000/", 1)), access.Token, "release-1", false, http.StatusForbidden)
 	submit := func(version, key string) string {
 		t.Helper()
 		w := call(http.MethodPost, path, payload(version), access.Token, key, false, http.StatusAccepted)

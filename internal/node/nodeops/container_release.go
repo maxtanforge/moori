@@ -23,18 +23,11 @@ func (r Runner) releaseContainer(ctx context.Context, req nodeops.Request) (node
 	if old.ContainerJSONBase == nil || old.Name != "/"+req.Name || old.Config == nil {
 		return nodeops.Result{}, errors.New("无法核实部署目标的容器名称")
 	}
-	original, err := registry.ParseImage(old.Config.Image)
-	desired, _ := nodeops.ContainerReleaseImage(req.Image) // validated by Run
-	if err != nil {
-		return nodeops.Result{}, fmt.Errorf("无法从节点上容器 %q 的镜像引用识别仓库，请核对当前容器镜像", req.Name)
-	}
-	// A repository migration is authorized for exactly one immutable Docker container.
+	// Older queued releases may pin the original container ID explicitly.
 	if req.Container != "" && old.ID != req.Container {
-		return nodeops.Result{}, fmt.Errorf("容器 %q 已重新创建，请在部署环境中重新核对当前容器和镜像仓库", req.Name)
+		return nodeops.Result{}, fmt.Errorf("容器 %q 已重新创建，请在部署环境中重新核对当前容器", req.Name)
 	}
-	if req.Container == "" && (original.Host != desired.Host || original.Repository != desired.Repository) {
-		return nodeops.Result{}, fmt.Errorf("容器 %q 当前使用 %s/%s，部署目标绑定 %s/%s。请编辑部署环境，确认当前容器的仓库迁移后再运行流水线", req.Name, original.Host, original.Repository, desired.Host, desired.Repository)
-	}
+	desired, _ := nodeops.ContainerReleaseImage(req.Image) // validated by Run
 	replacement := nodeops.Request{Action: nodeops.ContainerReplace, Target: old.ID, Edit: &nodeops.ContainerEdit{Image: req.Image}}
 	if err := replacement.Validate(); err != nil {
 		return nodeops.Result{}, err

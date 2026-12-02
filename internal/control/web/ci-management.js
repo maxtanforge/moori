@@ -1,6 +1,7 @@
 import {documentPreview,managementActions,tablePagination,statusPill,resourceTable,workspaceText,field,option,optionField,snapshotFacts,joined,dateTime,row,deploymentStates,workspaceLink,readTablePage,tablePageControls} from './ui-components.js';
 import {registrySettingsPath,performOperation,managementDialog,ciTokensPath,ciSettingsPath,settingsRevision,managementButton,showSettingsList,settingsCreateButton,managementText,managedForm,registriesPath,nodeById,settingsTableEntry} from './management.js';
-import {containerWebhookRepository} from './webhook-management.js';
+import {imageRegistryParts,imageRegistryScopes} from './image-management.js';
+import {registryHost,containerImageHost} from './webhook-management.js';
 import {directoryHealth,workspaceNodeName} from './node-workspace.js';
 import {element,request,enc,show} from './api.js';
 import {goToConsoleView,currentRoute,selected,projects,localExecution,agents,base} from './app.js';
@@ -70,7 +71,7 @@ function goCI(path, replace = false, saved = '') {
 
 export function openContainerCISettings(node, container, image) {
   const path = [ciSettingsPath,'containers',enc(node.id),node.generation || 0,enc(container)].join('/');
-  goToConsoleView(path,{fromContainer:true,state:{repository:containerWebhookRepository(image)}});
+  goToConsoleView(path,{fromContainer:true,state:{repository:containerImageHost(image)}});
 }
 
 export async function listCITargets() {
@@ -236,7 +237,7 @@ function editCITarget(draft = {},before) {
   const generation = field('generation','节点代次',{type:'hidden'});
   generation.hidden = true;
   const generationInput = generation.querySelector('input');
-  const repository = field('repository','镜像仓库',{required:true,maxLength:384,placeholder:'例如 nginx:latest 或 ghcr.io/team/app',value:draft.repository || ''});
+  const repository = field('repository','允许的镜像仓库主机',{required:true,maxLength:253,placeholder:'registry.example.com:5000',value:registryHost(draft.repository?.split('/')[0])});
   const repositoryInput = repository.lastElementChild;
   const registryField = field('registry_id','共享仓库凭证（可选）',{disabled:true},'select');
   const registry = registryField.lastElementChild;
@@ -267,27 +268,16 @@ function editCITarget(draft = {},before) {
   let confirmed = '';
   let decisionFor = '';
   let decision;
-  const repositoryMismatch = managementText('');
+  const hostHint = managementText('可发布此主机和端口下的任意镜像，拉取凭证按实际镜像路径匹配。');
   const useImage = managementButton('采用当前镜像',() => {
-    repositoryInput.value = containerWebhookRepository(inventory.find(item => item.name === container.lastElementChild.value)?.image);
+    repositoryInput.value = containerImageHost(inventory.find(item => item.name === container.lastElementChild.value)?.image);
     updateImageChoice();
     setRegistryOptions();
   });
-  function repositoryMigration() {
-    if (kind.lastElementChild.value === 'compose') return null;
-    const item = inventory.find(item => item.name === container.lastElementChild.value);
-    const from = containerWebhookRepository(item?.image);
-    const to = containerWebhookRepository(repositoryInput.value.trim());
-    return from && to && from !== to ? {from,to,id:item.full_id || item.id} : null;
-  }
   function updateImageChoice() {
-    const image = inventory.find(item => item.name === container.lastElementChild.value)?.image;
-    const current = containerWebhookRepository(image);
-    const migration = repositoryMigration();
-    repositoryMismatch.hidden = !migration;
-    repositoryMismatch.textContent = migration ? `迁移仓库时，下一次流水线发布会将当前容器从 ${migration.from} 更新到 ${migration.to}。` : '';
-    useImage.hidden = !current || kind.lastElementChild.value === 'compose';
-    if (image) useImage.textContent = '采用当前镜像 ' + image;
+    const host = containerImageHost(inventory.find(item => item.name === container.lastElementChild.value)?.image);
+    useImage.hidden = !host || kind.lastElementChild.value === 'compose';
+    if (host) useImage.textContent = '采用当前镜像仓库主机 ' + host;
   }
   async function loadContainers() {
     const read = ++inventoryRead;
@@ -314,32 +304,22 @@ function editCITarget(draft = {},before) {
     kind.lastElementChild.disabled = true;
   }
   const form = managedForm([
-    project,environment,applicationOptions,kind,nodeField,generation,container,choices,inventoryStatus,useImage,repository,repositoryMismatch,registryField,registryStatus,composeHint
+    project,environment,applicationOptions,kind,nodeField,generation,container,choices,inventoryStatus,useImage,repository,hostHint,registryField,registryStatus,composeHint
   ],'保存部署环境',async data => {
     const body = Object.fromEntries([...data].map(([name,value]) => [name,value.trim()]));
     body.generation = Number(body.generation);
     if (before) body.kind = before.kind;
     if (!body.registry_id) delete body.registry_id;
-    if (body.repository) body.repository = containerWebhookRepository(body.repository) || body.repository;
-    const migration = repositoryMigration();
-    if (migration) {
-      if (!/^[a-f0-9]{64}$/.test(migration.id || '')) throw new Error('请刷新节点容器清单，再确认仓库迁移。');
-      body.migration_container_id = migration.id;
-    } else if (before?.migration_container_id && !inventory.some(item => item.name === body.container) &&
-        before.node === body.node && before.generation === body.generation &&
-        before.container === body.container && before.repository === body.repository) {
-      body.migration_container_id = before.migration_container_id;
+    if (body.kind === 'container') {
+      body.repository = registryHost(body.repository);
+      if (!body.repository) throw new Error('请输入镜像仓库主机，可包含端口。');
     }
-    if (before && body.kind === 'container' && !body.registry_id && matchingCIRegistries(registries,body.repository).length > 1) {
-      registry.focus();
-      throw new Error('当前仓库有多组同级匹配凭证，请选择用于此环境的凭证。');
-    }
-    const changes = before ? [['node','执行节点'],['generation','节点代次'],['container','容器'],['repository','镜像仓库']]
+    const changes = before ? [['node','执行节点'],['generation','节点代次'],['container','容器'],['repository','镜像仓库主机']]
       .filter(([key]) => (before[key] || '') !== (body[key] || '')) : [];
-    if (migration || changes.length || before?.assignment_mismatch) {
+    if (changes.length || before?.assignment_mismatch) {
       const key = JSON.stringify(body);
       if (confirmed !== key) {
-        review.replaceChildren(workspaceText('h3',migration ? '核对仓库迁移' : '核对绑定变更'));
+        review.replaceChildren(workspaceText('h3','核对绑定变更'));
         if (before) {
           if ((before.registry_id || '') !== (body.registry_id || '')) changes.push(['registry_id','仓库凭证']);
           const value = (entry,k) => k === 'node' ? workspaceNodeName(entry.node) : k === 'registry_id' ? registries.find(i=>i.id===entry[k])?.name || entry[k] || '自动匹配' : String(entry[k] || '—');
@@ -347,13 +327,8 @@ function editCITarget(draft = {},before) {
           if (before.assignment_mismatch) rows.push(['节点分配',bindingNode(before),workspaceNodeName(body.node)+'（第 '+body.generation+' 代）']);
           if (rows.length) review.append(resourceTable(['变更项','当前','保存后'],rows,true));
         }
-        if (migration) review.append(snapshotFacts([
-          ['执行节点',workspaceNodeName(body.node)],['容器',body.container],['当前容器 ID',migration.id],
-          ['当前镜像仓库',migration.from],['发布镜像仓库',migration.to]
-        ]));
-        const confirm = managementButton(migration ? '确认迁移并保存' : '确认保存',() => {confirmed = key; form.requestSubmit();});
-        review.append(managementText(migration ? '下次发布将替换该容器。如果容器已重建，需要重新确认。' :
-          '已有授权令牌的后续发布将使用新绑定。本次保存不会迁移或重启容器。'),
+        const confirm = managementButton('确认保存',() => {confirmed = key; form.requestSubmit();});
+        review.append(managementText('已有授权令牌的后续发布将使用新绑定。'),
           managementActions(managementButton('继续编辑',() => {review.replaceChildren();submit.focus();}),confirm));
         confirm.focus();
         return;
@@ -411,6 +386,7 @@ function editCITarget(draft = {},before) {
     }
     inventoryStatus.hidden = compose;
     updateImageChoice();
+    hostHint.hidden = compose;
     composeHint.hidden = !compose;
     if (!compose) setRegistryOptions();
   }
@@ -441,7 +417,7 @@ function editCITarget(draft = {},before) {
       registryStatus.hidden = true;
       registryReady = true;
       setRegistryOptions();
-      if (before?.registry_id && repositoryInput.value === before.repository) {
+      if (before?.registry_id && repositoryInput.value === registryHost(before.repository.split('/')[0])) {
         if (![...registry.options].some(item => item.value === before.registry_id)) option(registry,before.registry_id,'原凭证不可用 · '+before.registry_id);
         registry.value = before.registry_id;
         registry.disabled = false;
@@ -457,18 +433,13 @@ function editCITarget(draft = {},before) {
 
   function setRegistryOptions() {
     const selectedID = registry.value;
-    const input = repositoryInput.value.trim();
-    const [host,...segments] = (containerWebhookRepository(input) || input).split('/');
-    const name = segments.join('/');
+    const host = registryHost(repositoryInput.value);
     registry.options.length = 1;
     for (const item of registries) {
-      const prefix = item.repository_prefix;
-      if (host !== item.host || !name || prefix && name !== prefix && !name.startsWith(prefix + '/')) continue;
-      option(registry,item.id,item.name);
+      if (host === item.host) option(registry,item.id,[item.name,item.repository_prefix].filter(Boolean).join(' · '));
     }
     if ([...registry.options].some(item => item.value === selectedID)) registry.value = selectedID;
-    const matches = matchingCIRegistries(registries,input);
-    registry.options[0].textContent = matches.length === 1 ? '自动匹配 · '+matches[0].name : matches.length ? '多个匹配凭证，请选择' : '自动匹配（无匹配凭证）';
+    registry.options[0].textContent = '发布时按镜像路径自动匹配';
     registry.disabled = registry.options.length === 1 || kind.lastElementChild.value === 'compose';
   }
 
@@ -516,14 +487,6 @@ export function listCITokens() {
   void tokenList(tokens,status).load();
 }
 
-function matchingCIRegistries(items,repository) {
-  const [host,...path] = (containerWebhookRepository(repository) || repository).split('/');
-  const name = path.join('/');
-  const matches = items.filter(i => i.enabled && i.host === host && (!i.repository_prefix || name === i.repository_prefix || name.startsWith(i.repository_prefix+'/')));
-  const longest = Math.max(...matches.map(i => (i.repository_prefix || '').length));
-  return matches.filter(i => (i.repository_prefix || '').length === longest);
-}
-
 async function verifyCIBinding(target) {
   const revision = settingsRevision;
   const load = ciListRequest;
@@ -535,16 +498,23 @@ async function verifyCIBinding(target) {
     items.push(...(page.items || []));
     cursor = page.next;
   } while (cursor);
-  const matches = target.registry_id ? items.filter(i => i.enabled && i.id === target.registry_id) : matchingCIRegistries(items,target.repository);
-  if (matches.length !== 1) {
-    managementDialog('验证仓库访问',managementText(matches.length ? '该路径匹配多组凭证，请编辑部署环境并指定一组凭证。' : '没有匹配的已启用仓库。请先在镜像仓库登记此仓库，再验证访问。'),managementButton('镜像仓库',() => {element('management-dialog').close();goToConsoleView(registrySettingsPath);}));
+  const host = registryHost(target.repository.split('/')[0]);
+  const candidates = items.filter(item => item.enabled && item.host === host && (!target.registry_id || item.id === target.registry_id));
+  if (!candidates.length) {
+    managementDialog('验证仓库访问',managementText('没有匹配的已启用仓库。请先登记仓库，再验证访问。'),managementButton('镜像仓库',() => {element('management-dialog').close();goToConsoleView(registrySettingsPath);}));
     return;
   }
-  managementDialog('验证仓库访问',managementText(workspaceNodeName(target.node)+' · '+matches[0].name),
-    managedForm([field('image','要验证的镜像引用',{required:true,value:target.repository+':latest'})],'验证',data => {
+  managementDialog('验证仓库访问',managementText(workspaceNodeName(target.node)+' · '+host),
+    managedForm([field('image','要验证的完整镜像引用',{required:true,placeholder:host+'/team/app:latest'})],'验证',data => {
       const image = data.get('image').trim();
-      if (containerWebhookRepository(image) !== target.repository) throw new Error('请输入当前仓库的镜像引用。');
-      return performOperation({id:target.node,generation:target.generation},{action:'registry.verify',registry_id:matches[0].id,image});
+      const parts = imageRegistryParts(image);
+      if (!image.includes('/') || registryHost(image.split('/')[0]) !== host || parts?.host !== host) {
+        throw new Error('请输入含仓库主机和镜像路径的完整引用。');
+      }
+      const [first,second] = imageRegistryScopes(candidates,parts);
+      if (!first) throw new Error('该镜像路径没有匹配的凭证。');
+      if (second && (first.repository_prefix || '') === (second.repository_prefix || '')) throw new Error('此镜像路径匹配多组凭证，请在部署环境中指定一组凭证。');
+      return performOperation({id:target.node,generation:target.generation},{action:'registry.verify',registry_id:first.id,image});
     }));
 }
 
@@ -614,8 +584,7 @@ function showCITarget(target, back, tokensOnly = false, saved = '', environmentC
     const facts = snapshotFacts([
       ['应用',target.project],['部署环境',target.target],['部署方式',compose ? 'Compose' : '独立容器'],
       ['执行节点',bindingNode(target)],
-      ...(target.migration_container_id ? [['待迁移容器 ID',target.migration_container_id]] : []),
-      ...(!compose ? [['容器',target.container],['镜像仓库',target.repository],['仓库凭证',target.registry_id || '自动匹配']] : [])
+      ...(!compose ? [['容器',target.container],['允许的镜像仓库主机',registryHost(target.repository.split('/')[0])],['仓库凭证',target.registry_id || '自动匹配']] : [])
     ]);
     const tokenActions = managementActions(
       managementButton('授权已有令牌',() => authorizeExistingToken(target,listing.load)),
@@ -864,7 +833,7 @@ function ciIntegrationPanel(target,status) {
   const compose = target.kind === 'compose';
   const hint = managementText(compose ?
     '将 Compose 定义保存在应用仓库中，默认读取 compose.yaml。构建并推送后设置 MOORI_IMAGE 和 MOORI_SERVICE（默认 web）；多服务使用 MOORI_IMAGES JSON 映射。其余服务的镜像也必须固定到摘要。Moori 校验配置、记录版本并执行部署；回滚可重新提交原版本内容与摘要。' :
-    `外部 CI 构建并推送镜像后，将完整摘要引用 ${target.repository}@sha256:<摘要> 写入 MOORI_IMAGE。Moori 沿用容器配置执行更新；回滚可重新提交旧摘要。`);
+    `外部 CI 构建并推送镜像后，将实际推送的完整镜像引用写入 MOORI_IMAGE，例如 ${registryHost(target.repository.split('/')[0])}/team/app@sha256:<摘要>。用实际镜像路径和摘要替换示例。Moori 沿用容器配置执行更新；回滚可重新提交旧摘要。`);
   const instructions = managementText(`在 CI 中配置 MOORI_URL（可访问的 Moori 地址，例如 ${location.origin}）和 MOORI_TOKEN 两个 Secret。将生成的步骤放在镜像推送之后。Runner 需要 curl 和 jq；Moori 节点需具备镜像拉取权限。`);
   const snippet = ciCopyField('ci-gitea-setup','部署步骤',giteaDeployStep(target),status,'pre');
   const script = snippet.querySelector('pre');
@@ -984,14 +953,14 @@ export function giteaDeployStep(target) {
     file="\${MOORI_COMPOSE_FILE:-compose.yaml}"
     images="\${MOORI_IMAGES:-}"
     if [ -z "$images" ]; then
-      : "\${MOORI_IMAGE:?Set the pushed image digest}"
+      : "\${MOORI_IMAGE:?Set the full pushed image reference with its digest}"
       images=$(jq -nc --arg service "\${MOORI_SERVICE:-web}" --arg image "$MOORI_IMAGE" '{($service):$image}')
     fi
     release="\${MOORI_RELEASE:-$key}"
     publication=$(jq -nc --arg project "$project" --arg target "$target" --arg id "$release" --rawfile compose "$file" --argjson images "$images" '{project:$project,target:$target,id:$id,compose:$compose,images:$images}')
     api -H 'Content-Type: application/json' --data "$publication" "$base/api/v1/releases" >/dev/null
     payload=$(jq -nc --arg project "$project" --arg target "$target" --arg release "$release" '{project:$project,target:$target,release:$release}')` : `
-    : "\${MOORI_IMAGE:?Set the pushed image digest}"
+    : "\${MOORI_IMAGE:?Set the full pushed image reference with its digest}"
     payload=$(jq -nc --arg project "$project" --arg target "$target" --arg image "$MOORI_IMAGE" '{project:$project,target:$target,image:$image}')`;
   return `- name: Deploy with Moori
   env:

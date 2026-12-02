@@ -65,7 +65,7 @@ moori revoke-platform-admin -username former-admin
 
 | 请求 | 权限与输入 |
 | --- | --- |
-| `GET /api/v1/ci/targets`、`POST /api/v1/ci/targets` | 平台管理员。查询部署环境，或创建 Compose、独立容器部署环境。独立容器绑定节点代次、容器名和镜像仓库 |
+| `GET /api/v1/ci/targets`、`POST /api/v1/ci/targets` | 平台管理员。查询部署环境，或创建 Compose、独立容器部署环境。独立容器绑定节点代次、容器名和镜像源域名 |
 | `PUT /api/v1/ci/targets/{target}` | 平台管理员。提交 `before` 和 `next` 更新部署绑定。已有令牌授权继续作用于更新后的环境 |
 | `GET /api/v1/ci/targets/{target}/tokens` | 平台管理员。列出已授权此环境的令牌 |
 | `GET /api/v1/ci/tokens`、`POST /api/v1/ci/tokens` | 平台管理员。管理独立令牌，签发字段为 `id`、`ttl_hours` 和可选的 `grants`。各项授权包含环境列表返回的 `instance_id` |

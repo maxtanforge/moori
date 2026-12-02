@@ -46,7 +46,8 @@ Moori 采用单活主服务、多 Agent 和 SQLite。本机 Docker 使用进程�
 | --- | --- |
 | 受管 Compose 部署 | 需要 `deployment.compose/1`，绑定密钥时还需要 `deployment.secrets/1` |
 | 日志与终端 | `stream.logs/1`、`stream.terminal/1` 分别建立独立的数据流 |
-| 独立容器版本更新 | `container.release/1` 执行按摘要发布；跨仓库更新还需要 `container.release-migration/1`，并核对管理员已确认的完整容器 ID |
+| 独立容器改名 | `container.rename/1` 以完整容器 ID 和原名校验，支持单独改名或随配置修改一起替换 |
+| 独立容器版本更新 | `container.release/1` 按摘要更新绑定的独立容器。主服务校验新镜像源域名，节点复核容器身份和候选镜像 |
 
 有界读取随请求结束。持久化变更按操作 ID 先记账再执行，回执可重放，结果未知时保留现场核查。临时日志与终端流绑定会话；镜像归档传输绑定持久操作、节点代次和方向。镜像导入对 Docker 的变更按操作记账。
 

@@ -49,15 +49,17 @@ const activeOperationNode = `EXISTS (
   )
 )`
 
-const privateNodeOperationActions = `('container.replace','container.create','compose.source-create','compose.source-preview','compose.source-save','compose.source-deploy')`
+const privateNodeOperationActions = `('container.replace','container.rename','container.create','compose.source-create','compose.source-preview','compose.source-save','compose.source-deploy')`
 
 // Pre-restore operations must never be resent. A claimed mutation can still
-// be running on Docker, so keep its deadline as a node-wide fence.
+// be running on Docker, so keep its deadline as a node-wide fence. A rename
+// queued in the backup could have been claimed and completed after the backup.
+// Preserve its binding reservation until an administrator verifies the name.
 const retireRestoredNodeOperations = `DELETE FROM node_operation_capabilities WHERE EXISTS (SELECT 1 FROM recovery_state);
  UPDATE node_operations SET restore_fenced=(state='running' AND mutation=1),
- state=CASE WHEN state='running' AND mutation=1 THEN 'uncertain' ELSE 'failed' END,
+ state=CASE WHEN (state='running' AND mutation=1) OR action='container.rename' THEN 'uncertain' ELSE 'failed' END,
  request=CASE WHEN action IN ` + privateNodeOperationActions + ` THEN '{}' ELSE request END,
- error=CASE WHEN state='running' AND mutation=1 THEN 'The result was lost during database restore. Refresh Docker resources before retrying.'
+ error=CASE WHEN (state='running' AND mutation=1) OR action='container.rename' THEN 'The result was lost during database restore. Refresh Docker resources before retrying.'
             ELSE 'The operation was invalidated by database restore.' END
  WHERE state IN ('queued','running') AND EXISTS (SELECT 1 FROM recovery_state);`
 
@@ -93,7 +95,7 @@ func (s *Store) QueueNodeOperation(ctx context.Context, token, agent string, gen
 // StartLocalNodeOperation claims the submitted job if it is next in line.
 // Contention leaves it in the normal queue.
 func (s *Store) StartLocalNodeOperation(ctx context.Context, token string, generation int64, req nodeops.Request, now time.Time) (nodeops.Operation, error) {
-	if !req.Action.LocalDirect() {
+	if !req.LocalDirect() {
 		return nodeops.Operation{}, ErrInvalid
 	}
 	return s.admitNodeOperation(ctx, token, LocalExecutorID, generation, req, now, true)
@@ -167,7 +169,12 @@ func (s *Store) queueNodeOperation(ctx context.Context, tx *sql.Tx, actor, agent
 	if err := retireExpiredNodeOperations(ctx, tx, agent, now); err != nil {
 		return op, err
 	}
-	if req.Action == nodeops.ContainerReplace || req.Action == nodeops.ContainerCreate || req.Action == nodeops.ContainerRelease || req.Action == nodeops.ComposeSourceCreate || req.Action == nodeops.RegistryPull {
+	if req.Action == nodeops.ContainerRelease || req.Action == nodeops.ContainerCreate {
+		if err := requireRenameNameAvailable(ctx, tx, agent, generation, req.Name, ""); err != nil {
+			return op, err
+		}
+	}
+	if req.Action == nodeops.ContainerRename || req.Action == nodeops.ContainerReplace || req.Action == nodeops.ContainerCreate || req.Action == nodeops.ContainerRelease || req.Action == nodeops.ComposeSourceCreate || req.Action == nodeops.RegistryPull {
 		targetColumn, value := "json_extract(request,'$.target')", req.Target
 		if req.Action == nodeops.ComposeSourceCreate {
 			// Compose drafts are sealed, but the project is available to history.
@@ -209,11 +216,13 @@ func (s *Store) queueNodeOperation(ctx context.Context, tx *sql.Tx, actor, agent
 	}
 	// Keep the small terminal receipt while a delivery can still replay it.
 	// The foreign keys would otherwise discard both the receipt and its key.
-	if _, err := tx.ExecContext(ctx, `DELETE FROM node_operations WHERE created_ms<?
+	if _, err := tx.ExecContext(ctx, `DELETE FROM node_operations AS q WHERE created_ms<?
+ AND NOT (q.action='container.rename' AND (q.state IN ('queued','running') OR
+ (q.state='uncertain' AND `+renameOwnsBindings+`)))
  AND NOT EXISTS (SELECT 1 FROM ci_container_deliveries d JOIN service_credentials c ON c.id=d.credential
-                 WHERE d.operation=node_operations.id AND c.revoked=0 AND c.expires_ms>?)
+                 WHERE d.operation=q.id AND c.revoked=0 AND c.expires_ms>?)
  AND NOT EXISTS (SELECT 1 FROM container_webhook_deliveries d JOIN container_webhooks h ON h.id=d.webhook
-                 WHERE d.operation=node_operations.id AND h.revoked=0)`, now.Add(-30*24*time.Hour).UnixMilli(), now.UnixMilli()); err != nil {
+                 WHERE d.operation=q.id AND h.revoked=0)`, now.Add(-30*24*time.Hour).UnixMilli(), now.UnixMilli()); err != nil {
 		return op, err
 	}
 	var outstanding int
@@ -238,6 +247,11 @@ func (s *Store) queueNodeOperation(ctx context.Context, tx *sql.Tx, actor, agent
  VALUES(?,?,?,?,?,?,?,'queued',?,?,?)`, op.ID, op.Agent, op.Generation, actor, op.Action, request, req.Action.Mutates(), now.UnixMilli(), now.Add(nodeOperationQueueTTL).UnixMilli(), nodeOperationHistoryTarget(req))
 	if err != nil {
 		return nodeops.Operation{}, err
+	}
+	if req.Action == nodeops.ContainerRename {
+		if err := reserveContainerRename(ctx, tx, op, req); err != nil {
+			return nodeops.Operation{}, err
+		}
 	}
 	return op, nil
 }
@@ -415,9 +429,14 @@ func (s *Store) CompleteNodeOperation(ctx context.Context, agent string, generat
 		if sensitive {
 			transient, encoded = encoded, nil
 		}
+		if action == nodeops.ContainerRename && state == nodeops.Succeeded {
+			if err := completeContainerRename(ctx, tx, id, result); err != nil {
+				return err
+			}
+		}
 		var historyName string
 		historyRequest := "{}"
-		if (action == nodeops.ContainerReplace || action == nodeops.ContainerCreate) && result != nil && result.Container != nil {
+		if (action == nodeops.ContainerRename || action == nodeops.ContainerReplace || action == nodeops.ContainerCreate) && result != nil && result.Container != nil {
 			historyName = result.Container.Name
 			metadata, _ := json.Marshal(map[string]string{"history_image": result.Container.Image})
 			historyRequest = string(metadata)
@@ -435,7 +454,7 @@ func (s *Store) CompleteNodeOperation(ctx context.Context, agent string, generat
  WHERE agent=? AND generation=? AND migration_container_id<>''
  AND EXISTS (SELECT 1 FROM ci_container_deliveries d JOIN node_operations q ON q.id=d.operation
  WHERE d.target=ci_container_targets.target AND q.id=? AND json_extract(q.request,'$.container')=ci_container_targets.migration_container_id
- AND q.history_target=ci_container_targets.name AND substr(d.image,1,instr(d.image,'@')-1)=ci_container_targets.repository)`, agent, generation, id)
+ AND q.history_target=ci_container_targets.name AND substr(d.image,1,instr(d.image,'/')-1)=ci_container_targets.repository)`, agent, generation, id)
 			if err != nil {
 				return err
 			}

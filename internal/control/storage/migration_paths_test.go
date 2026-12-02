@@ -10,6 +10,36 @@ import (
 	"github.com/maxtanforge/moori/internal/platform/sqlite"
 )
 
+func TestUpgradeScopesExistingContainerBindingsToRegistryHost(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "control.db")
+	db, err := sqlite.Open(ctx, path, controlApplicationID, controlMigrations[:4]...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`
+INSERT INTO targets(id,project) VALUES('prod','team');
+INSERT INTO ci_container_targets(target,agent,generation,name,repository,registry_id,migration_container_id)
+ VALUES('prod','edge',1,'web','registry.example:5000/old/web','reg-a','old-pin');
+INSERT INTO container_webhooks(id,token_hash,actor,agent,generation,name,repository,project,target,registry_id)
+ VALUES('hook',zeroblob(32),'admin','edge',1,'web','registry.example:5000/old/web','','','reg-b');`)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := UpgradeForServe(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	s := openTestStore(t, path)
+	var ciHost, hookHost, ciCredential, hookCredential, pin string
+	err = s.db.QueryRow(`SELECT c.repository,h.repository,c.registry_id,h.registry_id,c.migration_container_id
+ FROM ci_container_targets c JOIN container_webhooks h ON h.name=c.name WHERE c.target='prod' AND h.id='hook'`).
+		Scan(&ciHost, &hookHost, &ciCredential, &hookCredential, &pin)
+	if err != nil || ciHost != "registry.example:5000" || hookHost != ciHost || ciCredential != "reg-a" || hookCredential != "reg-b" || pin != "" {
+		t.Fatalf("migrated bindings: %q %q %q %q %q, err=%v", ciHost, hookHost, ciCredential, hookCredential, pin, err)
+	}
+}
+
 func TestMaintenanceOpenRequiresServeUpgrade(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "live.db")

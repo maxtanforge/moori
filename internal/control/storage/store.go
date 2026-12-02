@@ -57,8 +57,19 @@ const controlSchemaVersion = len(controlMigrations)
 const pairingHandoffSchema = "ALTER TABLE agent_credentials ADD COLUMN pairing_handoff INTEGER NOT NULL DEFAULT 0 CHECK(pairing_handoff IN (0,1))"
 
 var controlMigrations = [...]string{schema + "\n" + indexes + "\n" + agentIdentityHistory + "\n" + retiredWorkSchema, pairingHandoffSchema, recoveryOperationSchema,
-	"ALTER TABLE ci_container_targets ADD COLUMN migration_container_id TEXT NOT NULL DEFAULT ''",
+	"ALTER TABLE ci_container_targets ADD COLUMN migration_container_id TEXT NOT NULL DEFAULT ''", containerRenameSchema,
+	releaseRegistryHostsSchema,
 }
+
+// Earlier versions stored canonical full repositories. Preserve each binding
+// and its credential while changing its authorization boundary to the host.
+const releaseRegistryHostsSchema = `
+UPDATE ci_container_targets SET repository=substr(repository,1,instr(repository,'/')-1),migration_container_id=''
+ WHERE instr(repository,'/')>0;
+UPDATE container_webhooks SET repository=substr(repository,1,instr(repository,'/')-1)
+ WHERE instr(repository,'/')>0;
+UPDATE container_webhooks SET repository='docker.io' WHERE repository IN ('index.docker.io','registry-1.docker.io');
+`
 
 func Open(ctx context.Context, path string) (*Store, error) {
 	db, err := sqlite.OpenCurrent(ctx, path, controlApplicationID, controlMigrations[:]...)

@@ -16,7 +16,7 @@ CI 构建并推送镜像，Moori 接收镜像摘要并在选定节点执行部�
 应用和部署环境各有独立页面地址。可以刷新当前页，也可将地址分享给其他有权限的管理员。API 中的 `project` 对应应用，`target` 对应部署环境。
 
 1. 选择应用，再选择部署环境；也可以「接入应用」或给已有应用添加环境。环境绑定执行节点，节点凭证代次由页面自动读取。环境标识在平台内唯一，建议使用 `应用名-production`、`应用名-staging`。
-2. 选择独立容器或 Compose。独立容器绑定当前容器名及镜像仓库；Compose 创建受管部署环境，定义文件随应用代码保存在 Git 中，不会自动接管外部 Compose 项目。
+2. 选择独立容器或 Compose。独立容器绑定当前容器名及允许发布的镜像源域名；Compose 创建受管部署环境，定义文件随应用代码保存在 Git 中，不会自动接管外部 Compose 项目。
 3. 在「系统设置 → 流水线令牌」签发令牌并选择有效期，默认 1 天，最长 1095 天。可以先签发，再从环境详情点「授权已有令牌」。将只显示一次的令牌保存为 CI Secret `MOORI_TOKEN`，把 `MOORI_URL` 设为 Runner 可访问的主服务地址。Compose 环境可分别授权部署或发布与部署。
 4. 选择 Gitea Actions、GitHub Actions 或其他 CI（Shell），点击「复制部署步骤」，将脚本放在镜像构建和推送之后。可展开「部署步骤」核对全文。Moori 接收固定摘要，执行部署并记录结果。两种部署方式均在环境详情查看发布记录。
 
@@ -54,23 +54,21 @@ Compose 默认读取仓库中的 `compose.yaml`，用 `MOORI_COMPOSE_FILE` 更�
 
 ### Gitea Actions 直接部署独立容器
 
-1. 从独立容器详情打开流水线配置，或进入「系统设置 → 流水线接入」，新建独立容器目标。目标绑定节点、当前凭证代次、Docker 容器名和完整镜像仓库路径。只允许更新该容器、该仓库内的镜像摘要。各节点共用已登记的镜像仓库凭证。可让 Moori 根据注册表域名和仓库路径自动匹配，也可在创建目标时指定匹配的凭证。
+1. 从独立容器详情打开流水线配置，或进入「系统设置 → 流水线接入」，新建独立容器目标。目标绑定节点、当前凭证代次、Docker 容器名和新镜像的镜像源域名。可指定端口，例如 `registry.example:5000`。各节点共用已登记的镜像仓库凭证。可让 Moori 根据注册表域名和仓库路径自动匹配，也可在创建目标时指定匹配的凭证。
 2. 在目标详情签发 CI Token，可一次选择多个项目和目标。将仅显示一次的明文存到应用仓库的 Gitea Actions Secrets，名称用 `MOORI_TOKEN`。配置 `MOORI_URL` 并复制页面上的工作流配置。独立容器只需要部署权限。
 3. 构建并推送镜像后，向 `POST /api/v1/container-deployments` 提交 `{"project":"team","target":"production","image":"registry.example/team/app@sha256:<摘要>"}`。请求使用 `Authorization: Bearer <MOORI_TOKEN>`、`Content-Type: application/json` 和 `Idempotency-Key`。使用同一凭证和同一键重试同一目标，会返回原操作；如果改了镜像摘要，请使用新键。
 4. 使用同一凭证调用 `GET /api/v1/container-deployments/{id}` 查询状态，也可以在目标详情查看最近运行记录、镜像摘要和错误。`succeeded` 为成功，`failed` 为失败，`uncertain` 时先核对节点 Docker 的实际状态。无需开启 Webhook。
 
 构建独立容器镜像时，设置 OCI 标签 `org.opencontainers.image.version` 为发布版本（如 `0.1.1`），并在仓库中发布对应版本标签。节点按请求中的摘要取得镜像，以该镜像 ID 关联本地版本标签，并用完整的 `仓库:版本` 创建容器。切换前会复核候选容器实际使用的镜像 ID。已有同名本地标签指向不同镜像时，操作失败并保留原容器。没有可用版本标签的镜像继续按摘要创建。
 
-镜像仓库改名或迁移时，在独立容器的部署环境中选择当前容器、填写新仓库，核对执行节点、容器完整 ID、当前与目标镜像仓库，再点击「确认迁移并保存」。保存后，环境详情会显示待迁移容器 ID。下次 CI 提交新仓库的镜像摘要时才会替换容器，沿用容器配置和现有令牌授权。
-
-成功后一次性迁移授权会清除。失败后先核对节点状态，重试部署时使用新的 `Idempotency-Key`。同名容器已重建时需重新选择并确认当前容器。远程节点的 Agent 须支持仓库迁移。
+例如，目标绑定 `registry.cn-hangzhou.aliyuncs.com` 时，流水线可以从 `maxtan/spic-go-server` 切换到该域名下的 `maxtan/spic-server`，也可以切换命名空间。Moori 校验新镜像的域名、端口和固定摘要。显式指定的凭证还须覆盖新镜像的路径。使用这个行为的远程节点需要同步更新 Agent。
 
 独立容器发布共用一个 15 分钟期限，涵盖拉取与替换。节点在停止旧容器前读取候选容器的实际健康检查配置，核算停止、首次健康探测和切换时间，并预留 25 秒恢复。启动宽限期内首次探测成功即可切换；候选容器需要通过配置的健康检查才能移除旧容器。
 
 通过 CLI 注册容器环境时，可将已登记的仓库 ID 设为 `MOORI_REGISTRY_ID`。省略 `-registry` 时自动匹配。
 
 ```sh
-moori register-container-target -project team -target production -agent host-01 -generation 2 -container web -repository registry.example/team/app -registry "$MOORI_REGISTRY_ID"
+moori register-container-target -project team -target production -agent host-01 -generation 2 -container web -repository registry.example -registry "$MOORI_REGISTRY_ID"
 ```
 
 节点凭证代次变更后，部署仍绑定已登记的代次。请在部署环境中核对执行节点、当前代次及容器，确认并保存新绑定后再发布。
@@ -114,20 +112,20 @@ moori issue-ci-token -id build-test-1 -project team -target test -ttl 24h
 
 ## 独立容器更新 Webhook
 
-平台管理员在「系统设置 → Webhook 管理」创建、查看和撤销独立容器绑定，也可在独立容器详情点击「配置 Webhook」。从容器打开时，创建页会预填节点、容器名称和镜像仓库，可点击「返回容器详情」回到原容器。创建后请先复制调用地址和一次性 token，再离开或刷新。后台管理接口使用控制台会话。
+平台管理员在「系统设置 → Webhook 管理」创建、查看和撤销独立容器绑定，也可在独立容器详情点击「配置 Webhook」。从容器打开时，创建页会预填节点、容器名称和镜像源域名，可点击「返回容器详情」回到原容器。创建后请先复制调用地址和一次性 token，再离开或刷新。后台管理接口使用控制台会话。
 
-绑定使用节点及当前凭证代次、Docker 容器名和完整镜像仓库路径。容器重建后仍沿用相同的名称。本机使用 `@local` 和代次 `1`，远程节点的当前代次可通过[节点管理接口](access.md#节点管理接口)查询。远程节点换到新代次后，需要创建对应代次的绑定。
+绑定使用节点及当前凭证代次、Docker 容器名和允许发布的镜像源域名。容器重建后仍沿用相同的名称。本机使用 `@local` 和代次 `1`，远程节点的当前代次可通过[节点管理接口](access.md#节点管理接口)查询。远程节点换到新代次后，需要创建对应代次的绑定。
 
 ```json
 {
   "node": "@local",
   "generation": 1,
   "container": "web",
-  "repository": "registry.example/team/web"
+  "repository": "registry.example"
 }
 ```
 
-拉取私有镜像时，可在上述请求中添加 `registry_id` 指定共享凭证，也可省略以自动匹配。匹配要求注册表域名相同，仓库路径符合登记的前缀。Webhook 只接受上述 `repository` 的固定摘要。[共享 Registry 凭证](docker-management.md#registry)
+拉取私有镜像时，可在上述请求中添加 `registry_id` 指定共享凭证，也可省略以自动匹配。匹配要求注册表域名相同，仓库路径符合登记的前缀。Webhook 接受上述域名和端口下镜像的固定摘要。[共享 Registry 凭证](docker-management.md#registry)
 
 | 管理请求 | 行为 |
 | --- | --- |
@@ -146,7 +144,7 @@ curl --fail-with-body --silent --show-error \
   --data "$(printf '{"image":"%s"}' "$IMAGE_REF")"
 ```
 
-HTTP 202 表示 Moori 已受理，响应中的 `id` 是操作 ID。用同一个 Bearer token 查询 `GET /api/v1/webhooks/containers/{id}/{operation}`。`queued` 和 `running` 表示仍在处理，`succeeded` 表示完成。`failed` 时查看响应中的 `error`，`uncertain` 时先核对目标 Docker 上的真实状态。更新仅适用于独立容器，执行时还会核对现有容器的镜像仓库。替换沿用当时的容器配置，新容器启动或健康检查失败时尝试恢复旧容器。
+HTTP 202 表示 Moori 已受理，响应中的 `id` 是操作 ID。用同一个 Bearer token 查询 `GET /api/v1/webhooks/containers/{id}/{operation}`。`queued` 和 `running` 表示仍在处理，`succeeded` 表示完成。`failed` 时查看响应中的 `error`，`uncertain` 时先核对目标 Docker 上的真实状态。更新适用于独立容器。主服务按绑定的镜像源校验新镜像，节点按容器名称定位当前实例。替换沿用当时的容器配置，新容器启动或健康检查失败时尝试恢复旧容器。
 
 同一次请求重试使用原幂等键和摘要，可取回原操作。复用同一键提交不同摘要，或上一次更新仍在处理时提交新版本，会收到 HTTP 409。发布下一版本或回退镜像时使用新幂等键和对应摘要。回退会沿用当前容器配置。
 

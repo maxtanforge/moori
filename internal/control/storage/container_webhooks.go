@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/maxtanforge/moori/internal/core/nodeops"
+	"github.com/maxtanforge/moori/internal/core/registry"
 )
 
 var webhookKey = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`)
@@ -78,6 +79,39 @@ func (s *Store) ListContainerWebhooks(ctx context.Context, session, after string
 	return page, rows.Close()
 }
 
+// Accept complete image references from clients that predate host-scoped bindings.
+func releaseRegistryHost(value string) (string, error) {
+	if !strings.Contains(value, "/") {
+		host, err := registry.NormalizeHost(value)
+		if err == nil || strings.ContainsAny(value, ".:") {
+			return host, err
+		}
+		// Old clients also sent Docker Hub short names such as "nginx".
+	}
+	image, err := registry.ParseImage(value)
+	return image.Host, err
+}
+
+func (b ContainerWebhookBinding) probeImage() string {
+	return b.Repository + "/library/moori-probe@sha256:" + strings.Repeat("0", 64)
+}
+
+// At binding time only the host is known. At dispatch the actual repository
+// also has to match the selected credential's path prefix.
+func validateBindingRegistry(ctx context.Context, tx *sql.Tx, b ContainerWebhookBinding) error {
+	if b.RegistryID == "" {
+		return nil
+	}
+	var allowed bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM registries WHERE id=? AND host=? AND enabled=1)", b.RegistryID, b.Repository).Scan(&allowed); err != nil {
+		return err
+	}
+	if !allowed {
+		return registry.ErrDenied
+	}
+	return nil
+}
+
 func (b ContainerWebhookBinding) operation(image string) nodeops.Request {
 	return nodeops.Request{Action: nodeops.ContainerRelease, Name: b.Container, Image: image,
 		RegistryID: b.RegistryID}
@@ -85,12 +119,17 @@ func (b ContainerWebhookBinding) operation(image string) nodeops.Request {
 
 func (s *Store) CreateContainerWebhook(ctx context.Context, session string, binding ContainerWebhookBinding) (ContainerWebhookAccess, error) {
 	var access ContainerWebhookAccess
-	probe := binding.Repository + "@sha256:" + strings.Repeat("0", 64)
+	host, err := releaseRegistryHost(binding.Repository)
+	if err != nil {
+		return access, ErrInvalid
+	}
+	binding.Repository = host
+	probe := binding.probeImage()
 	validation := binding.operation(probe)
 	// Keep validating metadata accepted from older clients.
 	validation.Project, validation.Target = binding.Project, binding.Target
 	if binding.Node == "" || len(binding.Node) > 128 || binding.Generation <= 0 ||
-		!nodeops.ContainerRepository(binding.Repository) || validation.Validate() != nil {
+		validation.Validate() != nil {
 		return access, ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -112,7 +151,10 @@ func (s *Store) CreateContainerWebhook(ctx context.Context, session string, bind
 	if !active {
 		return access, ErrConflict
 	}
-	if err := authorizeWebhookRegistry(ctx, tx, binding, probe); err != nil {
+	if err := requireRenameNameAvailable(ctx, tx, binding.Node, binding.Generation, binding.Container, ""); err != nil {
+		return access, err
+	}
+	if err := validateBindingRegistry(ctx, tx, binding); err != nil {
 		return access, err
 	}
 	access = ContainerWebhookAccess{ID: "hook-" + rand.Text(), Token: rand.Text()}
@@ -185,7 +227,7 @@ func (s *Store) QueueContainerWebhook(ctx context.Context, id, token, key, image
 	if err != nil {
 		return op, err
 	}
-	if parsed.Host+"/"+parsed.Repository != binding.Repository {
+	if parsed.Host != binding.Repository {
 		return op, ErrAccessDenied
 	}
 	if err := retireExpiredNodeOperations(ctx, tx, binding.Node, now); err != nil {

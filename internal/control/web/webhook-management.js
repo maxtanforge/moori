@@ -11,19 +11,22 @@ let createdCredential;
 
 export function openContainerWebhookSettings(node, container, imageReference) {
   if (!platformAdmin || element('console').hidden) return;
-  const webhookSource = {node,container,repository:containerWebhookRepository(imageReference)};
+  const webhookSource = {node,container,repository:containerImageHost(imageReference)};
   goToConsoleView(webhookCreatePath,{fromContainer:true,state:{webhookSource}});
 }
 
-export function containerWebhookRepository(imageReference) {
-  if (!imageReference) return '';
-  const [host,image] = splitStandaloneImage(imageReference);
-  if (!/^(?:localhost|[a-z0-9]+(?:[.-][a-z0-9]+)+)(?::[0-9]+)?$/.test(host)) return '';
-  const match = /^([a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:\/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*)(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[a-f0-9]{64})?$/.exec(image);
-  if (!match) return '';
-  const repository = host === 'docker.io' && !match[1].includes('/') ? 'library/' + match[1] : match[1];
-  const value = host + '/' + repository;
-  return value.length <= 310 ? value : '';
+export function registryHost(value) {
+  const host = (value || '').trim().toLowerCase();
+  if (['docker.io','index.docker.io','registry-1.docker.io'].includes(host)) return 'docker.io';
+  if (host !== 'localhost' && !/[.:]/.test(host)) return '';
+  const hostname = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*|\[[a-f0-9:]+\])(?::[0-9]+)?$/;
+  return host.length <= 253 && hostname.test(host) ? host : '';
+}
+
+export function containerImageHost(reference) {
+  if (!reference) return '';
+  const [host,path] = splitStandaloneImage(reference);
+  return path ? registryHost(host) : '';
 }
 
 export async function listContainerWebhooks(after = '', history = []) {
@@ -46,12 +49,12 @@ export async function listContainerWebhooks(after = '', history = []) {
     return [
       settingsTableEntry(hook.container,hook.id),
       settingsTableEntry(workspaceNodeName(hook.node),hook.node + ' · 第 ' + hook.generation + ' 代'),
-      settingsTableEntry(hook.repository,hook.registry_id ? (hook.registry_name || '已指定共享仓库凭证') : '自动匹配共享仓库凭证'),
+      settingsTableEntry(registryHost(hook.repository.split('/')[0]),hook.registry_id ? (hook.registry_name || '已指定共享仓库凭证') : '自动匹配共享仓库凭证'),
       revoke
     ];
   });
   showSettingsList('Webhook 管理',settingsCreateButton('新建 Webhook',() => goToConsoleView(webhookCreatePath)),
-    ['容器','节点','镜像仓库','操作'],rows,'暂无容器发布 Webhook。',
+    ['容器','节点','允许的镜像仓库主机','操作'],rows,'暂无容器发布 Webhook。',
     tablePageControls(result,listContainerWebhooks));
 }
 
@@ -102,9 +105,9 @@ export function editContainerWebhook(draft = {}) {
   const node = nodeField.querySelector('select');
   option(node,'','请选择节点');
   const nameInput = {autocomplete:'off',maxLength:128,pattern:'[A-Za-z0-9][A-Za-z0-9_.\\-]{0,127}'};
-  const repository = field('repository','镜像仓库',{required:true,autocomplete:'off',maxLength:310,placeholder:'docker.io/library/nginx',value:draft.repository || ''});
+  const repository = field('repository','允许的镜像仓库主机',{required:true,autocomplete:'off',maxLength:253,placeholder:'registry.example.com:5000',value:registryHost(draft.repository?.split('/')[0])});
   repository.querySelector('input').setAttribute('aria-describedby','webhook-repository-hint');
-  const repositoryHint = workspaceText('p','填写带注册表域名的完整仓库路径，无需添加标签或摘要。');
+  const repositoryHint = workspaceText('p','该主机和端口下的镜像均可发布。私有镜像的拉取凭证按实际镜像路径匹配。');
   repositoryHint.id = 'webhook-repository-hint';
   const privateScope = document.createElement('details');
   const registryField = field('registry_id','共享仓库凭证',{disabled:true},'select');
@@ -121,9 +124,10 @@ export function editContainerWebhook(draft = {}) {
     repository,repositoryHint,privateScope],'创建 Webhook',async (data,form) => {
     const binding = {
       node:data.get('node'),generation:Number(node.selectedOptions[0]?.dataset.generation),
-      container:data.get('container').trim(),repository:data.get('repository').trim(),
+      container:data.get('container').trim(),repository:registryHost(data.get('repository')),
       ...(data.get('registry_id') ? {registry_id:data.get('registry_id')} : {})
     };
+    if (!binding.repository) throw new Error('请输入镜像仓库主机，可包含端口。');
     working = true;
     refresh.disabled = true;
     try {
@@ -223,15 +227,12 @@ export function editContainerWebhook(draft = {}) {
   function updateRegistryScope() {
     if (!registries) return;
     const previous = registryScope.value;
-    const [host,...path] = repository.querySelector('input').value.trim().split('/');
-    const name = path.join('/');
+    const host = registryHost(repository.querySelector('input').value);
     registryScope.replaceChildren();
     option(registryScope,'','自动匹配共享仓库凭证');
     for (const registry of registries) {
-      const prefix = registry.repository_prefix || '';
-      if (!registry.enabled || host !== registry.host || !name ||
-          prefix && name !== prefix && !name.startsWith(prefix + '/')) continue;
-      option(registryScope,registry.id,registry.name);
+      if (!registry.enabled || host !== registry.host) continue;
+      option(registryScope,registry.id,[registry.name,registry.repository_prefix].filter(Boolean).join(' · '));
     }
     registryScope.disabled = registryScope.options.length < 2;
     if ([...registryScope.options].some(item => item.value === previous)) registryScope.value = previous;
