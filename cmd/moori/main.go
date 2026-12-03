@@ -174,6 +174,7 @@ func serve(ctx context.Context, args []string) error {
 	if keyForSecrets == (storage.SecretKey{}) {
 		slog.Warn("control secret key missing for existing vault; restore the original key and restart", "path", *secretPath)
 	}
+	store.UseCIContainerConfigKey(keyForSecrets)
 	authority, err := nodeidentity.LoadAuthority(*db + ".authority")
 	if err != nil {
 		return fmt.Errorf("load Agent authority: %w", err)

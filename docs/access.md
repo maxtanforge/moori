@@ -61,7 +61,7 @@ moori revoke-platform-admin -username former-admin
 
 ## 流水线接入权限
 
-平台管理员在「系统设置 → 流水线接入」维护应用的 Compose 或独立容器部署环境、查看发布记录，在「系统设置 → 流水线令牌」签发和撤销 CI 令牌。签发时可以授权本机和远程的多个目标。每个授权由项目和目标共同确定；Compose 目标还可单独授予发布权限。令牌只在创建响应中显示一次，列表只显示范围、有效期和撤销状态。
+平台管理员在「系统设置 → 流水线接入」维护应用的 Compose 或独立容器部署环境、查看发布记录，在「系统设置 → 流水线令牌」签发、撤销和删除 CI 令牌。撤销后才可删除。删除会从列表中移除令牌，发布记录与审计保留原令牌 ID，该 ID 继续保留。签发时可以授权本机和远程的多个目标。每个授权由项目和目标共同确定；Compose 目标还可单独授予发布权限。令牌只在创建响应中显示一次，列表只显示范围、有效期和撤销状态。
 
 | 请求 | 权限与输入 |
 | --- | --- |
@@ -71,6 +71,7 @@ moori revoke-platform-admin -username former-admin
 | `GET /api/v1/ci/tokens`、`POST /api/v1/ci/tokens` | 平台管理员。管理独立令牌，签发字段为 `id`、`ttl_hours` 和可选的 `grants`。各项授权包含环境列表返回的 `instance_id` |
 | `PUT /api/v1/ci/tokens/{id}/grants/{target}`、`DELETE /api/v1/ci/tokens/{id}/grants/{target}` | 平台管理员。设置或解除单个环境授权，提交 `project`、`target`、环境的 `instance_id` 和可选的 `allow_publish` |
 | `DELETE /api/v1/ci/tokens/{id}` | 平台管理员。撤销整枚令牌 |
+| `DELETE /api/v1/ci/tokens/{id}/record` | 平台管理员。删除已撤销令牌，保留发布记录和审计 |
 | `DELETE /api/v1/ci/targets/{target}` | 平台管理员。确认后清理环境及其发布记录，保留独立令牌和 Docker 资源 |
 | `GET /api/v1/ci/targets/{target}/runs` | 平台管理员。查看该独立容器目标的最近运行记录 |
 | `POST /api/v1/container-deployments`、`GET /api/v1/container-deployments/{id}` | CI Bearer 接口。仅可向令牌允许的目标提交镜像摘要；查询仅返回由同一枚令牌提交的任务 |

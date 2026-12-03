@@ -26,7 +26,7 @@ CI 构建并推送镜像，Moori 接收镜像摘要并在选定节点执行部�
 
 修改节点、容器或仓库时，核对变更并确认保存。修改只影响后续发布，原容器和卷保留在原节点。若有阻塞任务，编辑页面会显示任务 ID 和部署记录，处理完后可直接重试。保存后可在环境详情用具体标签或摘要验证已登记仓库的访问。环境的流水线记录保留执行当时的节点和容器。
 
-「解除本环境授权」会取消该令牌在当前环境仍排队的发布。重新授权后需重新发起部署。令牌管理页的「撤销」会让同一令牌在全部环境失效。删除接入时会清理本环境的发布版本、部署记录、模板、环境密钥和授权。节点上的资源、独立令牌和其他环境的授权保留。同名环境重新接入后需重新授权。
+「解除本环境授权」会取消该令牌在当前环境仍排队的发布。重新授权后需重新发起部署。令牌管理页的「撤销」会让同一令牌在全部环境失效。「删除令牌」只对已撤销的令牌开放，并保留该令牌的历史发布与审计记录。删除接入时会清理本环境的发布版本、部署记录、模板、环境密钥和授权。节点上的资源、独立令牌和其他环境的授权保留。同名环境重新接入后需重新授权。
 
 仍有执行任务时，先处理任务再调整或删除环境。对于结果未确认的容器发布，请在原节点核实实际状态并记录结果。原容器另有独立 Webhook 时，可逐项选择保留或停用。
 
@@ -40,13 +40,13 @@ Compose 默认读取仓库中的 `compose.yaml`，用 `MOORI_COMPOSE_FILE` 更�
 
 管理员在「系统设置 → 流水线令牌」签发一个平台 Token，为它勾选允许执行部署的节点。一个 Token 可以覆盖本机和多个远程 Agent，可随时按节点撤销。把它保存在 CI 的 Secret `MOORI_TOKEN`，把 Runner 可访问的主服务地址保存在 `MOORI_URL`。节点授权包含凭证代次，节点删除后重建需重新授权。
 
-进入「系统设置 → 流水线接入 → 从流水线部署」复制配置、脚本及 Actions 步骤。将配置和脚本提交到**应用仓库**。无需事先创建应用或部署环境。下面的配置将服务部署到本机，把 `@local` 换成已授权的 Agent 标识即可部署到远程。
+进入「系统设置 → 流水线接入 → 从流水线部署」复制配置、脚本及 Actions 步骤。将配置和脚本提交到**应用仓库**。无需事先创建应用或部署环境。下面的配置将服务部署到本机，把 `local` 换成已授权的 Agent 标识即可部署到远程。
 
 ```json
 {
   "project": "spic-server",
   "target": "spic-server-production",
-  "node": "@local",
+  "node": "local",
   "kind": "container",
   "container": "spic-server",
   "repository": "registry.cn-hangzhou.aliyuncs.com"
@@ -65,9 +65,24 @@ Compose 默认读取仓库中的 `compose.yaml`，用 `MOORI_COMPOSE_FILE` 更�
 
 Compose 使用 `"kind": "compose"`，配置保留 project、target、node，省略 container 和 repository。脚本默认读取 `compose.yaml`，使用 `MOORI_IMAGE` 更新 web 服务。多服务用 `MOORI_IMAGES` 指定服务到摘要的映射。可通过 `repositories` 指定允许的仓库域名，否则首次声明从已校验的服务镜像中登记域名。
 
-独立容器的可选 `runtime` 用于首次创建，例如 `{"ports":["8080:80"],"restart":"unless-stopped","resources":{"memory_bytes":268435456}}`。命名卷由所属部署环境创建或复用。后续可以省略 runtime；只发布新镜像时保留原运行配置。如果声明中的运行配置改变，服务会返回 `runtime_changed`。需要随 Git 一起变更服务拓扑或挂载时，使用 Compose 声明。
+独立容器的可选 `runtime` 用于首次创建，例如 `{"ports":["8080:80"],"restart":"unless-stopped","resources":{"memory_bytes":268435456}}`。命名卷由所属部署环境创建或复用。后续可以省略 runtime；更新 env 和 label 使用下文的顶层字段。只提交镜像时保留原运行配置。如果声明中的运行配置改变，服务会返回 `runtime_changed`。需要随 Git 一起变更服务拓扑或挂载时，使用 Compose 声明。
 
 将同一环境改绑至另一节点时，在声明里填新 `node`、当前 `expected_revision`，并用 `rebind_from` 指明原 node、generation 和 instance_id。管理员可以在部署环境 API 中读取这些值。令牌需要同时获准访问原节点和新节点。旧节点上的数据和容器需要另行安排迁移。
+
+### 随发布同步环境变量和标签
+
+独立容器可以在应用仓库的 `deploy/moori.json` 顶层添加 `environment` 和 `labels`，首次创建与后续发布均会应用。已经在控制台绑定的独立容器，可在 `POST /api/v1/container-deployments` 提交同样的字段。
+
+```json
+{
+  "environment": {"APP_ENV": "production", "OLD_OPTION": null},
+  "labels": {"com.example.service": "spic-server", "com.example.old": null}
+}
+```
+
+字符串覆盖同名键，空字符串也是有效值。省略的键沿用容器现有配置。值为 `null` 时，环境变量取消设置，标签移除容器显式设置。镜像自带的同名标签仍可能由 Docker 继承。配置发生变化时，即使镜像摘要相同，也会重新部署该容器。远程节点同步已有容器时需要支持此功能的新版 Agent。
+
+生成的步骤还会读取可选 CI Secret `MOORI_ENVIRONMENT_JSON` 和 `MOORI_LABELS_JSON`，其同名键优先于仓库配置。配置会进入目标容器的 Docker 设置，请通过 CI Secret 传递敏感值。Compose 项目继续通过 YAML 的 `services.<服务>.environment` 与 `services.<服务>.labels` 随版本更新。
 
 ### 请求、重试与结果
 
@@ -167,11 +182,11 @@ moori issue-ci-token -id build-test-1 -project team -target test -ttl 24h
 
 平台管理员在「系统设置 → Webhook 管理」创建、查看和撤销独立容器绑定，也可在独立容器详情点击「配置 Webhook」。从容器打开时，创建页会预填节点、容器名称和镜像源域名，可点击「返回容器详情」回到原容器。创建后请先复制调用地址和一次性 token，再离开或刷新。后台管理接口使用控制台会话。
 
-绑定使用节点及当前凭证代次、Docker 容器名和允许发布的镜像源域名。容器重建后仍沿用相同的名称。本机使用 `@local` 和代次 `1`，远程节点的当前代次可通过[节点管理接口](access.md#节点管理接口)查询。远程节点换到新代次后，需要创建对应代次的绑定。
+绑定使用节点及当前凭证代次、Docker 容器名和允许发布的镜像源域名。容器重建后仍沿用相同的名称。本机使用 `local` 和代次 `1`，远程节点的当前代次可通过[节点管理接口](access.md#节点管理接口)查询。远程节点换到新代次后，需要创建对应代次的绑定。
 
 ```json
 {
-  "node": "@local",
+  "node": "local",
   "generation": 1,
   "container": "web",
   "repository": "registry.example"

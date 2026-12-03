@@ -36,7 +36,7 @@ func (s *Store) CreateHumanAgentToken(ctx context.Context, session, id, requestK
 	if err != nil {
 		return issued, err
 	}
-	if !enrollmentAgentID.MatchString(id) {
+	if !validRemoteAgentID(id) {
 		return issued, ErrInvalid
 	}
 	if err := requireRecoveryComplete(ctx, tx); err != nil {
@@ -136,7 +136,7 @@ func generateAgentToken() (string, [32]byte, error) {
 // The first reissue after restore or an authorized migration handoff preserves placement; all
 // subsequent issuance rotates it. Only the SHA-256 digest is persisted; callers must securely deliver the token.
 func (s *Store) IssueAgentCredential(ctx context.Context, agent string, lifetime time.Duration) (string, int64, error) {
-	if !enrollmentAgentID.MatchString(agent) || lifetime <= 0 || lifetime > 10*365*24*time.Hour {
+	if !validRemoteAgentID(agent) || lifetime <= 0 || lifetime > 10*365*24*time.Hour {
 		return "", 0, ErrInvalid
 	}
 	token, hash, err := generateAgentToken()

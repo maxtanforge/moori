@@ -60,6 +60,8 @@ func mountDeclarations(mux *http.ServeMux, s *storage.Store) {
 			http.Error(w, err.Error(), 400)
 		case errors.As(err, &busy), errors.As(err, &impact), errors.Is(err, storage.ErrConflict), errors.Is(err, storage.ErrTargetBusy), errors.Is(err, nodecaps.ErrIncompatible), errors.Is(err, storage.ErrNodeOperationsBusy), errors.Is(err, registry.ErrDenied):
 			http.Error(w, err.Error(), 409)
+		case errors.Is(err, storage.ErrSecretKey):
+			http.Error(w, "control secret key unavailable for container configuration", http.StatusServiceUnavailable)
 		case errors.Is(err, storage.ErrRecovery), errors.Is(err, storage.ErrNodeOperationsUnavailable):
 			http.Error(w, "node unavailable", 503)
 		case err != nil:

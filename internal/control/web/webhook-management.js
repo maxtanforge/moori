@@ -167,23 +167,23 @@ export function editContainerWebhook(draft = {}) {
   async function loadNodes() {
     const selection = node.options.length > 1 ? node.value : draft.node;
     const options = new Map();
-    if (localExecution) options.set('@local',{generation:1,display_name:workspaceNodeName('@local')});
+    if (localExecution) options.set('local',{generation:1,display_name:workspaceNodeName('local')});
     let after = '';
     let failed = false;
     try {
       do {
         const page = await request('/api/v1/agents' + (after ? '?after=' + enc(after) : ''));
         if (revision !== settingsRevision || !form.isConnected) return;
-        if (localExecution && page.local_display_name) options.get('@local').display_name = page.local_display_name;
+        if (localExecution && page.local_display_name) options.get('local').display_name = page.local_display_name;
         for (const agent of page.items || []) {
-          if (agent.id !== '@local' && Number(agent.generation) > 0) options.set(agent.id,agent);
+          if (agent.id !== 'local' && Number(agent.generation) > 0) options.set(agent.id,agent);
         }
         after = page.next || '';
       } while (after);
     } catch {
       failed = true;
       for (const item of element('resource-node').options) {
-        if (item.value !== '@local' && Number(item.dataset.generation) > 0 && !options.has(item.value)) {
+        if (item.value !== 'local' && Number(item.dataset.generation) > 0 && !options.has(item.value)) {
           options.set(item.value,{generation:item.dataset.generation,display_name:item.textContent});
         }
       }
@@ -191,7 +191,7 @@ export function editContainerWebhook(draft = {}) {
     if (revision !== settingsRevision || !form.isConnected) return;
     while (node.options.length > 1) node.remove(1);
     for (const [id,agent] of options) {
-      option(node,id,agent.display_name && agent.display_name !== id && id !== '@local' ?
+      option(node,id,agent.display_name && agent.display_name !== id && id !== 'local' ?
         agent.display_name + ' · ' + id : agent.display_name || id);
       node.lastElementChild.dataset.generation = agent.generation;
     }

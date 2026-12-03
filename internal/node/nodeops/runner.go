@@ -93,9 +93,9 @@ func (r Runner) Run(ctx context.Context, req nodeops.Request) (nodeops.Result, e
 		if req.Edit.Empty() {
 			return r.container(ctx, req)
 		}
-		return r.replaceContainer(ctx, req, nil, "")
+		return r.replaceContainer(ctx, req, nil, "", nil)
 	case nodeops.ContainerReplace:
-		return r.replaceContainer(ctx, req, nil, "")
+		return r.replaceContainer(ctx, req, nil, "", nil)
 	case nodeops.ComposeRemove:
 		return r.removeCompose(ctx, req)
 	case nodeops.ContainerRelease:

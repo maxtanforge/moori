@@ -8,7 +8,7 @@ const terminal = new Set(['rolled_back','committed','failed','canceled','resolve
 const modes = {docker:'独立容器',compose:'受管 Compose','external-compose':'外部 Compose'};
 
 export function parseUpgradeRoute(id,category,generation,key) {
-  if (id === '@local' || !/^[1-9]\d{0,14}$/.test(generation)) return null;
+  if (id === 'local' || !/^[1-9]\d{0,14}$/.test(generation)) return null;
   const preview = category === 'upgrade-preview';
   if (preview ? !/^[a-f0-9]{64}$/.test(key || '') : category !== 'upgrades' || !/^[a-z0-9]{1,128}$/.test(key || '')) return null;
   return {id,category:'operations',upgrade:key,upgradeGeneration:Number(generation),upgradePreview:preview};
@@ -29,7 +29,7 @@ function instructions(install) {
 }
 
 export async function attachUpgradeEntry(panel,node,container,caps,actions) {
-  if (node.id === '@local' || !node.generation) return;
+  if (node.id === 'local' || !node.generation) return;
   const account = accountEpoch;
   if (container && actions && caps.includes('agent.identity/1')) actions.inert = true;
   try {

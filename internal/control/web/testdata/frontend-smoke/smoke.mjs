@@ -51,9 +51,9 @@ function boot(initialURL, me = adminMe) {
     const json = body => new Response(JSON.stringify(body), {status: 200, headers: {'Content-Type': 'application/json'}});
     if (path === '/api/v1/auth/setup') return json({required: false});
     if (path === '/api/v1/auth/me') return json(me);
-    if (path === '/api/v1/agents') return json({items: [{id: '@local', contact: 'online', display_name: '本机 Docker'}]});
+    if (path === '/api/v1/agents') return json({items: [{id: 'local', contact: 'online', display_name: '本机 Docker'}]});
     if (path === '/api/v1/monitor/nodes') return json({items: []});
-    if (path === '/api/v1/monitor/nodes/%40local/history') return json({
+    if (path === '/api/v1/monitor/nodes/local/history') return json({
       from: '2026-11-21T10:00:00Z', until: '2026-11-21T11:00:00Z', step_seconds: 30, generation: 1,
       points: [
         {at: '2026-11-21T10:00:00Z', cpu_percent: 12.5, memory_bytes: 104857600},
@@ -163,10 +163,10 @@ function check(name, condition, detail = '') {
   check('tab click: users tab marked', doc.querySelector('#settings-tabs a[href="/settings/users"]')?.getAttribute('aria-current') === 'page');
 
   // deep route via pushState + popstate (back/forward path)
-  window.history.pushState(null, '', '/node/%40local/monitor');
+  window.history.pushState(null, '', '/node/local/monitor');
   window.dispatchEvent(new window.PopStateEvent('popstate'));
   await sleep(120);
-  check('popstate: URL kept', window.location.pathname === '/node/%40local/monitor');
+  check('popstate: URL kept', window.location.pathname === '/node/local/monitor');
   check('popstate: monitoring panel visible', !doc.querySelector('[data-console-view="monitoring"]').hidden);
   check('popstate: two metric charts render', doc.querySelectorAll('#monitor-charts .monitor-chart').length === 2,
     doc.querySelectorAll('#monitor-charts .monitor-chart').length + ' charts');
@@ -183,11 +183,11 @@ function check(name, condition, detail = '') {
 
 // --- Scenario 2: deep link boots straight into the route ---
 {
-  const {window, errors} = boot('https://control.example/node/%40local/containers');
+  const {window, errors} = boot('https://control.example/node/local/containers');
   await sleep(250);
   const doc = window.document;
   check('deep link: no script errors', errors.length === 0, errors.join('\n'));
-  check('deep link: URL preserved', window.location.pathname === '/node/%40local/containers', window.location.pathname);
+  check('deep link: URL preserved', window.location.pathname === '/node/local/containers', window.location.pathname);
   check('deep link: environments panel visible', !doc.getElementById('environments').hidden);
   window.close();
 }
@@ -205,7 +205,7 @@ function check(name, condition, detail = '') {
 
 // Accessing personal settings from a resource preserves the return destination.
 {
-  const path = '/node/%40local/containers';
+  const path = '/node/local/containers';
   const {window} = boot('https://control.example' + path);
   await sleep(250);
   const doc = window.document;

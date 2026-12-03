@@ -24,6 +24,7 @@ func TestScopedContainerDeploymentWithoutWebhook(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	s.UseCIContainerConfigKey(storage.SecretKey{1})
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -97,7 +98,18 @@ func TestScopedContainerDeploymentWithoutWebhook(t *testing.T) {
 	if !strings.Contains(res.Body.String(), `"state":"succeeded"`) {
 		t.Fatal(res.Body.String())
 	}
-	call("POST", path, token, "run-2", body(v2), 202)
+	configured := strings.TrimSuffix(body(v2), "}") + `,"environment":{"MODE":"production","OLD":null},"labels":{"app.stage":"prod"}}`
+	call("POST", path, token, "run-2", configured, 202)
+	call("POST", path, token, "run-2", configured, 202)
+	call("POST", path, token, "run-2", body(v2), 409)
+	configCommand, _, err := s.NextNodeOperation(ctx, storage.LocalExecutorID, 1, time.Now())
+	must(err)
+	if configCommand.ReleaseConfig == nil || configCommand.ReleaseConfig.Environment["MODE"] == nil ||
+		*configCommand.ReleaseConfig.Environment["MODE"] != "production" || configCommand.ReleaseConfig.Labels["app.stage"] == nil {
+		t.Fatal("configuration was not dispatched")
+	}
+	must(s.CompleteNodeOperation(ctx, storage.LocalExecutorID, 1, configCommand.Operation, nodeops.Succeeded, "", &nodeops.Result{Image: v2}, time.Now()))
+	call("POST", path, token, "run-3", body(v2), 202)
 	must(s.RevokeServiceCredential(ctx, "ci"))
 	call("GET", path+"/"+op.ID, token, "", "", 401)
 	if _, _, err = s.NextNodeOperation(ctx, storage.LocalExecutorID, 1, time.Now()); !errors.Is(err, sql.ErrNoRows) {

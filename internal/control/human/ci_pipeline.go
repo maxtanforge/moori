@@ -21,6 +21,7 @@ func (h *handler) mountCIPipeline(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+tokens, h.guard(h.ciTokens))
 	mux.HandleFunc("POST /api/v1/ci/tokens", h.guard(h.ciIssueToken))
 	mux.HandleFunc("DELETE /api/v1/ci/tokens/{id}", h.guard(h.ciRevokeToken))
+	mux.HandleFunc("DELETE /api/v1/ci/tokens/{id}/record", h.guard(h.ciDeleteToken))
 	mux.HandleFunc("DELETE "+targets+"/{target}", h.guard(h.ciDeleteTarget))
 	mux.HandleFunc("PUT /api/v1/ci/tokens/{id}/grants/{target}", h.guard(h.ciGrant))
 	mux.HandleFunc("DELETE /api/v1/ci/tokens/{id}/grants/{target}", h.guard(h.ciGrant))
@@ -144,6 +145,18 @@ func (h *handler) ciRevokeToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handler) ciDeleteToken(w http.ResponseWriter, r *http.Request) {
+	err := h.store.DeleteCIPipelineToken(r.Context(), h.getSession(r), r.PathValue("id"))
+	switch {
+	case errors.Is(err, storage.ErrState):
+		writeErrorEnvelope(w, http.StatusConflict, "token_active", "请先撤销流水线令牌，再删除。")
+	case err != nil:
+		writeNodeOperationError(w, err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 func (h *handler) ciRuns(w http.ResponseWriter, r *http.Request) {

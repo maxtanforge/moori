@@ -55,11 +55,12 @@ func MountContainerDeployments(mux *http.ServeMux, store *storage.Store) {
 				return
 			}
 			var body struct {
+				nodeops.ContainerReleaseConfig
 				Project string `json:"project"`
 				Target  string `json:"target"`
 				Image   string `json:"image"`
 			}
-			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 			dec.DisallowUnknownFields()
 			if err := dec.Decode(&body); err != nil {
 				invalidBody(w, err)
@@ -73,7 +74,7 @@ func MountContainerDeployments(mux *http.ServeMux, store *storage.Store) {
 				http.Error(w, "valid project and target required", http.StatusBadRequest)
 				return
 			}
-			op, err = store.QueueCIContainerDeployment(ctx, token, body.Project, body.Target, keys[0], body.Image, now)
+			op, err = store.QueueCIContainerDeploymentWithConfig(ctx, token, body.Project, body.Target, keys[0], body.Image, now, &body.ContainerReleaseConfig)
 			status = http.StatusAccepted
 		}
 		switch {
@@ -82,7 +83,7 @@ func MountContainerDeployments(mux *http.ServeMux, store *storage.Store) {
 		case errors.Is(err, storage.ErrState):
 			http.Error(w, "Only queued container releases can be canceled.", http.StatusConflict)
 		case errors.Is(err, storage.ErrInvalid):
-			http.Error(w, "expected a fully qualified image pinned by SHA-256 digest", http.StatusBadRequest)
+			http.Error(w, "expected a fully qualified SHA-256 image and valid environment/labels maps", http.StatusBadRequest)
 		case errors.Is(err, storage.ErrAccessDenied):
 			http.Error(w, "image registry host does not match the deployment target", http.StatusForbidden)
 		case errors.Is(err, sql.ErrNoRows):
@@ -91,6 +92,8 @@ func MountContainerDeployments(mux *http.ServeMux, store *storage.Store) {
 			http.Error(w, "container target or update conflicts with current state", http.StatusConflict)
 		case errors.Is(err, nodecaps.ErrIncompatible):
 			http.Error(w, err.Error(), http.StatusConflict)
+		case errors.Is(err, storage.ErrSecretKey):
+			http.Error(w, "control secret key unavailable for container configuration", http.StatusServiceUnavailable)
 		case errors.Is(err, storage.ErrRecovery), errors.Is(err, storage.ErrNodeOperationsUnavailable):
 			http.Error(w, "node is unavailable for container updates", http.StatusServiceUnavailable)
 		case err != nil:

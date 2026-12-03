@@ -590,12 +590,12 @@ async function loadNodeList(more = false) {
     const page = await request('/api/v1/agents?after=' + enc(after));
     if (version !== accountEpoch || revision !== nodeDirectoryRevision) return;
     if (nameRevision === nodeNameRevision) {
-      rememberNodeDisplayName('@local',page.local_display_name);
+      rememberNodeDisplayName('local',page.local_display_name);
       for (const agent of page.items || []) rememberNodeDisplayName(agent.id,agent.display_name);
     }
     if (!more) {
       select.replaceChildren();
-      option(select, '@local', workspaceNodeName('@local'));
+      option(select, 'local', workspaceNodeName('local'));
     }
     for (const agent of page.items || []) {
       [...select.querySelectorAll('option[data-direct]')].find(item => item.value === agent.id)?.remove();
@@ -710,7 +710,7 @@ export async function loadNodeResources(refreshAfterPending = false) {
     }
     const node = element('resource-node').selectedOptions[0];
     if (node && data.generation) node.dataset.generation = data.generation;
-    if (node && id !== '@local' && node.dataset.agentVersion !== (data.version || '')) {
+    if (node && id !== 'local' && node.dataset.agentVersion !== (data.version || '')) {
       node.dataset.agentVersion = data.version || '';
       renderNodeHeading();
       renderSidebarNode();
@@ -920,6 +920,7 @@ action('dismiss-agent-token', closeAgentTokenPanel);
 action('agent-token-form', async () => {
   const version = accountEpoch;
   const id = element('agent-token-form').elements.id.value;
+  if (id.toLowerCase() === 'local') throw new Error('local 是本机保留的节点标识，请为 Agent 选择其他标识。');
   if (agentIssueAttempt?.id !== id) {
     const key = Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2,'0')).join('');
     agentIssueAttempt = {id,key};

@@ -139,7 +139,7 @@ export function initializeNodeMaintenance(route,snapshot) {
             throw new Error('此容器由 Compose 项目或 Swarm 服务管理，请在其配置中修改。');
           }
           editStandaloneContainer(page,node,item,view,route.mode,config,
-            node.id === '@local' || snapshot.capabilities?.includes('container.rename/1'));
+            node.id === 'local' || snapshot.capabilities?.includes('container.rename/1'));
         } finally {
           page.cancelLoad = undefined;
         }

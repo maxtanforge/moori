@@ -269,7 +269,7 @@ func TestBrowserSetup(t *testing.T) {
 		if serveBrowserFixtures(w, r) {
 			return
 		}
-		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/nodes/@local/operations" {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/nodes/local/operations" {
 			body, err := io.ReadAll(r.Body)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)

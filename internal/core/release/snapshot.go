@@ -104,6 +104,27 @@ func (r Release) Bind(b Binding) (Snapshot, error) {
 	}, nil
 }
 
+// RebindExternalNode changes only the execution identity on a verified snapshot.
+func (s Snapshot) RebindExternalNode(node NodeIdentity) (Snapshot, error) {
+	if !s.node.Valid() || !node.Valid() || node.Generation != s.node.Generation {
+		return Snapshot{}, errors.New("cannot change the generation of a bound snapshot")
+	}
+	var input snapshotDocument
+	if err := json.Unmarshal([]byte(s.document), &input); err != nil {
+		return Snapshot{}, err
+	}
+	input.ExternalNode = &node
+	encoded, err := json.Marshal(input)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if len(encoded) > 2*maxComposeBytes {
+		return Snapshot{}, errors.New("execution snapshot exceeds 512 KiB")
+	}
+	s.node, s.document, s.digest = node, string(encoded), hash(encoded)
+	return s, nil
+}
+
 type Verified struct {
 	Target, Compose string
 	HealthTimeout   time.Duration

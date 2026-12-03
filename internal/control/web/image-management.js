@@ -195,7 +195,7 @@ export function buildImageTagPanels(node,item,imageID,manageable = true,capabili
   }
   const list = workspaceText('ul','','image-tag-list');
   const multipleTags = tags.size + added.size > 1;
-  const canRemoveTag = node.id === '@local' || capabilities.includes('image.untag/1');
+  const canRemoveTag = node.id === 'local' || capabilities.includes('image.untag/1');
   for (const [key,tag] of [...tags,...added]) {
     const row = workspaceText('li');
     row.append(workspaceText('code',tag));
@@ -300,7 +300,7 @@ function imageTransferPath(node,job) {
 
 function requireImageTransfer(node) {
   if (!node.generation) throw new Error('无法获取节点代次，请先刷新节点列表。');
-  if (node.id !== '@local' && location.protocol !== 'https:') throw new Error('远程镜像档案需要通过加密网关访问。');
+  if (node.id !== 'local' && location.protocol !== 'https:') throw new Error('远程镜像档案需要通过加密网关访问。');
 }
 
 function openImageExport(node,imageID) {

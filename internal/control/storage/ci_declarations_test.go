@@ -72,7 +72,8 @@ func TestCIDeclarationAdmissionAndReplay(t *testing.T) {
 
 func TestCIDeclaredContainerFirstCreationAndUpdate(t *testing.T) {
 	ctx := t.Context()
-	s := openTestStore(t, filepath.Join(t.TempDir(), "db"))
+	path := filepath.Join(t.TempDir(), "db")
+	s := openTestStore(t, path)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -81,6 +82,7 @@ func TestCIDeclaredContainerFirstCreationAndUpdate(t *testing.T) {
 	}
 	must(s.EnsureLocalExecutor(ctx))
 	// No recent heartbeat: first deployment is retained while the executor is offline.
+	s.UseCIContainerConfigKey(SecretKey{1})
 	admin, err := s.InitializeAdmin(ctx, "admin", "initial password", time.Hour)
 	must(err)
 	token, err := s.IssueCIPipelineToken(ctx, admin, "build", 24)
@@ -103,12 +105,38 @@ func TestCIDeclaredContainerFirstCreationAndUpdate(t *testing.T) {
 	if _, err := s.QueueCIContainerDeployment(ctx, token, d.Project, d.Target, "unsafe", d.Image, time.Now()); !errors.Is(err, ErrConflict) {
 		t.Fatal("legacy endpoint", err)
 	}
-	_, err = s.DeclareCI(ctx, token, "run2", d)
+	mode := "production-test-secret"
+	d.Environment = map[string]*string{"MODE": &mode}
+	d.Labels = map[string]*string{"obsolete": nil}
+	update, err := s.DeclareCI(ctx, token, "run2", d)
+	must(err)
+	var saved []byte
+	must(s.db.QueryRowContext(ctx, "SELECT request FROM node_operations WHERE id=?", update.ID).Scan(&saved))
+	if strings.Contains(string(saved), mode) {
+		t.Fatal("stored configuration in plaintext")
+	}
+	// A restarted control process can open the queued config using the same vault key.
+	s = openTestStore(t, path)
+	s.UseCIContainerConfigKey(SecretKey{1})
+	req, _, err = s.NextNodeOperation(ctx, d.Node, 1, time.Now())
+	must(err)
+	if req.Action != nodeops.ContainerRelease || req.Container != id || req.ReleaseConfig == nil ||
+		req.ReleaseConfig.Environment["MODE"] == nil || *req.ReleaseConfig.Environment["MODE"] != mode {
+		t.Fatal("release did not dispatch explicit configuration")
+	}
+	owned := map[string]string{"environment.MODE": strings.Repeat("a", 64), "labels.obsolete": strings.Repeat("b", 64)}
+	must(s.CompleteNodeOperation(ctx, d.Node, 1, update.ID, nodeops.Succeeded, "", &nodeops.Result{
+		Container: &nodeops.Container{Name: "web", FullID: id}, CIRuntime: owned,
+	}, time.Now()))
+	d.RunNumber = 3
+	d.Environment = nil
+	d.Labels = nil
+	_, err = s.DeclareCI(ctx, token, "run3", d)
 	must(err)
 	req, _, err = s.NextNodeOperation(ctx, d.Node, 1, time.Now())
 	must(err)
-	if req.Action != nodeops.ContainerRelease || req.Container != id {
-		t.Fatalf("release request %+v", req)
+	if req.ReleaseConfig != nil || req.CIRuntime["environment.MODE"] != owned["environment.MODE"] || req.CIRuntime["labels.obsolete"] != owned["labels.obsolete"] {
+		t.Fatal("configuration baseline was not preserved")
 	}
 	// Two applications/environments managed by the same credential may use the same external delivery key.
 	preview := d

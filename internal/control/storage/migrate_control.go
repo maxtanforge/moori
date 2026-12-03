@@ -55,8 +55,26 @@ func upgradeControlSchema(ctx context.Context, tx *sql.Tx, owner, version int, r
 		version = 1
 	}
 	for _, step := range controlMigrations[version:] {
+		if step == localExecutorSchema {
+			var conflict bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_certificates WHERE agent='local')
+ OR EXISTS(SELECT 1 FROM agent_credentials WHERE agent='local')`).Scan(&conflict); err != nil {
+				return err
+			}
+			if conflict {
+				return errors.New("remove the existing remote node named local before upgrading")
+			}
+			if _, err := tx.ExecContext(ctx, "PRAGMA defer_foreign_keys=ON"); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, step); err != nil {
 			return err
+		}
+		if step == localExecutorSchema {
+			if err := migrateLocalExecutorSnapshots(ctx, tx); err != nil {
+				return err
+			}
 		}
 	}
 	if legacy && !restoring {

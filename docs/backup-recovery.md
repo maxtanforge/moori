@@ -22,7 +22,7 @@ moori verify-backup -file backups/control-backup.db
 
 输出必须是新的文件路径，所在本地文件系统需支持硬链接。备份读取 SQLite 已提交的数据，包括 WAL 中已提交的变更；完成数据库身份、版本、完整性和外键检查后才发布文件。
 
-备份文件包含用户密码哈希、会话哈希、部署配置、加密后的 Registry 凭证、CI 令牌哈希与目标授权、独立容器目标与请求记录、Webhook 绑定与凭证哈希，以及审计信息，需限制访问。用于解密部署密钥与 Registry 凭证的主密钥和 Gitea Webhook 配置单独保存。节点监控数据库和日志分别保管。
+备份文件包含用户密码哈希、会话哈希、部署配置、加密后的 Registry 凭证、CI 令牌哈希与目标授权、独立容器目标与请求记录、Webhook 绑定与凭证哈希，以及审计信息，需限制访问。用于解密部署密钥、Registry 凭证及待执行流水线环境变量和标签的主密钥，与 Gitea Webhook 配置单独保存。节点监控数据库和日志分别保管。
 
 ## 准备恢复
 
@@ -67,7 +67,7 @@ moori restore-inventory -db control-recovery.db -agent host-01
 
 主服务接收待确认事件与保留执行记录的分页盘点，包括恢复前已确认的终态。分页使用 `-after` 和返回的 `next`。完整盘点表示收到了节点保留的账本，不等于 Docker 现场已确认安全；离线节点或已清理的历史可能造成证据缺口。
 
-本机盘点使用 `moori restore-inventory -db control-recovery.db -agent @local`。本机中断执行需要处置时，先停主服务并确认 Docker 现场，再执行 `moori retire-local-execution -local-db /原路径/moori.db.local.db -execution OLD_EXECUTION -operator OPERATOR -note "现场核查依据"`。重启主服务后继续下方逐目标恢复流程；本机处置不需要安装 Agent。
+本机盘点使用 `moori restore-inventory -db control-recovery.db -agent local`。本机中断执行需要处置时，先停主服务并确认 Docker 现场，再执行 `moori retire-local-execution -local-db /原路径/moori.db.local.db -execution OLD_EXECUTION -operator OPERATOR -note "现场核查依据"`。重启主服务后继续下方逐目标恢复流程；本机处置不需要安装 Agent。
 
 检查目标的 Compose project、容器、镜像，以及仍可能执行变更的进程和 Docker 操作。如果账本存在中断执行，先停止 Agent，确认现场没有旧操作，再进入 Agent 的[数据目录](deployment.md#数据目录)，明确指定要处置的账本。
 

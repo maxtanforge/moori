@@ -15,7 +15,7 @@ Moori 是面向个人和小型团队的 Docker 管理控制台。在浏览器中
 docker compose -f deploy/compose.example.yml up -d
 ```
 
-在可信网络打开 `http://主服务地址:8080`，首次访问时创建管理员账号。进入「运行环境 → 本机 Docker」即可查看已有容器和 Compose 项目。单机部署只需主服务。[部署示例](deploy/compose.example.yml) · [运行要求](docs/compatibility.md)
+在可信网络打开 `http://主服务地址:8080`，首次访问时创建管理员账号。进入「运行环境 → local」即可查看已有容器和 Compose 项目。单机部署只需主服务。[部署示例](deploy/compose.example.yml) · [运行要求](docs/compatibility.md)
 
 ## 接入和升级远程 Agent
 

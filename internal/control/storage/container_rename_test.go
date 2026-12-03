@@ -108,7 +108,7 @@ func TestRenameContainerBindings(t *testing.T) {
 					t.Fatalf("nil success receipt: %v", err)
 				}
 				// Other generations keep their independent name bindings.
-				_, err = s.db.Exec("INSERT INTO container_webhooks(id,token_hash,actor,agent,generation,name,repository,project,target,registry_id) VALUES('earlier',zeroblob(32),'admin','@local',2,'old',?,'','','')", host)
+				_, err = s.db.Exec("INSERT INTO container_webhooks(id,token_hash,actor,agent,generation,name,repository,project,target,registry_id) VALUES('earlier',zeroblob(32),'admin','local',2,'old',?,'','','')", host)
 				must(err)
 				wrong := &nodeops.Result{Container: &nodeops.Container{FullID: strings.Repeat("b", 64), Name: req.Name}}
 				if err := s.CompleteNodeOperation(ctx, LocalExecutorID, 1, op.ID, nodeops.Succeeded, "", wrong, now); !errors.Is(err, ErrInvalid) {

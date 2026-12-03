@@ -41,13 +41,14 @@ var agentIdentityHistory string
 var indexes string
 
 type Store struct {
-	controlSessions map[controlPeer]*liveControl
-	db              *sql.DB
-	agentSessionsMu sync.Mutex
-	agentSessions   map[*agentSession]struct{}
-	editResults     editConfigResults
-	agentIssueKey   [32]byte
-	composeDraftKey [32]byte
+	controlSessions      map[controlPeer]*liveControl
+	db                   *sql.DB
+	agentSessionsMu      sync.Mutex
+	agentSessions        map[*agentSession]struct{}
+	editResults          editConfigResults
+	agentIssueKey        [32]byte
+	composeDraftKey      [32]byte
+	ciContainerConfigKey SecretKey
 }
 
 // The service and its backups have independent format identifiers.
@@ -63,6 +64,9 @@ var controlMigrations = [...]string{schema + "\n" + indexes + "\n" + agentIdenti
 	ciNodeGrantSchema,
 	ciDeclarationSchema,
 	agentUpgradeSchema,
+	`ALTER TABLE service_credentials ADD COLUMN deleted_ms INTEGER CHECK(deleted_ms IS NULL OR revoked=1)`,
+	`ALTER TABLE ci_container_deliveries ADD COLUMN config_hash TEXT NOT NULL DEFAULT ''`,
+	localExecutorSchema,
 }
 
 // Earlier versions stored canonical full repositories. Preserve each binding
@@ -107,6 +111,7 @@ type Admission struct {
 	ExternalNode                              *release.NodeIdentity
 	ExpectedSnapshotDigest                    string
 	rollbackOf, rollbackReason                string
+	rollbackSourceDigest                      string
 	targetConfigVersion                       string
 	session                                   *projectSession
 	consoleArtifact                           *release.Release

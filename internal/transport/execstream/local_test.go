@@ -30,7 +30,7 @@ func (t *localTestTerminal) ExitCode(context.Context) int { return 7 }
 
 func TestLocalTerminalFrames(t *testing.T) {
 	broker := &Broker{}
-	session, err := broker.Begin("@local", 1, OpenParams{Container: testContainer})
+	session, err := broker.Begin("local", 1, OpenParams{Container: testContainer})
 	if err != nil {
 		t.Fatal(err)
 	}

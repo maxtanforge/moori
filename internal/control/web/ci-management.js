@@ -132,17 +132,20 @@ async function declarationInstructions() {
   status.setAttribute('role','status');
   const kind = optionField('declare_kind','部署方式',[['container','独立容器'],['compose','Compose 项目']]);
   function sample() {
-    const config = {project:'my-app',target:'my-app-production',node:'@local',kind:kind.lastElementChild.value};
+    const config = {project:'my-app',target:'my-app-production',node:'local',kind:kind.lastElementChild.value};
     if (config.kind === 'container') Object.assign(config,{container:'my-app',repository:'ghcr.io'});
     return JSON.stringify(config,null,2);
   }
   const config = ciCopyField('declare-config','deploy/moori.json',sample(),status,'pre');
   kind.lastElementChild.addEventListener('change',() => { config.querySelector('pre').textContent = sample(); });
   const step = ['- name: Deploy with Moori','  env:', '    MOORI_URL: ${{ secrets.MOORI_URL }}',
-    '    MOORI_TOKEN: ${{ secrets.MOORI_TOKEN }}','  run: sh deploy/moori-declare.sh'].join('\n');
+    '    MOORI_TOKEN: ${{ secrets.MOORI_TOKEN }}',
+    '    MOORI_ENVIRONMENT_JSON: ${{ secrets.MOORI_ENVIRONMENT_JSON }}',
+    '    MOORI_LABELS_JSON: ${{ secrets.MOORI_LABELS_JSON }}',
+    '  run: sh deploy/moori-declare.sh'].join('\n');
   const script = workspaceText('div');
   ciSettingsPage('从流水线部署',() => goCI(ciSettingsPath),managementText('在流水线令牌中授权执行节点。将配置和脚本保存到应用仓库；首次发布后即可在这里查看环境与记录。'),
-    managementText('node 填本机 @local 或远程 Agent 标识，repository 填镜像仓库域名。推送镜像后设置 MOORI_IMAGE，值包含完整仓库路径和 sha256 摘要。'),
+    managementText('node 填本机 local 或远程 Agent 标识，repository 填镜像仓库域名。推送镜像后设置 MOORI_IMAGE，值包含完整仓库路径和 sha256 摘要。'),
     kind,config,script,ciCopyField('declare-step','Actions 部署步骤',step,status,'pre'),
     managementText('Compose 默认读取 compose.yaml 并更新 web 服务，可用 MOORI_COMPOSE_FILE 和 MOORI_SERVICE 更改。多服务可设置 MOORI_IMAGES JSON 映射。Runner 需提供 curl、jq 和 sha256sum。'),status);
   try {
@@ -476,14 +479,14 @@ function editCITarget(draft = {},before) {
 
   async function loadNodes() {
     const nodes = new Map();
-    if (localExecution) nodes.set('@local',nodeById('@local'));
+    if (localExecution) nodes.set('local',nodeById('local'));
     try {
       let after = '';
       do {
         const page = await request('/api/v1/agents' + (after ? '?after=' + enc(after) : ''));
         if (revision !== settingsRevision || !form.isConnected) return;
         for (const agent of page.items || []) {
-          if (agent.id !== '@local' && agent.generation > 0) {
+          if (agent.id !== 'local' && agent.generation > 0) {
             nodes.set(agent.id,{id:agent.id,label:agent.display_name,generation:agent.generation});
           }
         }
@@ -705,7 +708,7 @@ function ciNodeGrants(token, reload) {
   const choices = [];
   async function load() {
     const nodes = new Map();
-    if (localExecution) nodes.set('@local',{id:'@local',generation:1});
+    if (localExecution) nodes.set('local',{id:'local',generation:1});
     let next = '';
     do {
       const page = await request('/api/v1/agents' + (next ? '?after=' + enc(next) : ''));
@@ -832,8 +835,19 @@ function tokenList(tokens,status,target) {
         const nodes = (item.node_grants || []).map(g => workspaceNodeName(g.node)).join("、");
         const scope = grants.map(grant => `${grant.project} / ${grant.target}（${grant.allow_publish ? '发布与部署' : '部署'}）`).join('、');
         const state = item.revoked ? '已撤销' : Date.parse(item.expires_at) <= Date.now() ? '已过期' : '有效';
-        return [item.id,dateTime(item.expires_at),[nodes,scope].filter(Boolean).join(' · ') || '未授权',state,
-          item.revoked ? '—' : target ? (!target.declaration_source && grants.some(g=>g.target===target.target) ? managementButton('解除本环境授权',()=>confirmRevocation(item),true,status) : managementButton('管理节点授权',()=>manageCINodes(item,loadTokens))) : managementActions(managementButton('节点授权',()=>manageCINodes(item,loadTokens)),managementButton('配置授权',()=>configureTokenGrants(item,loadTokens)),managementButton('撤销',() => confirmRevocation(item),true,status))];
+        let actions = '—';
+        if (item.revoked) {
+          if (!target) actions = managementButton('删除令牌',() => confirmTokenChange(item,true),true,status);
+        } else if (target) {
+          actions = !target.declaration_source && grants.some(g=>g.target===target.target) ?
+            managementButton('解除本环境授权',() => confirmTokenChange(item),true,status) :
+            managementButton('管理节点授权',() => manageCINodes(item,loadTokens));
+        } else {
+          actions = managementActions(managementButton('节点授权',() => manageCINodes(item,loadTokens)),
+            managementButton('配置授权',() => configureTokenGrants(item,loadTokens)),
+            managementButton('撤销',() => confirmTokenChange(item),true,status));
+        }
+        return [item.id,dateTime(item.expires_at),[nodes,scope].filter(Boolean).join(' · ') || '未授权',state,actions];
       });
       tokens.replaceChildren(rows.length ? resourceTable(['令牌 ID','过期时间','授权范围','状态','操作'],rows,true) : managementText(target ? '此环境尚未授权任何令牌。' : '暂无流水线令牌。'));
       errorStatus.replaceChildren();
@@ -850,19 +864,21 @@ function tokenList(tokens,status,target) {
     }
   }
 
-  function confirmRevocation(item) {
+  function confirmTokenChange(item,removeRecord = false) {
     element('ci-revoke-confirmation')?.remove();
     const confirmation = workspaceText('div');
     confirmation.id = 'ci-revoke-confirmation';
-    const confirm = managementButton(target ? '确认解除授权' : '确认撤销',async () => {
+    const confirm = managementButton(removeRecord ? '确认删除令牌' : target ? '确认解除授权' : '确认撤销',async () => {
       const path=tokensAPI+'/'+enc(item.id);
-      if (target) await request(path+'/grants/'+enc(target.target),{instance_id:target.instance_id,project:target.project,target:target.target},undefined,undefined,'DELETE');
+      if (removeRecord) await request(path+'/record',undefined,undefined,undefined,'DELETE');
+      else if (target) await request(path+'/grants/'+enc(target.target),{instance_id:target.instance_id,project:target.project,target:target.target},undefined,undefined,'DELETE');
       else await request(path,undefined,undefined,undefined,'DELETE');
       if (!tokens.isConnected) return;
       if (element('ci-credential')?.dataset.id === item.id) clearCICredential();
       await loadTokens();
     },true,status);
-    confirmation.append(managementText(target ? `解除 ${item.id} 对 ${target.target} 的授权？此环境中该令牌尚在排队的发布将取消，其他环境可继续使用此令牌。${(item.node_grants || []).some(g=>g.node===target.node && g.generation===target.generation) ? " 当前节点授权仍允许此令牌部署到本环境。" : ""}` : `撤销流水线令牌 ${item.id}？此令牌将在所有授权目标上失效。`),
+    const message = removeRecord ? '删除已撤销的流水线令牌 ' + item.id + '？发布记录与审计会保留原令牌 ID。' : target ? `解除 ${item.id} 对 ${target.target} 的授权？此环境中该令牌尚在排队的发布将取消，其他环境可继续使用此令牌。${(item.node_grants || []).some(g=>g.node===target.node && g.generation===target.generation) ? " 当前节点授权仍允许此令牌部署到本环境。" : ""}` : `撤销流水线令牌 ${item.id}？此令牌将在所有授权目标上失效。`;
+    confirmation.append(managementText(message),
       managementActions(managementButton('取消',() => {
         confirmation.remove();
         tokens.querySelector('button')?.focus();
@@ -960,7 +976,7 @@ function ciIntegrationPanel(target,status) {
   const compose = target.kind === 'compose';
   const hint = managementText(compose ?
     '将 Compose 定义保存在应用仓库中，默认读取 compose.yaml。构建并推送后设置 MOORI_IMAGE 和 MOORI_SERVICE（默认 web）；多服务使用 MOORI_IMAGES JSON 映射。其余服务的镜像也必须固定到摘要。Moori 校验配置、记录版本并执行部署；回滚可重新提交原版本内容与摘要。' :
-    `外部 CI 构建并推送镜像后，将实际推送的完整镜像引用写入 MOORI_IMAGE，例如 ${registryHost(target.repository.split('/')[0])}/team/app@sha256:<摘要>。用实际镜像路径和摘要替换示例。Moori 沿用容器配置执行更新；回滚可重新提交旧摘要。`);
+    `外部 CI 构建并推送镜像后，将实际推送的完整镜像引用写入 MOORI_IMAGE，例如 ${registryHost(target.repository.split('/')[0])}/team/app@sha256:<摘要>。用实际镜像路径和摘要替换示例。可用 MOORI_ENVIRONMENT_JSON 与 MOORI_LABELS_JSON 同步指定的环境变量和标签。回滚可重新提交旧摘要及对应配置。`);
   const instructions = managementText(`在 CI 中配置 MOORI_URL（可访问的 Moori 地址，例如 ${location.origin}）和 MOORI_TOKEN 两个 Secret。将生成的步骤放在镜像推送之后。Runner 需要 curl 和 jq；Moori 节点需具备镜像拉取权限。`);
   const snippet = ciCopyField('ci-gitea-setup','部署步骤',giteaDeployStep(target),status,'pre');
   const script = snippet.querySelector('pre');
@@ -1089,11 +1105,17 @@ export function giteaDeployStep(target) {
     api -H 'Content-Type: application/json' --data "$publication" "$base/api/v1/releases" >/dev/null
     payload=$(jq -nc --arg project "$project" --arg target "$target" --arg release "$release" '{project:$project,target:$target,release:$release}')` : `
     : "\${MOORI_IMAGE:?Set the full pushed image reference with its digest}"
-    payload=$(jq -nc --arg project "$project" --arg target "$target" --arg image "$MOORI_IMAGE" '{project:$project,target:$target,image:$image}')`;
+    payload=$(jq -nc --arg project "$project" --arg target "$target" --arg image "$MOORI_IMAGE" '
+      {project:$project,target:$target,image:$image} |
+      (def values: try (fromjson | if type == "object" then . else error("") end) catch error("Invalid Moori configuration JSON object");
+      (if (env.MOORI_ENVIRONMENT_JSON // "") != "" then .environment = ((.environment // {}) + (env.MOORI_ENVIRONMENT_JSON | values)) else . end)
+      | (if (env.MOORI_LABELS_JSON // "") != "" then .labels = ((.labels // {}) + (env.MOORI_LABELS_JSON | values)) else . end))')`;
   return `- name: Deploy with Moori
   env:
     MOORI_URL: \${{ secrets.MOORI_URL }}
-    MOORI_TOKEN: \${{ secrets.MOORI_TOKEN }}
+    MOORI_TOKEN: \${{ secrets.MOORI_TOKEN }}${compose ? '' : `
+    MOORI_ENVIRONMENT_JSON: \${{ secrets.MOORI_ENVIRONMENT_JSON }}
+    MOORI_LABELS_JSON: \${{ secrets.MOORI_LABELS_JSON }}`}
   run: |
     set -eu
     : "\${MOORI_URL:?Set the MOORI_URL secret}" "\${MOORI_TOKEN:?Set the MOORI_TOKEN secret}"
@@ -1111,7 +1133,7 @@ export function giteaDeployStep(target) {
       checksum=$(printf '%s\\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_JOB" "$project" "$target" | sha256sum)
       key="ci-\${checksum%% *}"
     fi${publication}
-    result=$(api -H 'Content-Type: application/json' -H "Idempotency-Key: $key" --data "$payload" "$url")
+    result=$(printf '%s' "$payload" | api -H 'Content-Type: application/json' -H "Idempotency-Key: $key" --data-binary @- "$url")
     id=$(printf '%s' "$result" | jq -er .id)
     deadline=$(($(date +%s) + 600))
     while [ "$(date +%s)" -lt "$deadline" ]; do

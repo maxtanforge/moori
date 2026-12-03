@@ -2,13 +2,16 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/maxtanforge/moori/internal/control/storage"
+	"github.com/maxtanforge/moori/internal/core/nodeops"
 )
 
 func TestControlSecretKeyAutomaticallyLoadsAndPreservesVault(t *testing.T) {
@@ -61,5 +64,62 @@ func TestControlSecretKeyAutomaticallyLoadsAndPreservesVault(t *testing.T) {
 	}
 	if restored, err := controlSecretKey(ctx, store, backup, false); err != nil || restored != key {
 		t.Fatalf("explicit original key was not accepted: %v", err)
+	}
+}
+
+func TestControlSecretKeyPreservesQueuedCIConfiguration(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	db := filepath.Join(dir, "moori.db")
+	path := defaultSecretKeyPath(db)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	store, err := storage.Open(ctx, db)
+	must(err)
+	t.Cleanup(func() { store.Close() })
+	key, err := controlSecretKey(ctx, store, path, true)
+	must(err)
+	store.UseCIContainerConfigKey(key)
+	now := time.Now()
+	must(store.EnsureLocalExecutor(ctx))
+	must(store.RecordNodeOperationCapability(ctx, storage.LocalExecutorID, 1, now))
+	must(store.RegisterContainerTarget(ctx, "app", "prod", storage.LocalExecutorID, 1, "app", "registry.example", ""))
+	token, err := store.IssueServiceCredential(ctx, "build", "app", "prod", now.Add(time.Hour))
+	must(err)
+	image := "registry.example/team/app@sha256:" + strings.Repeat("a", 64)
+	mode := "production"
+	config := &nodeops.ContainerReleaseConfig{Environment: map[string]*string{"MODE": &mode}}
+	op, err := store.QueueCIContainerDeploymentWithConfig(ctx, token, "app", "prod", "run", image, now, config)
+	must(err)
+
+	saved := filepath.Join(dir, "saved.key")
+	must(os.Rename(path, saved))
+	missing, err := controlSecretKey(ctx, store, path, true)
+	must(err)
+	if missing != (storage.SecretKey{}) {
+		t.Fatal("startup regenerated the key for a queued CI deployment")
+	}
+	store.UseCIContainerConfigKey(missing)
+	if _, _, err := store.NextNodeOperation(ctx, storage.LocalExecutorID, 1, now); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("dispatch without the key: %v", err)
+	}
+	status, err := store.ReadCIContainerDeployment(ctx, token, op.ID, now)
+	must(err)
+	if status.State != nodeops.Queued {
+		t.Fatalf("deployment did not stay queued: %s", status.State)
+	}
+	must(os.Rename(saved, path))
+	restored, err := controlSecretKey(ctx, store, path, true)
+	must(err)
+	store.UseCIContainerConfigKey(restored)
+	request, _, err := store.NextNodeOperation(ctx, storage.LocalExecutorID, 1, now)
+	must(err)
+	if request.Operation != op.ID || request.ReleaseConfig == nil || request.ReleaseConfig.Environment["MODE"] == nil ||
+		*request.ReleaseConfig.Environment["MODE"] != mode {
+		t.Fatal("queued configuration was unavailable after restoring the key")
 	}
 }

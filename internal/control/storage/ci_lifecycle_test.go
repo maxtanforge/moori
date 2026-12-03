@@ -196,3 +196,47 @@ func TestCLIContainerAssignmentAndDriftRepair(t *testing.T) {
 		t.Fatal(repaired, actual)
 	}
 }
+
+func TestDeleteRevokedTokenPreservesDeploymentHistory(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, filepath.Join(t.TempDir(), "db"))
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	admin, err := s.InitializeAdmin(ctx, "admin", "initial password", time.Hour)
+	must(err)
+	must(s.EnsureLocalExecutor(ctx))
+	now := time.Now()
+	must(s.RecordNodeOperationCapability(ctx, LocalExecutorID, 1, now))
+	binding, err := s.CreateCIPipelineTarget(ctx, admin, CIPipelineTarget{Project: "app", Target: "prod", Node: LocalExecutorID, Generation: 1, Container: "web", Repository: "nginx"})
+	must(err)
+	token, err := s.IssueCIPipelineToken(ctx, admin, "build", 24, CIPipelineGrant{Project: binding.Project, Target: binding.Target})
+	must(err)
+	image := binding.Repository + "/library/nginx@sha256:" + strings.Repeat("a", 64)
+	run, err := s.QueueCIContainerDeployment(ctx, token, binding.Project, binding.Target, "delivery", image, now)
+	must(err)
+	must(s.RevokeCIPipelineToken(ctx, admin, "build"))
+	must(s.DeleteCIPipelineToken(ctx, admin, "build"))
+	must(s.DeleteCIPipelineToken(ctx, admin, "build"))
+	runs, err := s.PageCIPipelineRuns(ctx, admin, binding.Target, "", 20)
+	must(err)
+	if len(runs.Items) != 1 || runs.Items[0].ID != run.ID || runs.Items[0].CredentialID != "build" || runs.Items[0].State != "failed" {
+		t.Fatalf("deployment history changed on token deletion: %+v", runs.Items)
+	}
+	hash, err := credentialHash(token)
+	must(err)
+	var oldHash, audit int
+	must(s.db.QueryRowContext(ctx, "SELECT count(*) FROM service_credentials WHERE token_hash=?", hash[:]).Scan(&oldHash))
+	must(s.db.QueryRowContext(ctx, "SELECT count(*) FROM project_audit WHERE subject='build' AND action='ci_credential.deleted'").Scan(&audit))
+	if oldHash != 0 || audit != 1 {
+		t.Fatalf("stored old hash=%d, delete audits=%d", oldHash, audit)
+	}
+	page, err := s.PageCIPipelineTokens(ctx, admin, binding.Target, "")
+	must(err)
+	if len(page.Items) != 0 || page.TotalPages != 0 {
+		t.Fatalf("deleted token remains in environment list: %+v", page)
+	}
+}

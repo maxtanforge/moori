@@ -221,7 +221,7 @@ func TestTerminalGuards(t *testing.T) {
 	if res := invoke(admin, "/api/v1/nodes/remote/containers/"+terminalContainer+"/terminal"); res.Code != http.StatusBadRequest {
 		t.Fatalf("missing generation: %d %s", res.Code, res.Body)
 	}
-	if res := invoke(admin, "/api/v1/nodes/@local/containers/"+terminalContainer+"/terminal?generation=1"); res.Code != http.StatusServiceUnavailable {
+	if res := invoke(admin, "/api/v1/nodes/local/containers/"+terminalContainer+"/terminal?generation=1"); res.Code != http.StatusServiceUnavailable {
 		t.Fatalf("local node: %d %s", res.Code, res.Body)
 	}
 }
@@ -299,7 +299,7 @@ func TestLocalContainerTerminalUsesDockerStarterAndAudits(t *testing.T) {
 		return completedLocalTerminal{strings.NewReader("from container")}, nil
 	})
 	dialer := websocket.Dialer{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, HandshakeTimeout: 5 * time.Second}
-	endpoint := "wss" + strings.TrimPrefix(server.URL, "https") + "/api/v1/nodes/@local/containers/" + terminalContainer + "/terminal?generation=1&cols=101&rows=29"
+	endpoint := "wss" + strings.TrimPrefix(server.URL, "https") + "/api/v1/nodes/local/containers/" + terminalContainer + "/terminal?generation=1&cols=101&rows=29"
 	conn, _, err := dialer.Dial(endpoint, http.Header{"Cookie": {admin.Name + "=" + admin.Value}})
 	if err != nil {
 		t.Fatal(err)
@@ -354,7 +354,7 @@ func TestBrowserTerminalThroughProxy(t *testing.T) {
 	}})
 	t.Cleanup(proxy.Close)
 	dialer := websocket.Dialer{TLSClientConfig: proxy.Client().Transport.(*http.Transport).TLSClientConfig, HandshakeTimeout: 5 * time.Second}
-	path := "/api/v1/nodes/@local/containers/" + terminalContainer + "/terminal?generation=1"
+	path := "/api/v1/nodes/local/containers/" + terminalContainer + "/terminal?generation=1"
 
 	for _, tc := range []struct {
 		name, endpoint, origin, site string

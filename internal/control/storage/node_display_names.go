@@ -11,18 +11,15 @@ import (
 
 // NodePresentation returns a display name and the active credential's reported build version.
 func (s *Store) NodePresentation(ctx context.Context, id string) (name, version string, err error) {
+	if id == LocalExecutorID {
+		return LocalExecutorID, "", nil
+	}
 	err = s.db.QueryRowContext(ctx, `SELECT
  COALESCE((SELECT display_name FROM node_display_names WHERE agent=?),''),
  COALESCE((SELECT c.reported_version FROM agent_credentials c JOIN agent_certificates a
    ON a.agent=c.agent AND a.generation=c.generation AND a.fingerprint=c.token_hash
    WHERE c.agent=? AND c.revoked=0 AND c.expires_ms>?), '')`, id, id, time.Now().UnixMilli()).Scan(&name, &version)
 	return
-}
-
-func nodeDisplayName(ctx context.Context, q queryRower, id string) (string, error) {
-	var name string
-	err := q.QueryRowContext(ctx, "SELECT COALESCE((SELECT display_name FROM node_display_names WHERE agent=?),'')", id).Scan(&name)
-	return name, err
 }
 
 // SetHumanNodeDisplayName changes a display label for the stable node ID.
@@ -44,18 +41,19 @@ func (s *Store) SetHumanNodeDisplayName(ctx context.Context, token, id, name str
 	if err != nil {
 		return err
 	}
-	if id != LocalExecutorID {
-		var registered bool
-		err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+	if id == LocalExecutorID {
+		return ErrInvalid
+	}
+	var registered bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM agent_credentials c JOIN agent_certificates a
  ON a.agent=c.agent AND a.generation=c.generation AND a.fingerprint=c.token_hash
  WHERE c.agent=? AND c.revoked=0 AND c.expires_ms>?)`, id, time.Now().UnixMilli()).Scan(&registered)
-		if err != nil {
-			return err
-		}
-		if !registered {
-			return sql.ErrNoRows
-		}
+	if err != nil {
+		return err
+	}
+	if !registered {
+		return sql.ErrNoRows
 	}
 	var result sql.Result
 	if name == "" {

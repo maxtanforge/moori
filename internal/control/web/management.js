@@ -243,7 +243,7 @@ export function activeNode() {
 
 export function nodeById(id) {
   const option = [...element('resource-node').options].find(item => item.value === id);
-  return {id, label:option?.textContent || id, generation:Number(option?.dataset.generation || (id === '@local' ? 1 : 0))};
+  return {id, label:option?.textContent || id, generation:Number(option?.dataset.generation || (id === 'local' ? 1 : 0))};
 }
 
 export function nodeOperationPath(node) { return '/api/v1/nodes/' + enc(node.id) + '/operations'; }
@@ -1247,7 +1247,7 @@ async function listRegistries(after = '',history = [],knownHosts = new Set()) {
   refreshRegistryDiscovery = async () => {
     if (!panel.isConnected) return;
     const nodes = [...element('resource-node').options].map(item => [item.value,item.textContent]);
-    if (!nodes.length) nodes.push(['@local',workspaceNodeName('@local')]);
+    if (!nodes.length) nodes.push(['local',workspaceNodeName('local')]);
     const keys = JSON.stringify(nodes);
     if (keys !== optionsKey) {
       optionsKey = keys;

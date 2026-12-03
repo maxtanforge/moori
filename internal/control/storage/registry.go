@@ -3,7 +3,6 @@ package storage
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"strings"
@@ -332,15 +331,11 @@ func encryptRegistryCredential(ctx context.Context, tx *sql.Tx, key SecretKey, i
 		strings.ContainsAny(username, "\x00\r\n") || strings.ContainsRune(password, '\x00') {
 		return nil, ErrInvalid
 	}
-	if err := checkSecretKey(ctx, tx, key); err != nil {
+	if err := bindSecretVault(ctx, tx, key); err != nil {
 		return nil, err
 	}
 	codec, err := secretCipher(key)
 	if err != nil {
-		return nil, err
-	}
-	fingerprint := sha256.Sum256(key[:])
-	if _, err := tx.ExecContext(ctx, `INSERT INTO secret_vault VALUES(1,?) ON CONFLICT DO NOTHING`, fingerprint[:]); err != nil {
 		return nil, err
 	}
 	plain, err := json.Marshal(registry.Credential{Username: username, Password: password, ServerAddress: host})

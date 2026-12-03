@@ -21,6 +21,12 @@ var schema string
 //go:embed inventory.sql
 var inventorySchema string
 
+//go:embed local_executor_node_state.sql
+var localExecutorStateSchema string
+
+//go:embed local_executor_metrics.sql
+var localExecutorMetricsSchema string
+
 type Store struct {
 	db         *sql.DB
 	latestOnly bool
@@ -29,7 +35,7 @@ type Store struct {
 // OpenNodeState stores operational contact and inventory separately from
 // optional metric history and alerts.
 func OpenNodeState(ctx context.Context, path string) (*Store, error) {
-	db, err := sqlite.Open(ctx, path, 0x4d4f4f4e, schema, inventorySchema)
+	db, err := sqlite.Open(ctx, path, 0x4d4f4f4e, schema, inventorySchema, localExecutorStateSchema)
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +43,7 @@ func OpenNodeState(ctx context.Context, path string) (*Store, error) {
 }
 
 func Open(ctx context.Context, path string) (*Store, error) {
-	db, err := sqlite.Open(ctx, path, 0x4d4f4f4d, schema, incidentSchema, inventorySchema, historySchema, alertSchema, alertRecipientSchema, alertEventsIndexSchema)
+	db, err := sqlite.Open(ctx, path, 0x4d4f4f4d, schema, incidentSchema, inventorySchema, historySchema, alertSchema, alertRecipientSchema, alertEventsIndexSchema, localExecutorStateSchema+localExecutorMetricsSchema)
 	if err != nil {
 		return nil, err
 	}

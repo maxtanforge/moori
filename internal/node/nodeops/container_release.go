@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 
+	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/errdefs"
 
@@ -35,6 +37,7 @@ func (r Runner) releaseContainer(ctx context.Context, req nodeops.Request) (node
 	}
 	desired, _ := nodeops.ContainerReleaseImage(req.Image) // validated by Run
 	replacement := nodeops.Request{Action: nodeops.ContainerReplace, Target: old.ID, Edit: &nodeops.ContainerEdit{Image: req.Image}}
+	req.ReleaseConfig.Apply(replacement.Edit)
 	if err := replacement.Validate(); err != nil {
 		return nodeops.Result{}, err
 	}
@@ -58,13 +61,25 @@ func (r Runner) releaseContainer(ctx context.Context, req nodeops.Request) (node
 	if err != nil {
 		return nodeops.Result{}, err
 	}
-	if old.Config.Image == runtimeRef && (runtimeRef == req.Image || old.Image == pinned.ID) {
+	var configuration *releaseConfiguration
+	if !req.ReleaseConfig.Empty() {
+		configuration = &releaseConfiguration{patch: req.ReleaseConfig}
+		if pinned.Config != nil {
+			configuration.imageLabels = pinned.Config.Labels
+		}
+	}
+	if old.Config.Image == runtimeRef && (runtimeRef == req.Image || old.Image == pinned.ID) &&
+		(configuration == nil || configuration.matches(old.Config)) {
 		if req.CIDeclaration {
 			if err := r.verifyReplacement(ctx, old.ID, hasReplacementHealthCheck(old.Config.Healthcheck)); err != nil {
 				return nodeops.Result{}, err
 			}
 		}
-		return nodeops.Result{Container: &nodeops.Container{FullID: old.ID, Name: req.Name, Image: runtimeRef}}, nil
+		result := nodeops.Result{Container: &nodeops.Container{FullID: old.ID, Name: req.Name, Image: runtimeRef}}
+		if configuration != nil && req.CIDeclaration {
+			result.CIRuntime, err = runtimeFingerprints(old, configuration.patch.Fields(), req.CIVolumeOwner)
+		}
+		return result, err
 	}
 	replacement.Edit.Image = runtimeRef
 	var expectedImageID string
@@ -74,7 +89,48 @@ func (r Runner) releaseContainer(ctx context.Context, req nodeops.Request) (node
 	cancel()
 	replacement.CIRuntime = req.CIRuntime
 	replacement.CIVolumeOwner = req.CIVolumeOwner
-	return r.replaceContainer(ctx, replacement, &old, expectedImageID)
+	return r.replaceContainer(ctx, replacement, &old, expectedImageID, configuration)
+}
+
+// releaseConfiguration describes effective Docker values for the patched
+// keys. A removed label falls back to the image default when one exists.
+type releaseConfiguration struct {
+	patch       *nodeops.ContainerReleaseConfig
+	imageLabels map[string]string
+}
+
+func (c *releaseConfiguration) matches(config *container.Config) bool {
+	env := make(map[string]string, len(config.Env))
+	for _, pair := range config.Env {
+		key, value, set := strings.Cut(pair, "=")
+		if set {
+			env[key] = value
+		} else {
+			delete(env, key)
+		}
+	}
+	for key, want := range c.patch.Environment {
+		value, set := env[key]
+		if want == nil {
+			if set {
+				return false
+			}
+		} else if !set || value != *want {
+			return false
+		}
+	}
+	for key, want := range c.patch.Labels {
+		label, set := config.Labels[key]
+		if want == nil {
+			defaultLabel, hasDefault := c.imageLabels[key]
+			if set != hasDefault || label != defaultLabel {
+				return false
+			}
+		} else if !set || label != *want {
+			return false
+		}
+	}
+	return true
 }
 
 // Only release versions form a local tag. Other OCI version strings are descriptive metadata.

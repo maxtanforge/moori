@@ -30,8 +30,8 @@ func TestCINodeGrantAdminRoutes(t *testing.T) {
 		return w
 	}
 	tokens := "/api/v1/ci/tokens"
-	grant := tokens + "/pipe/node-grants/@local"
-	request(http.MethodPost, tokens, `{"id":"pipe","ttl_hours":24,"node_grants":[{"node":"@local","generation":1}]}`, 201)
+	grant := tokens + "/pipe/node-grants/local"
+	request(http.MethodPost, tokens, `{"id":"pipe","ttl_hours":24,"node_grants":[{"node":"local","generation":1}]}`, 201)
 	checkNodes := func(want int) {
 		t.Helper()
 		var listing struct {
@@ -46,10 +46,22 @@ func TestCINodeGrantAdminRoutes(t *testing.T) {
 		}
 	}
 	checkNodes(1)
-	request(http.MethodDelete, grant, `{"node":"@local","generation":2}`, 409)
+	request(http.MethodDelete, grant, `{"node":"local","generation":2}`, 409)
 	checkNodes(1)
-	request(http.MethodDelete, grant, `{"node":"@local","generation":1}`, 204)
+	request(http.MethodDelete, grant, `{"node":"local","generation":1}`, 204)
 	checkNodes(0)
-	request(http.MethodPut, grant, `{"node":"@local","generation":1}`, 204)
+	request(http.MethodPut, grant, `{"node":"local","generation":1}`, 204)
 	checkNodes(1)
+	record := tokens + "/pipe/record"
+	request(http.MethodDelete, record, "", 409)
+	checkNodes(1)
+	request(http.MethodDelete, tokens+"/pipe", "", 204)
+	request(http.MethodDelete, record, "", 204)
+	request(http.MethodDelete, record, "", 204)
+	page := request(http.MethodGet, tokens, "", 200)
+	var listing storage.CatalogPage[storage.CIPipelineToken]
+	if err := json.Unmarshal(page.Body.Bytes(), &listing); err != nil || len(listing.Items) != 0 {
+		t.Fatalf("deleted token still listed: %s (%v)", page.Body, err)
+	}
+	request(http.MethodPost, tokens, `{"id":"pipe","ttl_hours":24}`, 409)
 }

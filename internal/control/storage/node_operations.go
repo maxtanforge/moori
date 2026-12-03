@@ -130,10 +130,10 @@ func (s *Store) admitNodeOperation(ctx context.Context, token, agent string, gen
 }
 
 func (s *Store) queueNodeOperation(ctx context.Context, tx *sql.Tx, actor, agent string, generation int64, req nodeops.Request, now time.Time) (nodeops.Operation, error) {
-	return s.queueNodeOperationUntil(ctx, tx, actor, agent, generation, req, now, time.Time{})
+	return s.queueNodeOperationUntil(ctx, tx, actor, agent, generation, req, now, time.Time{}, nil)
 }
 
-func (s *Store) queueNodeOperationUntil(ctx context.Context, tx *sql.Tx, actor, agent string, generation int64, req nodeops.Request, now, declarationExpiry time.Time) (nodeops.Operation, error) {
+func (s *Store) queueNodeOperationUntil(ctx context.Context, tx *sql.Tx, actor, agent string, generation int64, req nodeops.Request, now, declarationExpiry time.Time, config *nodeops.ContainerReleaseConfig) (nodeops.Operation, error) {
 	var op nodeops.Operation
 	if agent == "" || len(agent) > 128 || generation <= 0 || req.Operation != "" ||
 		req.Generation != 0 && req.Generation != generation || now.IsZero() || req.Validate() != nil {
@@ -170,6 +170,32 @@ func (s *Store) queueNodeOperationUntil(ctx context.Context, tx *sql.Tx, actor, 
 	if req.CIDeclaration {
 		if err := requireNodeCapability(ctx, tx, agent, generation, nodecaps.CIDeclaration); err != nil {
 			return op, err
+		}
+	}
+	if !config.Empty() {
+		switch req.Action {
+		case nodeops.ContainerRelease:
+			if err := requireNodeCapability(ctx, tx, agent, generation, nodecaps.ReleaseConfig); err != nil {
+				return op, err
+			}
+			probe := req
+			probe.ReleaseConfig = config
+			if err := probe.Validate(); err != nil {
+				return op, ErrInvalid
+			}
+		case nodeops.ContainerCreate:
+			if !req.CIDeclaration {
+				return op, ErrInvalid
+			}
+			edit := *req.Edit
+			config.Apply(&edit)
+			probe := req
+			probe.Edit = &edit
+			if err := probe.Validate(); err != nil {
+				return op, ErrInvalid
+			}
+		default:
+			return op, ErrInvalid
 		}
 	}
 	if req.Action.Mutates() {
@@ -263,6 +289,15 @@ func (s *Store) queueNodeOperationUntil(ctx context.Context, tx *sql.Tx, actor, 
 			return nodeops.Operation{}, err
 		}
 	}
+	if !config.Empty() {
+		if err := bindSecretVault(ctx, tx, s.ciContainerConfigKey); err != nil {
+			return nodeops.Operation{}, err
+		}
+		request, err = s.sealCIContainerConfig(op.ID, req, config)
+		if err != nil {
+			return nodeops.Operation{}, err
+		}
+	}
 	expires := now.Add(nodeOperationQueueTTL)
 	if !declarationExpiry.IsZero() {
 		expires = declarationExpiry
@@ -318,11 +353,14 @@ func (s *Store) claimNodeOperation(ctx context.Context, tx *sql.Tx, agent string
 	var raw []byte
 	err := tx.QueryRowContext(ctx, `SELECT q.id,q.action,q.request FROM node_operations q
  WHERE q.agent=? AND q.generation=? AND q.state='queued' AND q.expires_ms>?
+ AND (? OR json_extract(q.request,'$.ci_config_ciphertext') IS NULL)
  AND NOT EXISTS(SELECT 1 FROM agent_upgrades u WHERE u.agent=q.agent AND u.generation=q.generation AND u.active=1)
  AND NOT EXISTS (SELECT 1 FROM agent_credentials c WHERE c.agent=q.agent AND c.generation=q.generation
  AND (NOT EXISTS(SELECT 1 FROM json_each(c.reported_capabilities) WHERE value=q.action||'/1')
  OR (EXISTS(SELECT 1 FROM ci_declaration_runs r WHERE r.operation=q.id)
  AND NOT EXISTS(SELECT 1 FROM json_each(c.reported_capabilities) WHERE value='container.declare/1'))
+ OR (q.action='container.release' AND json_extract(q.request,'$.ci_config_ciphertext') IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM json_each(c.reported_capabilities) WHERE value=?))
  OR (CASE WHEN q.action='container.release' THEN json_extract(q.request,'$.container') END IS NOT NULL
  AND NOT EXISTS(SELECT 1 FROM json_each(c.reported_capabilities) WHERE value=?))))
  AND `+activeOperationNode+`
@@ -331,7 +369,8 @@ func (s *Store) claimNodeOperation(ctx context.Context, tx *sql.Tx, agent string
  AND `+nodeOperationPrincipalAllowed+`
  AND (q.mutation=0 OR (`+restoredNodeMutationAllowed+` AND NOT `+nodeHasActiveRecoveryEvidence+` AND NOT EXISTS (
   SELECT 1 FROM target_slots t JOIN deployments d ON t.deployment_id=d.id WHERE d.agent=q.agent
-  ))) ORDER BY q.created_ms,q.rowid LIMIT 1`, agent, generation, ms, nodecaps.RepositoryMigration, agent, generation, ms, ms, ms).Scan(&id, &action, &raw)
+  ))) ORDER BY q.created_ms,q.rowid LIMIT 1`,
+		agent, generation, ms, s.ciContainerConfigKey != (SecretKey{}), nodecaps.ReleaseConfig, nodecaps.RepositoryMigration, agent, generation, ms, ms, ms).Scan(&id, &action, &raw)
 	if err != nil {
 		return req, none, err
 	}
@@ -351,8 +390,17 @@ func (s *Store) claimNodeOperation(ctx context.Context, tx *sql.Tx, agent string
 			return req, none, sql.ErrNoRows
 		}
 	}
-	if err := json.Unmarshal(raw, &req); err != nil {
-		return req, none, err
+	req, err = s.decodeNodeOperation(id, raw)
+	if err != nil {
+		if _, markErr := tx.ExecContext(ctx, `UPDATE node_operations SET state='failed',
+ request=json_remove(request,'$.ci_config_ciphertext','$.ci_config_fields'),
+ error='The queued configuration is no longer available. Submit a new pipeline run.' WHERE id=?`, id); markErr != nil {
+			return req, none, markErr
+		}
+		if err = tx.Commit(); err != nil {
+			return req, none, err
+		}
+		return req, none, sql.ErrNoRows
 	}
 	if err := req.Validate(); err != nil {
 		return req, none, err
@@ -487,7 +535,7 @@ func (s *Store) CompleteNodeOperation(ctx context.Context, agent string, generat
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE node_operations SET state=?,error=?,result=?,completed_ms=?,
  history_target=coalesce(nullif(?,''),history_target),
- request=CASE WHEN action IN `+privateNodeOperationActions+` THEN ? ELSE request END WHERE id=?`,
+ request=CASE WHEN action IN `+privateNodeOperationActions+` THEN ? ELSE json_remove(request,'$.ci_config_ciphertext','$.ci_config_fields') END WHERE id=?`,
 			state, failure, encoded, now.UnixMilli(), historyName, historyRequest, id)
 		if err != nil {
 			return err

@@ -92,7 +92,7 @@ func parseLocal(f *flag.FlagSet, command string, args []string) (localAction, er
 	case "register-container-target":
 		project := f.String("project", "", "project ID")
 		target := f.String("target", "", "new CI container target ID")
-		agent := f.String("agent", "", "bound Agent ID or @local")
+		agent := f.String("agent", "", "bound Agent ID or local")
 		generation := f.Int64("generation", 1, "bound Agent generation")
 		name := f.String("container", "", "Docker container name")
 		repository := f.String("repository", "", "allowed image registry host, optionally including a port")

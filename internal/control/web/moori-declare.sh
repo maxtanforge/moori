@@ -28,6 +28,9 @@ case "$kind" in
   container)
     : "${MOORI_IMAGE:?Set the full image reference with the digest returned by the push}"
     payload=$(printf '%s' "$payload" | jq -c --arg image "$MOORI_IMAGE" '. + {image:$image}')
+    payload=$(printf '%s' "$payload" | jq -c 'def values: try (fromjson | if type == "object" then . else error("") end) catch error("Invalid Moori configuration JSON object");
+      (if (env.MOORI_ENVIRONMENT_JSON // "") != "" then .environment = ((.environment // {}) + (env.MOORI_ENVIRONMENT_JSON | values)) else . end)
+      | (if (env.MOORI_LABELS_JSON // "") != "" then .labels = ((.labels // {}) + (env.MOORI_LABELS_JSON | values)) else . end)')
     status_path=container-deployments ;;
   compose)
     images=${MOORI_IMAGES:-}

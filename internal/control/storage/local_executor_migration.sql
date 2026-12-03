@@ -1,0 +1,55 @@
+DELETE FROM agent_enrollment_tokens WHERE agent='local';
+
+-- Keep history for a previously deleted remote node separate from the built-in executor.
+UPDATE agent_certificates SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE agent_identity_history SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE target_assignments SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE deployments SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE deployments SET ci_agent='@retired-remote-local' WHERE ci_agent='local';
+UPDATE agent_credentials SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE managed_agent_identities SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE registry_bindings SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE node_operation_capabilities SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE node_operations SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE retired_work SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE recovery_reports SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE recovery_inventory SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE recovery_inventory_complete SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE recovery_target_releases SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE recovery_operation_nodes SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE recovery_operation_receipts SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE container_webhooks SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE ci_container_targets SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE ci_node_grants SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE ci_declaration_runs SET node='@retired-remote-local' WHERE node='local';
+UPDATE node_display_names SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE agent_installations SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE agent_upgrades SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE agent_upgrades SET task=json_set(task,'$.agent','@retired-remote-local') WHERE agent='@retired-remote-local';
+
+-- Move the built-in node without reissuing an identity or changing its generation.
+UPDATE agent_certificates SET agent='local' WHERE agent='@local';
+UPDATE agent_identity_history SET agent='local' WHERE agent='@local';
+UPDATE target_assignments SET agent='local' WHERE agent='@local';
+UPDATE deployments SET agent='local' WHERE agent='@local';
+UPDATE deployments SET ci_agent='local' WHERE ci_agent='@local';
+UPDATE agent_credentials SET agent='local' WHERE agent='@local';
+UPDATE managed_agent_identities SET agent='local' WHERE agent='@local';
+UPDATE registry_bindings SET agent='local' WHERE agent='@local';
+UPDATE node_operation_capabilities SET agent='local' WHERE agent='@local';
+UPDATE node_operations SET agent='local' WHERE agent='@local';
+UPDATE retired_work SET agent='local' WHERE agent='@local';
+UPDATE recovery_reports SET agent='local' WHERE agent='@local';
+UPDATE recovery_inventory SET agent='local' WHERE agent='@local';
+UPDATE recovery_inventory_complete SET agent='local' WHERE agent='@local';
+UPDATE recovery_target_releases SET agent='local' WHERE agent='@local';
+UPDATE recovery_operation_nodes SET agent='local' WHERE agent='@local';
+UPDATE recovery_operation_receipts SET agent='local' WHERE agent='@local';
+UPDATE container_webhooks SET agent='local' WHERE agent='@local';
+UPDATE ci_container_targets SET agent='local' WHERE agent='@local';
+UPDATE ci_node_grants SET agent='local' WHERE agent='@local';
+UPDATE ci_declaration_runs SET node='local' WHERE node='@local';
+UPDATE node_display_names SET agent='local' WHERE agent='@local';
+UPDATE agent_installations SET agent='local' WHERE agent='@local';
+UPDATE agent_upgrades SET agent='local' WHERE agent='@local';
+UPDATE agent_upgrades SET task=json_set(task,'$.agent','local') WHERE agent='local';

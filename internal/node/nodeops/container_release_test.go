@@ -2,10 +2,12 @@ package nodeops
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/image"
@@ -171,4 +173,55 @@ func (d *versionReleaseDocker) ContainerInspect(ctx context.Context, id string) 
 		c.Image = d.stagedID
 	}
 	return c, err
+}
+
+func TestContainerReleaseAppliesConfigWithSameDigest(t *testing.T) {
+	ref := "registry.example/team/web@sha256:" + strings.Repeat("d", 64)
+	for _, tc := range []struct {
+		name, config          string
+		failStart, failHealth bool
+	}{
+		{"updates and removes settings", `{"environment":{"MODE":null,"EMPTY":""},"labels":{"remove-me":null,"release":"stable"}}`, false, false},
+		{"identical values do not recreate", `{"environment":{"MODE":"old"},"labels":{"keep-me":"yes"}}`, false, false},
+		{"failed start restores original", `{"environment":{"MODE":"new"}}`, true, false},
+		{"failed health check restores original", `{"environment":{"MODE":"new"}}`, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old := &replacingDocker{oldID: strings.Repeat("a", 64), newID: strings.Repeat("b", 64), oldName: "web", running: true, failStart: tc.failStart, failHealth: tc.failHealth}
+			if tc.failHealth {
+				old.health = &container.HealthConfig{Test: []string{"CMD", "check"}, Interval: time.Second, Timeout: time.Second}
+			}
+			d := releaseDocker{replacingDocker: old, source: ref, labels: map[string]string{"keep-me": "yes", "remove-me": "old"}}
+			input := `{"action":"container.release","name":"web","image":"` + ref + `","container":"` + old.oldID + `","ci_declaration":true,"ci_volume_owner":"` + strings.Repeat("e", 32) + `","release_config":` + tc.config + "}"
+			var req nodeops.Request
+			if err := json.Unmarshal([]byte(input), &req); err != nil {
+				t.Fatal(err)
+			}
+			result, err := (Runner{Docker: d}).Run(t.Context(), req)
+			if tc.failStart || tc.failHealth {
+				if err == nil || !old.running || old.oldName != "web" || !slices.Contains(old.steps, "start-new") ||
+					!slices.Contains(old.steps, "start-old") || slices.Contains(old.steps, "remove-old") {
+					t.Fatalf("original not restored: %v %v", old.steps, err)
+				}
+				return
+			}
+			if err != nil || result.Container == nil {
+				t.Fatalf("release failed: %v", err)
+			}
+			if tc.name == "identical values do not recreate" {
+				if result.Container.FullID != old.oldID || len(old.steps) != 0 || len(result.CIRuntime) != 2 {
+					t.Fatalf("no-op changed state: %+v %v", result, old.steps)
+				}
+				return
+			}
+			if result.Container.FullID != old.newID || !slices.Contains(old.steps, "remove-old") {
+				t.Fatalf("config-only release did not recreate: %+v %v", result, old.steps)
+			}
+			cfg := old.createConfig
+			if !slices.Contains(cfg.Env, "TOKEN=keep-only-on-node") || !slices.Contains(cfg.Env, "EMPTY=") || !slices.Contains(cfg.Env, "MODE") || slices.Contains(cfg.Env, "MODE=old") ||
+				cfg.Labels["keep-me"] != "yes" || cfg.Labels["release"] != "stable" || cfg.Labels["remove-me"] != "" || len(old.createHost.Mounts) != 1 || len(result.CIRuntime) != 4 {
+				t.Fatalf("unexpected config/receipt: %+v %+v", cfg, result)
+			}
+		})
+	}
 }

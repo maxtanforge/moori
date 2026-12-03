@@ -53,7 +53,7 @@ func TestConsoleHistoryRoutesServeDeepLinks(t *testing.T) {
 		mux.ServeHTTP(w, httptest.NewRequest("GET", "https://control"+path, nil))
 		return w
 	}
-	for _, path := range []string{"/node/%40local/containers", "/node/agent.example.com", "/node/web.js", "/deployment/demo/x/edit", "/deployment/web.js/x/edit", "/settings/registries", "/settings/ci/apps/demo/environments/staging/edit", "/settings/compose-templates/example/versions/1/deploy", "/settings/compose-templates/example/versions/1/deploy-adopted", "/account", "/console", "/unknown"} {
+	for _, path := range []string{"/node/local/containers", "/node/agent.example.com", "/node/web.js", "/deployment/demo/x/edit", "/deployment/web.js/x/edit", "/settings/registries", "/settings/ci/apps/demo/environments/staging/edit", "/settings/compose-templates/example/versions/1/deploy", "/settings/compose-templates/example/versions/1/deploy-adopted", "/account", "/console", "/unknown"} {
 		page := serve(path)
 		if page.Code != 200 || !strings.Contains(page.Header().Get("Content-Type"), "text/html") {
 			t.Fatalf("deep link %s: %d %s", path, page.Code, page.Header().Get("Content-Type"))

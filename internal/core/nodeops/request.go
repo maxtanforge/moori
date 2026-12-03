@@ -66,6 +66,8 @@ var (
 )
 
 type Request struct {
+	ReleaseConfig *ContainerReleaseConfig `json:"release_config,omitempty"`
+
 	ProtectedAgentID string              `json:"protected_agent_id,omitempty"`
 	CIRuntime        map[string]string   `json:"ci_runtime,omitempty"`
 	CIDeclaration    bool                `json:"ci_declaration,omitempty"`
@@ -95,6 +97,10 @@ type Request struct {
 }
 
 func (r Request) Validate() error {
+	if r.ReleaseConfig != nil && (r.Action != ContainerRelease || r.ReleaseConfig.Validate() != nil ||
+		r.CIDeclaration && !r.ReleaseConfig.Empty() && r.CIVolumeOwner == "") {
+		return ErrInvalid
+	}
 	if r.ProtectedAgentID != "" && (r.Action != ContainerRelease || !fullID.MatchString(r.ProtectedAgentID)) {
 		return ErrInvalid
 	}

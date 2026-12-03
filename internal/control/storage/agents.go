@@ -9,6 +9,13 @@ import (
 // BindAgent is a trusted administrative operation. A certificate changes only
 // when the Agent generation increases.
 func (s *Store) BindAgent(ctx context.Context, id string, generation int64, fingerprint [32]byte) error {
+	if !validRemoteAgentID(id) {
+		return ErrInvalid
+	}
+	return s.bindAgent(ctx, id, generation, fingerprint)
+}
+
+func (s *Store) bindAgent(ctx context.Context, id string, generation int64, fingerprint [32]byte) error {
 	if id == "" || generation <= 0 || fingerprint == [32]byte{} {
 		return ErrInvalid
 	}

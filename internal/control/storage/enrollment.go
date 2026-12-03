@@ -8,13 +8,18 @@ import (
 	"database/sql"
 	"errors"
 	"regexp"
+	"strings"
 	"time"
 )
 
 var enrollmentAgentID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
 
+func validRemoteAgentID(id string) bool {
+	return enrollmentAgentID.MatchString(id) && !strings.EqualFold(id, LocalExecutorID)
+}
+
 func (s *Store) IssueEnrollment(ctx context.Context, agent string, ttl time.Duration) (string, error) {
-	if !enrollmentAgentID.MatchString(agent) || ttl <= 0 || ttl > time.Hour {
+	if !validRemoteAgentID(agent) || ttl <= 0 || ttl > time.Hour {
 		return "", ErrInvalid
 	}
 	token := "moori_enroll_" + rand.Text()
@@ -57,6 +62,9 @@ func (s *Store) CompleteEnrollment(ctx context.Context, token string, csr [32]by
 	}
 	if err != nil {
 		return nil, err
+	}
+	if !validRemoteAgentID(agent) {
+		return nil, ErrForbidden
 	}
 	if certificate != nil {
 		if !bytes.Equal(previousCSR, csr[:]) {

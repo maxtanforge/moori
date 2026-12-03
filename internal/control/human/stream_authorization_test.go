@@ -45,7 +45,7 @@ func TestBrowserTerminalLosesAuthorization(t *testing.T) {
 				}
 			}
 			d := websocket.Dialer{TLSClientConfig: server.Client().Transport.(*http.Transport).TLSClientConfig}
-			target := "wss" + strings.TrimPrefix(server.URL, "https") + "/api/v1/nodes/@local/containers/" + terminalContainer + "/terminal?generation=1"
+			target := "wss" + strings.TrimPrefix(server.URL, "https") + "/api/v1/nodes/local/containers/" + terminalContainer + "/terminal?generation=1"
 			ws, _, err := d.Dial(target, http.Header{"Cookie": {cookie.Name + "=" + token}})
 			if err != nil {
 				t.Fatal(err)

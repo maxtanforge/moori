@@ -52,7 +52,7 @@ func TestContainerWebhookDeploysSuccessiveDigests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	binding := `{"node":"@local","generation":1,"container":"web","repository":"registry.example/team/web","registry_id":"` + entry.ID + `"}`
+	binding := `{"node":"local","generation":1,"container":"web","repository":"registry.example/team/web","registry_id":"` + entry.ID + `"}`
 	call(http.MethodPost, adminPath, strings.Replace(binding, "registry.example/", "elsewhere.example/", 1), "", "", true, http.StatusConflict)
 	call(http.MethodPost, adminPath, binding, "", "", false, http.StatusUnauthorized)
 	w := call(http.MethodPost, adminPath, binding, "", "", true, http.StatusCreated)

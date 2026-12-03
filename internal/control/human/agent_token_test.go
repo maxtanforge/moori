@@ -60,7 +60,9 @@ func TestCreateAgentTokenWithoutDeploymentTarget(t *testing.T) {
 	call("POST", agents, "", "https://control", body, 401)
 	call("POST", agents, viewer, "https://control", body, 403)
 	call("POST", agents, admin, "https://other", body, 403)
-	call("POST", agents, admin, "https://control", `{"id":"@local"}`, 400)
+	for _, reserved := range []string{"@local", "local", "LOCAL", "Local"} {
+		call("POST", agents, admin, "https://control", `{"id":"`+reserved+`"}`, 400)
+	}
 	w := call("POST", agents, admin, "https://control", body, 201)
 	var issued struct {
 		ID         string `json:"id"`
@@ -103,7 +105,7 @@ func TestCreateAgentTokenWithoutDeploymentTarget(t *testing.T) {
 	const precondition = `{"generation":1}`
 	call("DELETE", agents+"/edge-2", viewer, "https://control", precondition, 403)
 	call("DELETE", agents+"/edge-2", admin, "https://other", precondition, 403)
-	call("DELETE", agents+"/@local", admin, "https://control", precondition, 400)
+	call("DELETE", agents+"/local", admin, "https://control", precondition, 400)
 	call("DELETE", agents+"/edge-2", admin, "https://control", `{"generation":2}`, 409)
 	call("DELETE", agents+"/edge-2", admin, "https://control", precondition, 204)
 	call("DELETE", agents+"/edge-2", admin, "https://control", precondition, 404)

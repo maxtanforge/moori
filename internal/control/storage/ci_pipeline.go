@@ -144,10 +144,10 @@ func (s *Store) PageCIPipelineTokens(ctx context.Context, session, target, after
  FROM ci_credential_grants x JOIN targets t ON t.id=x.target WHERE x.credential=c.id),
  (SELECT json_group_array(json_object('node',g.agent,'generation',g.generation)) FROM ci_node_grants g WHERE g.credential=c.id)
 `
-	scope := " FROM service_credentials c WHERE 1=1"
+	scope := " FROM service_credentials c WHERE c.deleted_ms IS NULL"
 	var args []any
 	if target != "" {
-		scope = " FROM service_credentials c WHERE EXISTS(SELECT 1 FROM ci_effective_grants g WHERE g.target=? AND g.credential=c.id AND (g.agent IS NOT NULL OR NOT EXISTS(SELECT 1 FROM ci_declarations d WHERE d.target=g.target)))"
+		scope = " FROM service_credentials c WHERE c.deleted_ms IS NULL AND EXISTS(SELECT 1 FROM ci_effective_grants g WHERE g.target=? AND g.credential=c.id AND (g.agent IS NOT NULL OR NOT EXISTS(SELECT 1 FROM ci_declarations d WHERE d.target=g.target)))"
 		args = []any{target}
 	}
 	page.TotalPages, err = countPages(ctx, tx, 100, scope, args...)
@@ -319,4 +319,35 @@ func (s *Store) RevokeCIPipelineToken(ctx context.Context, session, id string) e
 		return ErrForbidden
 	}
 	return s.revokeServiceCredential(ctx, session, id)
+}
+
+// DeleteCIPipelineToken removes the credential from management views and
+// discards its authentication hash. Its ID remains reserved for run history.
+func (s *Store) DeleteCIPipelineToken(ctx context.Context, session, id string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	actor, err := platformActor(ctx, tx, session)
+	if err != nil {
+		return err
+	}
+	var revoked, deleted bool
+	if err = tx.QueryRowContext(ctx, `SELECT revoked,deleted_ms IS NOT NULL FROM service_credentials WHERE id=?`, id).Scan(&revoked, &deleted); err != nil {
+		return err
+	}
+	if !revoked {
+		return ErrState
+	}
+	if deleted {
+		return tx.Commit()
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE service_credentials SET deleted_ms=?,token_hash=randomblob(32) WHERE id=?`, time.Now().UnixMilli(), id); err != nil {
+		return err
+	}
+	if err = addProjectAudit(ctx, tx, "", "ci_credential.deleted", actor, id, ""); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

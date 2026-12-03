@@ -25,6 +25,7 @@ type replacingDocker struct {
 	oldName      string
 	running      bool
 	failStart    bool
+	failHealth   bool
 	steps        []string
 	createConfig *container.Config
 	createHost   *container.HostConfig
@@ -58,12 +59,14 @@ func (d *replacingDocker) ContainerInspect(ctx context.Context, id string) (cont
 				d.healthWait = time.Until(deadline)
 			}
 			state.Health = &container.Health{Status: container.Starting}
-			if d.healthChecks > 1 {
+			if d.failHealth {
+				state.Health.Status = container.Unhealthy
+			} else if d.healthChecks > 1 {
 				state.Health.Status = container.Healthy
 			}
 		}
 		return container.InspectResponse{
-			ContainerJSONBase: &container.ContainerJSONBase{ID: id, State: state},
+			ContainerJSONBase: &container.ContainerJSONBase{ID: id, State: state, HostConfig: d.createHost},
 			Config:            d.createConfig,
 		}, nil
 	}

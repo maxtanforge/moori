@@ -12,6 +12,7 @@ import (
 
 const (
 	CIDeclaration       = "container.declare/1"
+	ReleaseConfig       = "container.release-config/1"
 	AgentIdentity       = "agent.identity/1"
 	AgentUpgradeDocker  = "agent.upgrade.docker/1"
 	AgentUpgradeCompose = "agent.upgrade.compose/1"
@@ -29,7 +30,7 @@ var token = regexp.MustCompile(`^[a-z][a-z0-9.-]{0,63}/[1-9][0-9]{0,3}$`)
 func Operation(action nodeops.Action) string { return string(action) + "/1" }
 
 func Supported() []string {
-	caps := []string{Control, Deployment, Secrets, Terminal, Logs, RepositoryMigration, CIDeclaration}
+	caps := []string{Control, Deployment, Secrets, Terminal, Logs, RepositoryMigration, CIDeclaration, ReleaseConfig}
 	for _, action := range []nodeops.Action{
 		nodeops.ContainerInspect,
 		nodeops.ContainerEditConfig,

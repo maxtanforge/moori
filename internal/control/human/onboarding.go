@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/maxtanforge/moori/internal/control/storage"
 )
@@ -27,6 +28,10 @@ func (h *handler) createAgentToken(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.agentInvitation == nil {
 		http.Error(w, "node enrollment unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if strings.EqualFold(in.ID, storage.LocalExecutorID) {
+		writeErrorEnvelope(w, http.StatusBadRequest, "invalid", "local 是本机保留的节点标识，请为 Agent 选择其他标识。")
 		return
 	}
 	issued, err := h.store.CreateHumanAgentToken(r.Context(), h.getSession(r), in.ID, r.Header.Get("Idempotency-Key"))

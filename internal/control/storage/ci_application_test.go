@@ -147,7 +147,7 @@ func TestContainerDeploymentHistorySourcesAndPaging(t *testing.T) {
 		must(err)
 	}
 	insert := `INSERT INTO node_operations(id,agent,generation,actor,action,request,mutation,state,created_ms,expires_ms,history_target)
- VALUES (?,'@local',?,'operator',?,'{}',1,?,?,?,?)`
+ VALUES (?,'local',?,'operator',?,'{}',1,?,?,?,?)`
 	instance := strings.Repeat("2", 64)
 	exec(insert, manual, 1, "container.replace", "running", created, created+60000, strings.Repeat("1", 64))
 	exec(insert, ci, 1, "container.release", "running", created, created+60000, "web")
@@ -157,7 +157,7 @@ func TestContainerDeploymentHistorySourcesAndPaging(t *testing.T) {
 	exec(`INSERT INTO ci_container_deliveries(credential,delivery_key,target,image,operation)
  VALUES ('build','delivery','test-target','nginx:ci',?)`, ci)
 	exec(`INSERT INTO container_webhooks(id,token_hash,actor,agent,generation,name,repository,project,target,registry_id)
- VALUES ('hook',zeroblob(32),'operator','@local',1,'web','nginx','app','test-target','')`)
+ VALUES ('hook',zeroblob(32),'operator','local',1,'web','nginx','app','test-target','')`)
 	exec(`INSERT INTO container_webhook_deliveries(webhook,delivery_key,image,operation) VALUES ('hook','delivery','nginx:hook',?)`, webhook)
 	must(s.CompleteNodeOperation(ctx, LocalExecutorID, 1, manual, nodeops.Succeeded, "",
 		&nodeops.Result{Container: &nodeops.Container{Name: "web", Image: "nginx:manual"}}, now))

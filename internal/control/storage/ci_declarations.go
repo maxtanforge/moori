@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
@@ -30,6 +31,7 @@ type CIPreviousBinding struct {
 	InstanceID string `json:"instance_id"`
 }
 type CIDeclaration struct {
+	nodeops.ContainerReleaseConfig
 	Repositories     []string               `json:"repositories,omitempty"`
 	RebindFrom       *CIPreviousBinding     `json:"rebind_from,omitempty"`
 	Project          string                 `json:"project"`
@@ -100,10 +102,13 @@ func (d CIDeclaration) validate() error {
 	}
 	switch d.Kind {
 	case "compose":
-		if d.Compose == "" || d.Image != "" || d.Runtime != nil || d.AdoptContainerID != "" {
+		if d.Compose == "" || d.Image != "" || d.Runtime != nil || d.AdoptContainerID != "" || !d.ContainerReleaseConfig.Empty() {
 			return ErrInvalid
 		}
 	case "container":
+		if !d.ContainerReleaseConfig.Empty() && d.ContainerReleaseConfig.Validate() != nil {
+			return ErrInvalid
+		}
 		if len(d.Repositories) > 0 || d.Compose != "" || len(d.Images) > 0 || d.AdoptContainerID != "" && !fullContainerID.MatchString(d.AdoptContainerID) {
 			return ErrInvalid
 		}
@@ -349,7 +354,10 @@ func (s *Store) submitDeclaredContainer(ctx context.Context, tx *sql.Tx, actor, 
 		if err := json.Unmarshal([]byte(baseline), &req.CIRuntime); err != nil {
 			return "", err
 		}
-		if len(req.CIRuntime) > 0 {
+		for field := range d.ContainerReleaseConfig.Fields() {
+			delete(req.CIRuntime, field)
+		}
+		if len(req.CIRuntime) > 0 || !d.ContainerReleaseConfig.Empty() {
 			req.CIVolumeOwner = b.InstanceID
 		}
 	} else {
@@ -363,7 +371,7 @@ func (s *Store) submitDeclaredContainer(ctx context.Context, tx *sql.Tx, actor, 
 	if err := tx.QueryRowContext(ctx, "SELECT expires_ms FROM service_credentials WHERE id=?", actor).Scan(&expires); err != nil {
 		return "", err
 	}
-	op, err := s.queueNodeOperationUntil(ctx, tx, "ci:"+actor, b.Node, b.Generation, req, time.Now(), time.UnixMilli(expires))
+	op, err := s.queueNodeOperationUntil(ctx, tx, "ci:"+actor, b.Node, b.Generation, req, time.Now(), time.UnixMilli(expires), &d.ContainerReleaseConfig)
 	if err != nil {
 		return "", err
 	}
@@ -384,12 +392,16 @@ func recordCIDeclaredContainer(ctx context.Context, tx *sql.Tx, id string, resul
 	if result == nil || result.Container == nil || !fullContainerID.MatchString(result.Container.FullID) || strings.TrimPrefix(result.Container.Name, "/") != name {
 		return ErrInvalid
 	}
-	var req nodeops.Request
+	var req storedNodeOperation
 	if err = json.Unmarshal(raw, &req); err != nil {
 		return err
 	}
-	if req.Action == nodeops.ContainerCreate {
-		keys := req.Edit.DeclaredRuntimeFields()
+	if req.Action == nodeops.ContainerCreate || len(req.ConfigFields) > 0 {
+		keys := req.ConfigFields
+		if req.Action == nodeops.ContainerCreate {
+			keys = req.Edit.DeclaredRuntimeFields()
+			maps.Copy(keys, req.ConfigFields)
+		}
 		if len(keys) != len(result.CIRuntime) {
 			return ErrInvalid
 		}
@@ -398,7 +410,15 @@ func recordCIDeclaredContainer(ctx context.Context, tx *sql.Tx, id string, resul
 				return ErrInvalid
 			}
 		}
-		data, _ := json.Marshal(result.CIRuntime)
+		baseline := result.CIRuntime
+		if req.Action == nodeops.ContainerRelease {
+			baseline = req.CIRuntime
+			if baseline == nil {
+				baseline = map[string]string{}
+			}
+			maps.Copy(baseline, result.CIRuntime)
+		}
+		data, _ := json.Marshal(baseline)
 		if _, err = tx.ExecContext(ctx, "UPDATE ci_declarations SET runtime_state=? WHERE target=? AND last_operation=?", string(data), target, id); err != nil {
 			return err
 		}

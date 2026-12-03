@@ -163,7 +163,7 @@ try {
     assert.deepEqual(await evaluate(`(async () => {
       const path = '/api/v1/container-webhooks';
       const created = await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({node:'@local',generation:1,container:'web',repository:'docker.io/library/nginx'})});
+        body:JSON.stringify({node:'local',generation:1,container:'web',repository:'docker.io/library/nginx'})});
       const {id} = await created.json();
       const revoked = await fetch(path + '/' + encodeURIComponent(id),{method:'DELETE'});
       return [created.status,revoked.status];
@@ -171,7 +171,7 @@ try {
     const bindingUpdate = await evaluate(`(async () => {
       const {request} = await import('/api.js');
       const targets = '/api/v1/ci/targets';
-      const before = await request(targets,{project:'app',target:'prod',node:'@local',generation:1,
+      const before = await request(targets,{project:'app',target:'prod',node:'local',generation:1,
         container:'frontend',repository:'docker.io/library/nginx'});
       const saved = await request(targets + '/prod',{before,next:{...before,container:'frontend-next'}},undefined,undefined,'PUT');
       const list = await request(targets);
@@ -181,7 +181,7 @@ try {
     const tokenEdits = await evaluate(`(async () => {
       const {request} = await import('/api.js');
       const tokens = '/api/v1/ci/tokens';
-      const env = await request('/api/v1/ci/targets',{project:'app',target:'compose',kind:'compose',node:'@local',generation:1});
+      const env = await request('/api/v1/ci/targets',{project:'app',target:'compose',kind:'compose',node:'local',generation:1});
       const grant = {instance_id:env.instance_id,project:env.project,target:env.target};
       const issued = await request(tokens,{id:'release-ci',ttl_hours:24});
       const tokenPath = tokens + '/' + issued.id;
@@ -264,7 +264,7 @@ try {
     assert.deepEqual(upgradeAccess,['查看升级方式','/node/edge/upgrade-preview/3/'+'7'.repeat(64),0,3]);
     await evaluate(`(async()=>{
       const {request} = await import('/api.js');
-      await request('/api/v1/ci/tokens',{id:'node-grant-only',ttl_hours:1,node_grants:[{node:'@local',generation:1}]});
+      await request('/api/v1/ci/tokens',{id:'node-grant-only',ttl_hours:1,node_grants:[{node:'local',generation:1}]});
       const {goToConsoleView} = await import('/app.js');
       goToConsoleView('settings/ci/apps/app/environments/compose');
     })()`);
@@ -345,10 +345,10 @@ try {
     assert.equal(await evaluate(`document.getElementById('project').getClientRects().length`), 0);
     assert.equal(await evaluate(`document.getElementById('console-sidebar').getBoundingClientRect().right <= document.getElementById('main').getBoundingClientRect().left`), true);
     assert.equal(await evaluate("document.querySelector('#console-nav a[href=\"/monitoring\"]')"), null);
-    await evaluate("history.pushState(null, '', '/node/%40local/monitor'); dispatchEvent(new PopStateEvent('popstate'))");
+    await evaluate("history.pushState(null, '', '/node/local/monitor'); dispatchEvent(new PopStateEvent('popstate'))");
     await until("document.querySelector('#monitor-charts canvas') && document.getElementById('monitor-charts').textContent.includes('24')");
     await evaluate('location.reload()');
-    await until("location.pathname === '/node/%40local/monitor' && document.querySelector('#console-nav [data-view=environments][aria-current=page]') && document.querySelector('#monitor-charts canvas')");
+    await until("location.pathname === '/node/local/monitor' && document.querySelector('#console-nav [data-view=environments][aria-current=page]') && document.querySelector('#monitor-charts canvas')");
     await evaluate('history.back()');
     await until("location.pathname === '/environments' && document.getElementById('monitoring').hidden");
     await send('Emulation.setDeviceMetricsOverride', {width:390,height:844,deviceScaleFactor:1,mobile:true}, sessionId);
@@ -362,10 +362,10 @@ try {
     assert.equal(await evaluate(`document.documentElement.scrollWidth <= window.innerWidth`), true);
     await send('Emulation.setDeviceMetricsOverride', {width:1440,height:900,deviceScaleFactor:1,mobile:false}, sessionId);
 
-    await until("document.querySelector('#node-directory a[href*=\"%40local\"]')");
+    await until("document.querySelector('#node-directory a[href*=\"local\"]')");
     assert.equal(await evaluate("document.getElementById('workspace-username')?.textContent"), 'admin');
     assert.equal(await evaluate("document.getElementById('project-deployments-nav').hidden"),true);
-    assert.equal(await evaluate("document.querySelector('#node-list .environment-row a')?.textContent"), '本机 Docker');
+    assert.equal(await evaluate("document.querySelector('#node-list .environment-row a')?.textContent"), 'local');
     assert.equal(await evaluate("document.getElementById('directory-start').hidden"),true);
     assert.equal(await evaluate("document.querySelector('.environment-row').querySelectorAll('a').length"),1);
     assert.ok(await evaluate(`(() => {
@@ -432,15 +432,15 @@ try {
     assert.deepEqual(await evaluate("['reload-node-directory','reload-resources'].map(id => { const b = document.getElementById(id); return [b.getAttribute('aria-label'), b.title, b.querySelector('svg')?.getAttribute('aria-hidden')]; })"), [
       ['刷新节点列表','刷新节点列表','true'], ['刷新快照','刷新快照','true']
     ]);
-    await evaluate("document.querySelector('#node-directory a[href*=\"%40local\"]').click()");
+    await evaluate("document.querySelector('#node-directory a[href*=\"local\"]').click()");
     await until("document.getElementById('node-meta').textContent.includes('主机名 local-machine')");
     assert.equal(await evaluate("document.getElementById('sidebar-agent-version').hidden"),true);
-    await evaluate("document.querySelector('#resource-view a[href=\"/node/%40local/monitor\"]').click()");
+    await evaluate("document.querySelector('#resource-view a[href=\"/node/local/monitor\"]').click()");
     await until("!document.getElementById('monitoring').hidden && document.querySelector('#monitor-charts canvas')");
     assert.match(await evaluate("document.getElementById('monitor-last-sample').textContent"), /最近采样：.+/);
     await screenshot('node-monitoring');
     await evaluate("document.getElementById('monitor-back').click()");
-    await until("location.pathname === '/node/%40local/overview' && document.getElementById('monitoring').hidden");
+    await until("location.pathname === '/node/local/overview' && document.getElementById('monitoring').hidden");
     await until("document.querySelector('.node-snapshot-summary progress')");
     await until('!pendingNodeRead');
     assert.deepEqual(await evaluate(`(async () => {
@@ -460,29 +460,20 @@ try {
     assert.ok(await evaluate("!document.getElementById('overview-protocol').hidden && document.querySelector('#overview-protocol > #node-capabilities') && !document.querySelector('#node-context #node-capabilities')"),'protocol details belong to the overview');
     await screenshot('node-overview');
     await checkOpenSelect('#resource-node','select-sidebar-node');
-    assert.equal(await evaluate("document.getElementById('node-heading').textContent"), '本机 Docker');
+    assert.equal(await evaluate("document.getElementById('node-heading').textContent"), 'local');
     assert.ok(await evaluate("document.getElementById('console-sidebar').contains(document.getElementById('resource-node'))"));
-    await evaluate("document.getElementById('edit-node-display-name').click()");
-    await evaluate(`var nameForm=document.getElementById('node-display-name-form'); nameForm.elements.display_name.value='机房主控'; nameForm.requestSubmit()`);
-    await until("document.getElementById('workspace-node').textContent === '机房主控'");
-    assert.equal(await evaluate("document.getElementById('node-heading').textContent"), '机房主控');
-    assert.equal(await evaluate("document.getElementById('resource-node').selectedOptions[0].textContent"), '机房主控');
-    assert.match(await evaluate("document.getElementById('node-meta').textContent"), /local-machine/);
+    assert.equal(await evaluate("document.getElementById('edit-node-display-name').hidden"),true,'the built-in node has a fixed name');
     await evaluate("location.reload()");
-    await until("document.getElementById('node-heading')?.textContent === '机房主控' && document.querySelector('#resource-view progress')");
-    await evaluate("document.getElementById('edit-node-display-name').click()");
-    await evaluate("var nameForm=document.getElementById('node-display-name-form'); nameForm.elements.display_name.value='test-worker'; nameForm.requestSubmit()");
-    await until("document.getElementById('resource-node').selectedOptions[0].textContent === 'test-worker · 本机'");
+    await until("document.getElementById('node-heading')?.textContent === 'local' && document.querySelector('#resource-view progress')");
+    assert.equal(await evaluate("document.getElementById('resource-node').selectedOptions[0].textContent"),'local');
     assert.ok(await evaluate("Array.from(document.getElementById('resource-node').options).some(option => option.value === 'test-worker' && option.textContent === 'test-worker')"));
-    await evaluate("document.getElementById('edit-node-display-name').click()");
-    await evaluate(`var nameForm=document.getElementById('node-display-name-form'); nameForm.elements.display_name.value=''; nameForm.requestSubmit()`);
-    await until("document.getElementById('workspace-node').textContent === '本机 Docker'");
+    assert.match(await evaluate("document.getElementById('node-meta').textContent"), /local-machine/);
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#resource-view progress')).map(meter => meter.value)"), [24,75]);
-    assert.equal(await evaluate("document.querySelector('.inventory-tile').getAttribute('href')"), '/node/%40local/containers');
+    assert.equal(await evaluate("document.querySelector('.inventory-tile').getAttribute('href')"), '/node/local/containers');
     assert.ok(await evaluate("document.querySelector('.inventory-tile').getBoundingClientRect().height <= 82"), 'compact resource cards');
     await evaluate(`
       (() => {
-        const node = nodeById('@local');
+        const node = nodeById('local');
         const saved = nodeSnapshot;
         const target = 'a'.repeat(64);
         const snapshot = (time,state) => ({generation:node.generation,updated_at:time,overview:{
@@ -529,7 +520,7 @@ try {
       window.deploymentHistoryFetch = window.fetch;
       window.deploymentHistoryCalls = [];
       window.fetch = (path,options) => {
-        if (!path.startsWith('/api/v1/nodes/%40local/container-deployment-runs/edge-proxy?')) return deploymentHistoryFetch(path,options);
+        if (!path.startsWith('/api/v1/nodes/local/container-deployment-runs/edge-proxy?')) return deploymentHistoryFetch(path,options);
         const query = new URL(path,location.origin).searchParams;
         deploymentHistoryCalls.push(Object.fromEntries(query));
         if (window.removedRun && query.has('after')) return Promise.resolve(Response.json({items:[],total_pages:1}));
@@ -622,7 +613,7 @@ try {
       window.batchFetch = window.fetch;
       window.batchRequests = [];
       window.fetch = (path,options) => {
-        const endpoint = '/api/v1/nodes/%40local/operations';
+        const endpoint = '/api/v1/nodes/local/operations';
         if (path === endpoint && options?.method === 'POST') {
           const command = JSON.parse(options.body);
           batchRequests.push(command);
@@ -696,7 +687,7 @@ try {
       window.removalCalls = [];
       window.removalFetch = window.fetch;
       window.fetch = (path,options) => {
-        if (path === '/api/v1/nodes/%40local/operations' && options?.method === 'POST') {
+        if (path === '/api/v1/nodes/local/operations' && options?.method === 'POST') {
           const body = JSON.parse(options.body);
           if (['container.remove','compose.remove'].includes(body.action)) {
             removalCalls.push(body);
@@ -706,7 +697,7 @@ try {
         return removalFetch(path,options);
       };
       var stopped = {full_id:'d'.repeat(64),name:'stopped-test',state:'exited',mounts:[{type:'volume',name:'test-data'},{type:'bind',source:'/srv/host-data'}]};
-      containerRemoveButton(nodeById('@local'),stopped).click();
+      containerRemoveButton(nodeById('local'),stopped).click();
     `);
     assert.equal(await evaluate("document.querySelector('#management-content input[name=remove_volumes]').checked"),false);
     assert.ok(await evaluate(`(() => {
@@ -739,7 +730,7 @@ try {
     assert.deepEqual(await evaluate('removalCalls[0]'),{action:'container.remove',target:'d'.repeat(64),remove_volumes:false,generation:1});
     await evaluate(`
       document.getElementById('management-dialog').close();
-      composeRemoveButton(nodeById('@local'),'cleanup-stack',[{compose_project:'cleanup-stack',mounts:[{type:'volume',name:'test-data'}]}]).click();
+      composeRemoveButton(nodeById('local'),'cleanup-stack',[{compose_project:'cleanup-stack',mounts:[{type:'volume',name:'test-data'}]}]).click();
     `);
     assert.equal(await evaluate("document.querySelector('#management-content input[name=remove_volumes]').checked"),false);
     assert.equal(await evaluate('removalCalls.length'),1,'Compose removal requires confirmation');
@@ -750,7 +741,7 @@ try {
     `);
     await until("document.getElementById('management-status').textContent.includes('操作成功')");
     assert.deepEqual(await evaluate('removalCalls[1]'),{action:'compose.remove',target:'cleanup-stack',remove_volumes:true,generation:1});
-    assert.equal(await evaluate("document.querySelector('#management-content a[href=\"/node/%40local/networks\"]')?.textContent"), '前往网络列表');
+    assert.equal(await evaluate("document.querySelector('#management-content a[href=\"/node/local/networks\"]')?.textContent"), '前往网络列表');
     await evaluate("document.getElementById('management-dialog').close();window.fetch=removalFetch");
     // The viewport checks use synthetic port bindings across multiple renders.
     // Let any in-flight inventory read finish before isolating this snapshot.
@@ -882,7 +873,7 @@ try {
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
     await evaluate("document.getElementById('sidebar-toggle').click()");
     await evaluate("document.getElementById('workspace-node').click()");
-    await until("location.pathname === '/node/%40local/overview' && document.querySelector('.inventory-tile')");
+    await until("location.pathname === '/node/local/overview' && document.querySelector('.inventory-tile')");
     await evaluate("document.querySelector('.inventory-tile').click()");
     await until("document.querySelector('#resource-view table')");
     await send('Emulation.setDeviceMetricsOverride', {width:1440,height:900,deviceScaleFactor:1,mobile:false}, sessionId);
@@ -897,9 +888,9 @@ try {
     await evaluate("document.querySelector('#resource-view tbody tr a[href$=\"/monitor\"]').click()");
     await until("!document.getElementById('monitoring').hidden && document.getElementById('monitor-title').textContent === '容器监控'");
     assert.equal(await evaluate("document.querySelector('#node-resource-nav [aria-current=page]').dataset.category"), 'containers');
-    assert.equal(await evaluate("document.getElementById('monitor-back').pathname"),'/node/%40local/containers');
+    assert.equal(await evaluate("document.getElementById('monitor-back').pathname"),'/node/local/containers');
     await evaluate("document.getElementById('monitor-back').click()");
-    await until("location.pathname === '/node/%40local/containers' && document.querySelector('.container-list')");
+    await until("location.pathname === '/node/local/containers' && document.querySelector('.container-list')");
     await evaluate("document.querySelector('#resource-view .container-name').click()");
     await until("document.getElementById('container-heading')?.textContent === 'test-web'");
     assert.equal(await evaluate("document.querySelector('.container-action-panel h3')?.textContent"), '容器操作');
@@ -946,7 +937,7 @@ try {
     assert.equal(await evaluate('location.pathname'),containerHash);
     assert.equal(await evaluate('terminalCloseCount'),1);
     await evaluate("document.querySelector('.container-work-heading .resource-back').click()");
-    await until("location.pathname === '/node/%40local/containers' && document.querySelector('.container-list')");
+    await until("location.pathname === '/node/local/containers' && document.querySelector('.container-list')");
     assert.equal(await evaluate("document.getElementById('container-search').value"),'test-web');
     assert.equal(await evaluate("document.activeElement.dataset.resourceFocus"),'a'.repeat(64) + ':details');
     await evaluate("document.activeElement.click()");
@@ -958,7 +949,7 @@ try {
       window.holdDetailConfiguration = true;
       window.containerDetailFetch = window.fetch;
       window.fetch = (path, options) => {
-        if (path === '/api/v1/nodes/%40local/operations' && options?.method === 'POST' &&
+        if (path === '/api/v1/nodes/local/operations' && options?.method === 'POST' &&
             JSON.parse(options.body).action === 'container.edit-config') {
           detailConfigurationReads++;
           if (holdDetailConfiguration) {
@@ -1020,7 +1011,7 @@ try {
     await evaluate("window.fetch = containerDetailFetch");
     await evaluate(`
       window.fetch = (path, options) => {
-        if (path === '/api/v1/nodes/%40local/operations' && options?.method === 'POST' &&
+        if (path === '/api/v1/nodes/local/operations' && options?.method === 'POST' &&
             JSON.parse(options.body).action === 'container.restart') {
           return Promise.resolve(Response.json({id:'c'.repeat(32),action:'container.restart',state:'failed',error:'Docker container no longer exists on this node'}));
         }
@@ -1030,12 +1021,12 @@ try {
       [...document.querySelectorAll('#management-content button')].find(button => button.textContent === '确认重启').click();
     `);
     await until("document.getElementById('management-status').textContent.includes('容器 ID 已不在目标节点')");
-    assert.ok(await evaluate("[...document.querySelectorAll('#management-content a')].some(link=>link.pathname === '/node/%40local/containers')"));
-    assert.ok(await evaluate("[...document.querySelectorAll('#management-content a')].some(link=>link.pathname === '/node/%40local/operations/' + 'c'.repeat(32))"));
+    assert.ok(await evaluate("[...document.querySelectorAll('#management-content a')].some(link=>link.pathname === '/node/local/containers')"));
+    assert.ok(await evaluate("[...document.querySelectorAll('#management-content a')].some(link=>link.pathname === '/node/local/operations/' + 'c'.repeat(32))"));
     await evaluate("document.getElementById('management-dialog').close(); window.fetch = containerDetailFetch");
     await evaluate(`
       window.fetch = (path, options) => {
-        if (path === '/api/v1/nodes/%40local/operations' && options?.method === 'POST' &&
+        if (path === '/api/v1/nodes/local/operations' && options?.method === 'POST' &&
             JSON.parse(options.body).action === 'container.restart') return Promise.reject(new TypeError('connection lost'));
         return containerDetailFetch(path,options);
       };
@@ -1043,11 +1034,11 @@ try {
       [...document.querySelectorAll('#management-content button')].find(button => button.textContent === '确认重启').click();
     `);
     await until("document.getElementById('management-status').textContent.includes('未收到提交确认')");
-    assert.equal(await evaluate("document.querySelector('#management-content a').pathname"), '/node/%40local/operations');
+    assert.equal(await evaluate("document.querySelector('#management-content a').pathname"), '/node/local/operations');
     await evaluate("document.getElementById('management-dialog').close(); window.fetch = containerDetailFetch");
     await evaluate(`
       window.fetch = (path,options) => {
-        if (path === '/api/v1/nodes/%40local/operations' && options?.method === 'POST') {
+        if (path === '/api/v1/nodes/local/operations' && options?.method === 'POST') {
           const {action,target} = JSON.parse(options.body);
           if (['container.start','container.stop'].includes(action)) {
             const state = action === 'container.start' ? 'running' : 'exited';
@@ -1065,11 +1056,11 @@ try {
     assert.equal(await evaluate("document.getElementById('management-dialog').open"),false);
     assert.equal(await evaluate("document.querySelector('#resource-action-feedback:not([hidden])')?.textContent"),'容器停止操作已完成。');
     await evaluate("document.querySelector('.container-work-heading .resource-back').click()");
-    await until("location.pathname === '/node/%40local/containers' && [...document.querySelectorAll('#resource-view tbody tr')].some(row => row.textContent.includes('test-web') && row.textContent.includes('已停止'))");
+    await until("location.pathname === '/node/local/containers' && [...document.querySelectorAll('#resource-view tbody tr')].some(row => row.textContent.includes('test-web') && row.textContent.includes('已停止'))");
     await evaluate("document.querySelector('.container-list button[aria-label=\"启动 test-web\"]').click()");
     await until("document.getElementById('container-inline-status').textContent.includes('test-web · 已启动')");
     assert.equal(await evaluate("document.getElementById('management-dialog').open"),false);
-    await until("location.pathname === '/node/%40local/containers' && [...document.querySelectorAll('#resource-view tbody tr')].some(row => row.textContent.includes('test-web') && row.textContent.includes('运行中'))");
+    await until("location.pathname === '/node/local/containers' && [...document.querySelectorAll('#resource-view tbody tr')].some(row => row.textContent.includes('test-web') && row.textContent.includes('运行中'))");
     await evaluate("window.fetch = containerDetailFetch; history.pushState(null, '', " + JSON.stringify(containerHash) + "); dispatchEvent(new PopStateEvent('popstate'))");
     await until("document.getElementById('container-heading')?.textContent === 'test-web'");
     await evaluate("document.getElementById('container-tab-specs').click(); document.querySelector('.container-work-heading a[href$=\"/monitor\"]').click()");
@@ -1109,7 +1100,7 @@ try {
       window.volumeCreateFetch = window.fetch;
       window.volumePending = new Map();
       window.fetch = (path,options) => {
-        const endpoint = '/api/v1/nodes/%40local/operations';
+        const endpoint = '/api/v1/nodes/local/operations';
         if (path === endpoint && options?.method === 'POST') {
           const command = JSON.parse(options.body);
           if (command.action === 'volume.create') {
@@ -1197,7 +1188,7 @@ try {
       const repository = 'registry.example:5000/maxtan/spic-nav';
       const id = 'sha256:' + '4'.repeat(64);
       const untagged = {full_id:id, id:'sha256:44444', version:'0.1.3', tags:[], digests:[repository+'@sha256:'+'5'.repeat(64)]};
-      const table = buildResourceList('@local','images',{available:true, images:[untagged]});
+      const table = buildResourceList('local','images',{available:true, images:[untagged]});
       const link = table.querySelector('a[data-list-key]');
       return [link.textContent,link.dataset.listKey,link.title];
     })()`);
@@ -1217,9 +1208,9 @@ try {
       const wallClock = Date.now;
       let pullPolls = 0, postPullReads = 0, untagFinished = false, untagRefreshReads = 0;
       const untagObserved = new Date(Date.parse(imageRefreshAt)+61000).toISOString();
-      const operations = '/api/v1/nodes/%40local/operations';
+      const operations = '/api/v1/nodes/local/operations';
       window.fetch = (path,options) => {
-        if (path === '/api/v1/nodes/%40local/resources') return imageFetch(path,{...options,headers:{}}).then(async response => {
+        if (path === '/api/v1/nodes/local/resources') return imageFetch(path,{...options,headers:{}}).then(async response => {
           const snapshot = await response.json();
           const before = !imageCalls.some(item=>item.action==='image.delete') || ++imageRefreshReads === 1;
           if (before) {
@@ -1283,7 +1274,7 @@ try {
     await evaluate('loadNodeResources(true)');
     await until("document.getElementById('resource-view').textContent.includes('unused:v1')");
     await evaluate(`
-      window.deleteTestList = buildResourceList('@local','images',{available:true,images:[
+      window.deleteTestList = buildResourceList('local','images',{available:true,images:[
         {full_id:'sha256:'+'a'.repeat(64),id:'used',tags:['used:v1'],container_count:2},
         {full_id:'sha256:'+'b'.repeat(64),id:'unused',tags:['unused:v1'],container_count:0},
         {full_id:'sha256:'+'c'.repeat(64),id:'unknown',tags:['unknown:v1']}
@@ -1397,7 +1388,7 @@ try {
       document.querySelector('#management-content button.primary').click();
     `);
     await until("window.imageDownloadPath && document.getElementById('management-content').textContent.includes('操作成功')");
-    assert.equal(await evaluate('imageDownloadPath'),'/api/v1/nodes/%40local/image-transfers/image.export');
+    assert.equal(await evaluate('imageDownloadPath'),'/api/v1/nodes/local/image-transfers/image.export');
     await evaluate(`
       HTMLAnchorElement.prototype.click = nativeImageDownload;
       document.getElementById('management-dialog').close();
@@ -1440,7 +1431,7 @@ try {
     `);
     await until("document.getElementById('management-content').textContent.includes('操作成功')");
     assert.equal(await evaluate('imageUploadFile'),true);
-    assert.deepEqual(await evaluate('imageUploadPath'),['POST','/api/v1/nodes/%40local/image-transfers/image.import']);
+    assert.deepEqual(await evaluate('imageUploadPath'),['POST','/api/v1/nodes/local/image-transfers/image.import']);
     assert.deepEqual(await evaluate('imageUploadHeader'),['Content-Type','application/x-tar']);
     assert.equal(await evaluate("imageCalls.filter(item=>item.action==='image.import').length"),1);
     assert.equal(await evaluate("document.querySelector('.image-transfer-progress progress').value"),100);
@@ -1451,7 +1442,7 @@ try {
       submitImageArchive();
     `);
     await until("imageUploadPath");
-    await evaluate("history.pushState(null, '', '/node/%40local/overview'); dispatchEvent(new PopStateEvent('popstate'))");
+    await evaluate("history.pushState(null, '', '/node/local/overview'); dispatchEvent(new PopStateEvent('popstate'))");
     await until("imageUploadAborted && !document.getElementById('management-dialog').open");
     await evaluate("window.XMLHttpRequest = nativeImageXHR; window.fetch = imageFetch");
     await evaluate("history.pushState(null, '', " + JSON.stringify(containerHash) + "); dispatchEvent(new PopStateEvent('popstate'))");
@@ -1478,14 +1469,14 @@ try {
       };
       [...document.querySelectorAll('#management-content button')].find(b=>b.textContent==='确认删除项目').click();
     `);
-    await until("location.pathname === '/node/%40local/compose' && !document.getElementById('management-dialog').open");
+    await until("location.pathname === '/node/local/compose' && !document.getElementById('management-dialog').open");
     assert.deepEqual(await evaluate('projectRemoval'),{action:'compose.remove',target:'test-stack',remove_volumes:false,generation:1});
     const projectRow = "document.querySelector('#resource-view a[href$=test-stack]')";
     assert.equal(await evaluate(projectRow),null,'confirmed removal immediately hides the project');
     assert.equal(await evaluate("document.getElementById('create-compose').hidden"),false);
     await evaluate("document.getElementById('create-compose').click()");
     await until("document.querySelector('#maintenance-page form textarea[name=compose]')");
-    assert.equal(await evaluate("document.getElementById('maintenance-back').pathname"),'/node/%40local/compose');
+    assert.equal(await evaluate("document.getElementById('maintenance-back').pathname"),'/node/local/compose');
     const yamlDraft = '# keep comment\nservices:\n  web:\n    image: nginx:alpine\n';
     await evaluate(`
       window.createCalls = [];
@@ -1516,7 +1507,7 @@ try {
     assert.deepEqual(await evaluate('createCalls[1]'),{action:'compose.source-create',target:'new',
       compose_source:{path:'compose.yaml',revision:'',content:yamlDraft},generation:1});
     await evaluate("window.fetch = beforeProjectRemove; document.getElementById('maintenance-back').click()");
-    await until("location.pathname === '/node/%40local/compose'");
+    await until("location.pathname === '/node/local/compose'");
     await evaluate("loadNodeResources(true)");
     assert.equal(await evaluate(projectRow),null,'an older container inventory must not restore the project');
     assert.match(await evaluate("document.querySelector('#resource-view a[href$=\"/compose/new\"]')?.closest('tr').textContent"),/new.*web/);
@@ -1662,7 +1653,7 @@ try {
     assert.match(await evaluate("document.querySelector('.adopt-steps').textContent"), /临时端口.*再启动旧项目/);
     assert.equal(await evaluate("document.querySelector('.adopt-steps + .management-actions a[href=\"/console\"]')?.textContent || [...document.querySelectorAll('#maintenance-page a')].find(a=>a.pathname==='/console')?.textContent"), '先创建项目和部署目标');
     await evaluate("window.fetch = composeSourceFetch");
-    await evaluate("history.pushState(null, '', '/node/%40local/containers'); dispatchEvent(new PopStateEvent('popstate'))");
+    await evaluate("history.pushState(null, '', '/node/local/containers'); dispatchEvent(new PopStateEvent('popstate'))");
     await until("document.querySelector('#create-container')?.getClientRects().length");
     assert.equal(await evaluate(`document.getElementById('container-filters')?.contains(document.getElementById('container-search'))`), true);
     if (await evaluate("CSS.supports('appearance', 'base-select') && CSS.supports('selector(::picker(select))')")) {
@@ -1692,7 +1683,7 @@ try {
           {id:'test-creds',name:'Hub',host:'docker.io',enabled:true,has_credential:true,repository_prefix:'library/test-app'}
         ]}));
 
-        if (path === '/api/v1/nodes/%40local/operations' && options?.method === 'POST') {
+        if (path === '/api/v1/nodes/local/operations' && options?.method === 'POST') {
           const body = JSON.parse(options.body);
           if (body.action === 'container.edit-config') return Promise.resolve(Response.json({
             id:'config',state:'succeeded',result:{edit_config:{environment:{APP_MODE:'old-mode',KEEP:'unchanged',EMPTY:''},labels:{team:'platform'},
@@ -1779,7 +1770,7 @@ try {
     assert.equal(await evaluate('createBody.edit.image'), 'docker.io/alpine:3.20');
     assert.deepEqual(await evaluate('createBody.edit.binds'), ['/srv/new-site:/site:ro']);
     assert.match(await evaluate("document.querySelector('#maintenance-results a').pathname"), /dddd$/);
-    await evaluate(`history.pushState(null, '', '/node/%40local/containers/' + 'c'.repeat(64) + '/edit'); dispatchEvent(new PopStateEvent('popstate'))`);
+    await evaluate(`history.pushState(null, '', '/node/local/containers/' + 'c'.repeat(64) + '/edit'); dispatchEvent(new PopStateEvent('popstate'))`);
     await until("document.querySelector('#maintenance-page form')");
     assert.equal(await evaluate("document.getElementById('maintenance-status').textContent"),'');
     assert.ok(await evaluate("document.querySelector('#maintenance-page select[name=image-source] option[value=\"registry.example.test\"]')"));
@@ -1808,7 +1799,7 @@ try {
     assert.equal(await evaluate("nodeSnapshot.overview.containers.find(item => item.full_id === renameBody.target)?.name"),'edge-gateway');
     await evaluate("document.getElementById('maintenance-back').click()");
     await until("!document.querySelector('.standalone-editor')");
-    await evaluate(`history.pushState(null, '', '/node/%40local/containers/' + 'c'.repeat(64) + '/edit'); dispatchEvent(new PopStateEvent('popstate'))`);
+    await evaluate(`history.pushState(null, '', '/node/local/containers/' + 'c'.repeat(64) + '/edit'); dispatchEvent(new PopStateEvent('popstate'))`);
     await until("document.querySelector('.standalone-editor')");
     await evaluate(`
       var replacementForm = document.querySelector('#maintenance-page form');
@@ -1899,7 +1890,7 @@ try {
     assert.equal(await evaluate("'binds' in replacementBody.edit || 'labels' in replacementBody.edit"), false);
     assert.equal(await evaluate("document.getElementById('management-dialog').open"), false);
     assert.match(await evaluate("document.querySelector('#maintenance-results a').pathname"), /eeee$/);
-    assert.equal(await evaluate("document.getElementById('maintenance-back').pathname"), '/node/%40local/containers');
+    assert.equal(await evaluate("document.getElementById('maintenance-back').pathname"), '/node/local/containers');
     await until('!pendingNodeRead');
     await evaluate(`
       window.managedStack = 'moori-' + 'f'.repeat(32);
@@ -1908,7 +1899,7 @@ try {
       window.fetch = (path, options) => {
         if (path.endsWith('/compose-projects/' + managedStack)) {
           return Promise.resolve(++managedLoads === 1 ? new Response('temporary source error', {status:503}) :
-            Response.json({project:'demo',deployment:'source',node:{agent:'@local',generation:1}}));
+            Response.json({project:'demo',deployment:'source',node:{agent:'local',generation:1}}));
         }
         if (path.endsWith('/compose-apply')) {
           managedApplies++;
@@ -1917,7 +1908,7 @@ try {
         if (path.endsWith('/compose-preview')) {
           window.maintainedBody = JSON.parse(options.body);
           return Promise.resolve(Response.json({
-            compose: maintainedBody.compose, snapshot_digest:'preview', node:{agent:'@local',generation:1}, }));
+            compose: maintainedBody.compose, snapshot_digest:'preview', node:{agent:'local',generation:1}, }));
         }
         if (path.endsWith('/deployments/source')) return Promise.resolve(Response.json({
           id:'source',state:'succeeded',release:'v1',snapshot:{
@@ -1978,7 +1969,7 @@ try {
       var managedFetch = window.fetch;
       window.fetch = async (path, options) => {
         const response = await managedFetch(path,path.endsWith('/resources') ? {...options,headers:{}} : options);
-        if (path !== '/api/v1/nodes/%40local/resources') return response;
+        if (path !== '/api/v1/nodes/local/resources') return response;
         const result = await response.json();
         result.updated_at = new Date(Date.now()+1000).toISOString();
         result.overview.compose_projects.push({name:managedStack,services:['web']});
@@ -1986,7 +1977,7 @@ try {
       };
       window.confirm = () => { window.confirmedManagedLeave = true; return true; };
       try {
-        history.pushState(null, '', '/node/%40local/compose/' + managedStack + '/edit');
+        history.pushState(null, '', '/node/local/compose/' + managedStack + '/edit');
         dispatchEvent(new PopStateEvent('popstate'));
       } finally {
         window.confirm = originalConfirm;
@@ -1999,7 +1990,7 @@ try {
     assert.equal(await evaluate("document.querySelector('#maintenance-results button')?.textContent"), '重试读取配置');
     await evaluate("document.querySelector('#maintenance-results button').click()");
     await until("managedLoads === 2 && document.querySelector('#maintenance-page form')");
-    await evaluate(`window.fetch = maintenanceFetch; history.pushState(null, '', '/node/%40local/containers'); dispatchEvent(new PopStateEvent('popstate'))`);
+    await evaluate(`window.fetch = maintenanceFetch; history.pushState(null, '', '/node/local/containers'); dispatchEvent(new PopStateEvent('popstate'))`);
     await evaluate("document.querySelector('#node-resource-nav a[data-category=containers]').click()");
     await until("document.querySelector('#resource-view tbody tr')");
     assert.equal(await evaluate("document.getElementById('container-search').value"), 'test-web');
@@ -2009,7 +2000,7 @@ try {
       window.snapshotFetch = window.fetch;
       window.resourceReads = 0;
       window.fetch = async (path, options) => {
-        if (path !== '/api/v1/nodes/%40local/resources') return snapshotFetch(path, options);
+        if (path !== '/api/v1/nodes/local/resources') return snapshotFetch(path, options);
         const read = ++resourceReads;
         if (read === 1) await new Promise(resolve => { window.releaseResourceRead = resolve; });
         if (read >= 4) return new Response('node unavailable', {status:503});
@@ -2043,7 +2034,7 @@ try {
     await evaluate(`
       window.fetch = async (path,options) => {
         const response = await snapshotFetch(path,path.endsWith('/resources') ? {...options,headers:{}} : options);
-        if (path !== '/api/v1/nodes/%40local/resources') return response;
+        if (path !== '/api/v1/nodes/local/resources') return response;
         return Response.json({...await response.json(),updated_at:fixedSnapshotTimestamp,contact:'online',management_available:false});
       };
       document.getElementById('reload-resources').click();
@@ -2059,7 +2050,7 @@ try {
       window.liveLogReads = [];
       window.enableLiveLogs = false;
       window.fetch = (path, options) => {
-        const base = '/api/v1/nodes/%40local/operations';
+        const base = '/api/v1/nodes/local/operations';
         if (path.includes('/log-stream?')) {
           if (!enableLiveLogs) return Promise.resolve(new Response('live logs unavailable',{status:503}));
           const call = {path,signal:options.signal};
@@ -2099,7 +2090,7 @@ try {
       window.firstLogLink = logContainerRow.querySelector('a[aria-label="查看日志"]');
       firstLogLink?.click();
     `);
-    const containerPath = '/node/%40local/containers/' + 'a'.repeat(64);
+    const containerPath = '/node/local/containers/' + 'a'.repeat(64);
     assert.equal(await evaluate('firstLogLink?.pathname'), containerPath + '/logs');
     await until(`location.pathname === '${containerPath}/logs' && !document.getElementById('container-logs-page').hidden`);
     assert.equal(await evaluate("document.getElementById('node-context').hidden"),true);
@@ -2107,7 +2098,7 @@ try {
     assert.equal(await evaluate("document.getElementById('node-resources').hidden"), true);
     assert.equal(await evaluate("document.activeElement.id"), 'container-logs-title');
     assert.equal(await evaluate("document.getElementById('container-logs-title').textContent"),'test-web');
-    assert.equal(await evaluate("document.getElementById('container-logs-back').pathname"), '/node/%40local/containers');
+    assert.equal(await evaluate("document.getElementById('container-logs-back').pathname"), '/node/local/containers');
     assert.equal(await evaluate(`document.querySelector('#container-logs-controls select[name=tail]')?.value`), '200');
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('#container-logs-controls select[name=tail] option')].map(option => option.value)`), ['100', '200', '500', '1000']);
     assert.equal(await evaluate(`document.querySelector('#container-logs-controls input[name=auto-refresh]').checked`), true);
@@ -2222,7 +2213,7 @@ try {
     await evaluate(`document.querySelector('#container-logs-controls .log-refresh').click()`);
     await until('logCalls.length === 5 && window.pendingLogRead');
     await evaluate("document.getElementById('container-logs-back').click()");
-    await until("location.pathname === '/node/%40local/containers' && logSignal.aborted");
+    await until("location.pathname === '/node/local/containers' && logSignal.aborted");
     await delay(3300);
     assert.equal(await evaluate('logCalls.length'), 5, 'leaving the log page must stop automatic refresh');
     assert.equal(await evaluate("document.getElementById('container-logs-output').textContent"), '');
@@ -2406,7 +2397,7 @@ try {
     await until("document.querySelector('.registry-discovery code')?.textContent === 'registry.example.test'");
     await evaluate(`window.registryDiscoveryFetch = window.fetch;
       window.fetch = async (path,options) => {
-        if (path === '/api/v1/nodes/%40local/resources') {
+        if (path === '/api/v1/nodes/local/resources') {
           return Response.json({overview:{available:true,images:[{tags:['new.example.test/tools/demo:latest']}]}});
         }
         return registryDiscoveryFetch(path,options);
@@ -2431,7 +2422,7 @@ try {
     await evaluate(`document.querySelector('#settings-list tbody button').click();
       [...document.querySelectorAll('#management-content button')].find(b=>b.textContent==='验证或拉取').click()`);
     assert.equal(await evaluate("!!document.querySelector('#management-content [name=project]')"),false);
-    assert.deepEqual(await evaluate("[...document.querySelector('#management-content [name=agent]').options].map(o=>o.value).filter(id=>['@local','test-worker'].includes(id)).sort()"),['@local','test-worker']);
+    assert.deepEqual(await evaluate("[...document.querySelector('#management-content [name=agent]').options].map(o=>o.value).filter(id=>['local','test-worker'].includes(id)).sort()"),['local','test-worker']);
     await evaluate(`
       window.beforeRegistryProbe = window.fetch;
       window.fetch = (path,options) => {
@@ -2442,12 +2433,12 @@ try {
         return beforeRegistryProbe(path,options);
       };
       var r=document.querySelector('#management-content form');
-      r.elements.agent.value='@local';
+      r.elements.agent.value='local';
       r.elements.image.value='registry.example.test/team/app:v1';
       r.requestSubmit();
     `);
     await until("window.probeCall");
-    assert.deepEqual(await evaluate("probeCall.path"),'/api/v1/nodes/%40local/operations');
+    assert.deepEqual(await evaluate("probeCall.path"),'/api/v1/nodes/local/operations');
     assert.deepEqual(await evaluate("Object.keys(probeCall.body).sort()"),['action','generation','image','registry_id']);
     assert.equal(await evaluate("probeCall.body.action"),'registry.verify');
     await evaluate("window.fetch = beforeRegistryProbe; document.getElementById('management-dialog').close()");
@@ -2478,7 +2469,7 @@ try {
     await evaluate("document.querySelector('#settings-list tbody button').click()");
     await checkFirstColumn('#management-content tbody tr > :first-child');
     await evaluate("[...document.querySelectorAll('#management-content button')].find(b=>b.textContent==='部署此版本').click()");
-    const templateReady = "document.querySelector('#settings-list form [name=target]')?.value==='my-production' && document.getElementById('settings-list').textContent.includes('目标节点：本机 Docker')";
+    const templateReady = "document.querySelector('#settings-list form [name=target]')?.value==='my-production' && document.getElementById('settings-list').textContent.includes('目标节点：local')";
     await until(templateReady);
     assert.equal(await evaluate("location.pathname.endsWith('/versions/1/deploy') && !document.getElementById('management-dialog').open"),true);
     const templateDeployURL = await evaluate('location.pathname');
@@ -2537,10 +2528,10 @@ try {
     await until("document.getElementById('settings-current').textContent === 'Webhook 管理' && !document.getElementById('settings-groups').getClientRects().length");
 
     await send('Emulation.setDeviceMetricsOverride', {width:1440,height:900,deviceScaleFactor:1,mobile:false}, sessionId);
-    await evaluate(`history.pushState(null, '', '/node/%40local/containers/' + 'c'.repeat(64)); dispatchEvent(new PopStateEvent('popstate'))`);
+    await evaluate(`history.pushState(null, '', '/node/local/containers/' + 'c'.repeat(64)); dispatchEvent(new PopStateEvent('popstate'))`);
     await until(`[...document.querySelectorAll('#resource-view button')].some(b=>b.textContent==='配置 Webhook')`);
     await evaluate(`[...document.querySelectorAll('#resource-view button')].find(b=>b.textContent==='配置 Webhook').click()`);
-    const hookEditorReady = "location.pathname === '/settings/webhooks/new' && document.querySelector('#webhook-create-form [name=node]')?.value === '@local'";
+    const hookEditorReady = "location.pathname === '/settings/webhooks/new' && document.querySelector('#webhook-create-form [name=node]')?.value === 'local'";
     await until(hookEditorReady);
     assert.equal(await evaluate("fetch(location.pathname).then(r=>r.ok && r.headers.get('content-type').includes('text/html'))"),true);
     await evaluate("document.getElementById('settings-container-return').click()");
@@ -2553,7 +2544,7 @@ try {
     await until("document.querySelector('#webhook-create-form [name=registry_id] option:nth-child(2)')?.textContent.includes('测试仓库')");
     await evaluate(`w.elements.registry_id.selectedIndex=1; w.requestSubmit();`);
     await until("document.getElementById('webhook-credential')");
-    assert.equal(await evaluate("document.getElementById('settings-container-return').pathname"), '/node/%40local/containers/' + 'c'.repeat(64));
+    assert.equal(await evaluate("document.getElementById('settings-container-return').pathname"), '/node/local/containers/' + 'c'.repeat(64));
     assert.equal(await evaluate('location.pathname'),'/settings/webhooks');
     const hookURL = await evaluate("document.getElementById('webhook-url').value");
     const hookToken = await evaluate("document.getElementById('webhook-token').value");
@@ -2573,7 +2564,7 @@ try {
     await checkFirstColumn('#settings-list tbody tr > :first-child');
     await screenshot('settings-audit');
     assert.equal((await evaluate("document.querySelector('#settings-list tbody').textContent")).includes(hookToken), false);
-    await evaluate(`history.pushState(null, '', '/node/%40local/containers/' + 'c'.repeat(64)); dispatchEvent(new PopStateEvent('popstate'))`);
+    await evaluate(`history.pushState(null, '', '/node/local/containers/' + 'c'.repeat(64)); dispatchEvent(new PopStateEvent('popstate'))`);
     await until("document.querySelector('#configure-container-ci')");
     assert.ok(await evaluate("document.querySelector('#configure-container-ci').getClientRects().length"));
     assert.ok(await evaluate("[...document.querySelectorAll('.container-action-group button')].some(b => b.textContent === '配置 Webhook' && b.getClientRects().length)"));
@@ -2598,12 +2589,12 @@ try {
     await screenshot('standalone-container-actions-mobile');
     await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
     await evaluate("document.querySelector('#configure-container-ci').click()");
-    await until("location.pathname === '/settings/ci/containers/%40local/1/edge-proxy' && document.querySelector('#ci-target-form [name=node]')?.value === '@local'");
+    await until("location.pathname === '/settings/ci/containers/local/1/edge-proxy' && document.querySelector('#ci-target-form [name=node]')?.value === 'local'");
     assert.equal(await evaluate("document.getElementById('settings-container-return').hidden"),false);
     await evaluate("document.getElementById('settings-container-return').click()");
     await until("document.getElementById('container-heading')?.textContent === 'edge-proxy'");
     await evaluate("document.querySelector('#configure-container-ci').click()");
-    await until("document.querySelector('#ci-target-form [name=node]')?.value === '@local'");
+    await until("document.querySelector('#ci-target-form [name=node]')?.value === 'local'");
     assert.equal(await evaluate("document.getElementById('ci-target-form').elements.container.value"),'edge-proxy');
     await until("document.querySelector('#ci-container-options option[value=\"edge-proxy\"]')");
     assert.equal(await evaluate("document.getElementById('ci-target-form').elements.repository.value"),'docker.io');
@@ -2640,13 +2631,13 @@ try {
       }
       return entries;
     })()`);
-    assert.deepEqual(ciFlow.map(x=>[x.submit,x.result,x.state,x.agent]),[[202,204,'succeeded','@local'],[202,204,'succeeded','test-worker']]);
+    assert.deepEqual(ciFlow.map(x=>[x.submit,x.result,x.state,x.agent]),[[202,204,'succeeded','local'],[202,204,'succeeded','test-worker']]);
     assert.notEqual(ciFlow[0].id,ciFlow[1].id);
     await evaluate("[...document.querySelectorAll('#settings-list button')].find(b=>b.textContent==='刷新记录').click()");
     await until(`document.getElementById('ci-runs')?.textContent.includes('${ciFlow[0].id}') && document.getElementById('ci-runs')?.textContent.includes('成功')`);
     await evaluate(`document.querySelector('#settings-tabs a[href="/settings/audit"]').click()`);
     await until("!document.getElementById('ci-token')");
-    await evaluate(`history.pushState(null, '', '/node/%40local/containers/' + 'c'.repeat(64)); dispatchEvent(new PopStateEvent('popstate'))`);
+    await evaluate(`history.pushState(null, '', '/node/local/containers/' + 'c'.repeat(64)); dispatchEvent(new PopStateEvent('popstate'))`);
     await until("document.querySelector('#configure-container-ci')");
     await evaluate("document.querySelector('#configure-container-ci').click()");
     await until("document.getElementById('ci-token-form') && document.getElementById('ci-runs')?.textContent.includes('成功')");
@@ -2712,21 +2703,21 @@ try {
     assert.match(await evaluate("document.getElementById('settings-list').textContent"),/my-production/);
     assert.match(await evaluate("document.getElementById('settings-list').textContent"),/edge-ci/);
     await evaluate("[...document.querySelectorAll('#settings-list button')].find(button=>button.textContent.includes('添加部署环境')).click()");
-    await until("document.querySelector('#ci-target-form [name=node] option[value=\"@local\"]')");
+    await until("document.querySelector('#ci-target-form [name=node] option[value=\"local\"]')");
     assert.equal(await evaluate("document.getElementById('ci-target-form').elements.project.value"),'my-app');
     await evaluate(`
       var composeCI=document.getElementById('ci-target-form');
       composeCI.elements.kind.value='compose';
       composeCI.elements.kind.dispatchEvent(new Event('change'));
       composeCI.elements.target.value='compose-ci';
-      composeCI.elements.node.value='@local';
+      composeCI.elements.node.value='local';
       composeCI.elements.node.dispatchEvent(new Event('change'));
     `);
     assert.equal(await evaluate("composeCI.elements.container.disabled && composeCI.elements.repository.disabled"),true,'Compose onboarding does not ask for a container or single image repository');
     assert.equal(await evaluate("composeCI.elements.generation.getClientRects().length"),0,'node generation is resolved internally');
     await evaluate("composeCI.elements.target.value='edge-ci'; composeCI.requestSubmit()");
     await until("document.querySelector('#settings-list a[href=\"/settings/ci/apps/my-app/environments/edge-ci\"]')?.textContent==='打开已有部署环境'");
-    assert.equal(await evaluate("composeCI.isConnected && composeCI.elements.node.value==='@local'"),true,'a conflict preserves the environment draft');
+    assert.equal(await evaluate("composeCI.isConnected && composeCI.elements.node.value==='local'"),true,'a conflict preserves the environment draft');
     await evaluate("composeCI.elements.target.value='compose-ci'; composeCI.elements.target.dispatchEvent(new Event('input',{bubbles:true})); composeCI.requestSubmit()");
     await until("document.getElementById('ci-token-form')");
     assert.equal(await evaluate("document.getElementById('ci-token-form').elements.allow_publish.checked"),true);
@@ -2786,6 +2777,10 @@ try {
     await until("!document.getElementById('ci-token') && document.querySelector('#settings-list tbody')?.textContent.includes('central-token')");
     await evaluate("[...document.querySelectorAll('#settings-list tbody tr')].find(r=>r.cells[0].textContent==='central-token').querySelector('button:last-child').click(); [...document.querySelectorAll('#ci-revoke-confirmation button')].find(b=>b.textContent==='确认撤销').click()");
     await until("[...document.querySelectorAll('#settings-list tbody tr')].some(r=>r.cells[0].textContent==='central-token' && r.textContent.includes('已撤销'))");
+    await evaluate("[...document.querySelectorAll('#settings-list tbody tr')].find(r=>r.cells[0].textContent==='central-token').querySelector('button').click()");
+    await evaluate("[...document.querySelectorAll('#ci-revoke-confirmation button')].find(b=>b.textContent==='确认删除令牌').click()");
+    await until("!document.querySelector('#ci-revoke-confirmation') && ![...document.querySelectorAll('#settings-list tbody tr')].some(r=>r.cells[0].textContent==='central-token')");
+    assert.equal(await evaluate("[...document.querySelectorAll('#settings-list tbody tr')].some(r=>r.cells[0].textContent==='gitea-edge')"),true);
     await evaluate("document.querySelector('#settings-tabs a[href=\"/settings/ci\"]').click()");
     await until("document.querySelector('#settings-list tbody')?.textContent.includes('second-app')");
     await evaluate("[...document.querySelectorAll('#settings-list tbody tr')].find(r=>r.cells[0].textContent==='second-app').querySelector('button').click()");
@@ -2829,7 +2824,7 @@ try {
       const button = document.querySelector('[data-delete-node=retired-node]');
       return button.querySelector('svg') && !button.textContent.trim() && button.title.includes('retired-node') && button.getAttribute('aria-label') === button.title;
     })()`), 'directory delete icon identifies the node on hover and for assistive technology');
-    assert.equal(await evaluate("document.querySelector('[data-delete-node=\"@local\"]') === null"),true);
+    assert.equal(await evaluate("document.querySelector('[data-delete-node=\"local\"]') === null"),true);
     await evaluate("document.querySelector('[data-delete-node=retired-node]').click()");
     assert.match(await evaluate("document.getElementById('management-content').textContent"),/旧主机.*retired-node.*Token/);
     await evaluate("document.querySelector('#management-content button').click()");
@@ -2882,7 +2877,7 @@ try {
       var externalTemplate = {id:'external-test',name:'External test',versions:[externalVersion]};
       window.fetch = (path, options) => {
         if (path === '/api/v1/compose-templates') return Promise.resolve(Response.json({items:[externalTemplate]}));
-        if (path === '/api/v1/nodes/%40local/resources') {
+        if (path === '/api/v1/nodes/local/resources') {
           const response = () => Response.json({generation:1,overview:{available:true,volumes:[{name:'local-data',driver:'local'}]}});
           if (++localInventoryReads === 1) return new Promise(resolve => {
             finishOldInventory = () => resolve(response());
@@ -2948,9 +2943,9 @@ try {
     await evaluate(`window.fetch = regularFetch; document.querySelector('#settings-list .resource-back').click()`);
     if (process.env.MOORI_SCREENSHOTS) {
       for (const [path, marker, label] of [
-        ['/node/%40local/compose', '#resource-view .resource-section, #resource-view table', 'compose'],
-        ['/node/%40local/networks', '#resource-view .resource-section, #resource-view table', 'networks'],
-        ['/node/%40local/host', '#resource-view .resource-section', 'host'],
+        ['/node/local/compose', '#resource-view .resource-section, #resource-view table', 'compose'],
+        ['/node/local/networks', '#resource-view .resource-section, #resource-view table', 'networks'],
+        ['/node/local/host', '#resource-view .resource-section', 'host'],
         ['/settings/alerts', '#settings-list h2, #settings-list h3', 'settings-alerts'],
       ]) {
         await evaluate(`history.pushState(null, '', ${JSON.stringify(path)}); dispatchEvent(new PopStateEvent('popstate'))`);
@@ -2958,7 +2953,7 @@ try {
         await screenshot(label);
       }
     }
-    await evaluate("history.pushState(null,'','/node/%40local/containers'); dispatchEvent(new PopStateEvent('popstate'))");
+    await evaluate("history.pushState(null,'','/node/local/containers'); dispatchEvent(new PopStateEvent('popstate'))");
     await until("!pendingNodeRead && nodeSnapshot?.overview?.available");
     await evaluate(`
       const authorizedFetch = window.fetch;

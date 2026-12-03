@@ -64,7 +64,7 @@ docker run -d --name "$agent" --network "$network" -e MOORI_AGENT_TOKEN \
   -v "$socket:/var/run/docker.sock" "$agent_image" >/dev/null
 unset MOORI_AGENT_TOKEN
 
-admin register-target -project "$project" -target "$local_target" -agent @local
+admin register-target -project "$project" -target "$local_target" -agent local
 admin register-target -project "$project" -target "$remote_target" -agent smoke-agent
 local_token=$(admin issue-ci-token -id smoke-local -project "$project" -target "$local_target" -ttl 20m)
 remote_token=$(admin issue-ci-token -id smoke-remote -project "$project" -target "$remote_target" -ttl 20m)

@@ -51,6 +51,15 @@ func checkSecretKey(ctx context.Context, q queryRower, key SecretKey) error {
 	return nil
 }
 
+func bindSecretVault(ctx context.Context, tx *sql.Tx, key SecretKey) error {
+	if err := checkSecretKey(ctx, tx, key); err != nil {
+		return err
+	}
+	fingerprint := sha256.Sum256(key[:])
+	_, err := tx.ExecContext(ctx, "INSERT INTO secret_vault VALUES(1,?) ON CONFLICT DO NOTHING", fingerprint[:])
+	return err
+}
+
 func (s *Store) PutSecret(ctx context.Context, key SecretKey, project, target, name, version string, value []byte) error {
 	if project == "" || target == "" || !release.ValidSecretName(name) || !release.ValidSecretVersion(version) ||
 		len(value) == 0 || len(value) > release.MaxSecretValueBytes {
@@ -70,11 +79,7 @@ func (s *Store) PutSecret(ctx context.Context, key SecretKey, project, target, n
 		return err
 	}
 	defer tx.Rollback()
-	if err := checkSecretKey(ctx, tx, key); err != nil {
-		return err
-	}
-	fingerprint := sha256.Sum256(key[:])
-	if _, err := tx.ExecContext(ctx, "INSERT INTO secret_vault VALUES (1,?) ON CONFLICT DO NOTHING", fingerprint[:]); err != nil {
+	if err := bindSecretVault(ctx, tx, key); err != nil {
 		return err
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO target_secrets(project,target,name,version,ciphertext)

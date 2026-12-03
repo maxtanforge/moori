@@ -59,10 +59,7 @@ func (s *Store) ListHumanAgents(ctx context.Context, token, after string) (Agent
 	if _, err := platformActor(ctx, tx, token); err != nil {
 		return page, err
 	}
-	page.LocalDisplayName, err = nodeDisplayName(ctx, tx, LocalExecutorID)
-	if err != nil {
-		return page, err
-	}
+	page.LocalDisplayName = LocalExecutorID
 	const scope = ` FROM agent_credentials c JOIN agent_certificates a ON a.agent=c.agent AND a.generation=c.generation AND a.fingerprint=c.token_hash
  LEFT JOIN node_display_names n ON n.agent=c.agent
  WHERE c.revoked=0 AND c.expires_ms>?`

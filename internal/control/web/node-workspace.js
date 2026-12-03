@@ -58,7 +58,7 @@ export function parseNodeRoute(value) {
   if (type !== 'node' || extra !== undefined) return null;
   try {
     const id = decodeURIComponent(node);
-    if (id !== '@local' && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id)) return null;
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id)) return null;
     if (category === 'upgrades' || category === 'upgrade-preview') return parseUpgradeRoute(id,category,target,mode);
     if (category === 'monitor' && target === undefined) return {id,category:'overview',monitor:true};
     if (!nodeCategories.some(([key]) => key === category)) return null;
@@ -86,7 +86,7 @@ export function parseNodeRoute(value) {
 }
 
 export function workspaceNodeName(id) {
-  return nodeDisplayNames.get(id) || (id === '@local' ? '本机 Docker' : id);
+  return id === 'local' ? 'local' : nodeDisplayNames.get(id) || id;
 }
 
 // An optimistic edit mutates the displayed inventory. Re-read the server
@@ -113,7 +113,7 @@ export function renderNodeHeading() {
   const {id} = nodeRoute;
   const name = workspaceNodeName(id);
   const option = [...element('resource-node').options].find(item => item.value === id);
-  const kind = id === '@local' ? '本机 Docker' : agentVersionLabel(option?.dataset.agentVersion);
+  const kind = id === 'local' ? '本机 Docker' : agentVersionLabel(option?.dataset.agentVersion);
   element('workspace-node').textContent = name;
   if (nodeRoute.monitor) updateMonitorIdentity(id,snapshotNode === id ? nodeSnapshot?.overview : undefined);
   element('node-heading').textContent = name;
@@ -122,14 +122,14 @@ export function renderNodeHeading() {
 }
 
 function nodeContact(id) {
-  if (id === '@local' && !localExecution) return 'disabled';
+  if (id === 'local' && !localExecution) return 'disabled';
   return directoryHealth.get(id)?.contact;
 }
 
 const nodeContactLabels = {online:'在线',offline:'离线',never_seen:'尚未连接',disabled:'不可用'};
 
 export function nodeManagementIssue(id,snapshot = snapshotNode === id ? nodeSnapshot : undefined) {
-  const local = id === '@local';
+  const local = id === 'local';
   if (local && !localExecution) return {
     title:'本机 Docker 不可用', reason:snapshot?.message || element('local-status').textContent,
     next:'本机 Docker 在主服务启动时检测。修正配置并重启后，回到此处确认；修改挂载或运行用户后需重新创建主服务容器。远程节点可单独接入。'
@@ -179,8 +179,8 @@ export function renderNodeRecovery(id,snapshot) {
   if (lastContact) panel.append(workspaceText('p','上次连接：' + dateTime(lastContact),'work-note'));
   if (snapshot?.overview?.available) panel.append(workspaceText('p','下方资源来自最近一次采集，目前仅供查看。','work-note'));
   panel.append(workspaceText('p',issue.next,'work-note'));
-  if (id === '@local' || snapshot?.contact === 'disabled' || snapshot?.contact === 'never_seen') {
-    panel.append(workspaceLink('environments',id === '@local' ? '查看环境目录，接入远程节点' : '返回环境目录','workspace-link'));
+  if (id === 'local' || snapshot?.contact === 'disabled' || snapshot?.contact === 'never_seen') {
+    panel.append(workspaceLink('environments',id === 'local' ? '查看环境目录，接入远程节点' : '返回环境目录','workspace-link'));
   }
 }
 
@@ -199,7 +199,7 @@ export function renderSidebarNode() {
   }
   for (const item of select.options) {
     const name = workspaceNodeName(item.value);
-    const identity = item.value === '@local' ? '本机' : item.value;
+    const identity = item.value === 'local' ? '本机' : item.value;
     item.textContent = names.get(name) > 1 && name !== identity ? name + ' · ' + identity : name;
   }
   const id = nodeRoute.id;
@@ -207,7 +207,7 @@ export function renderSidebarNode() {
   const icon = element('sidebar-node-icon');
   if (icon.dataset.node !== id) {
     icon.dataset.node = id;
-    icon.replaceChildren(uiIcon(id === '@local' ? 'server' : 'remote'));
+    icon.replaceChildren(uiIcon(id === 'local' ? 'server' : 'remote'));
   }
   const reportedContact = snapshotNode === id ? nodeSnapshot?.contact : undefined;
   const contact = Object.hasOwn(nodeContactLabels,reportedContact) ? reportedContact : nodeContact(id);
@@ -216,8 +216,8 @@ export function renderSidebarNode() {
   show('sidebar-node-label', !canSwitch);
   show('resource-node', canSwitch);
   const version = select.selectedOptions[0]?.dataset.agentVersion;
-  element('sidebar-agent-version').textContent = id === '@local' ? '' : agentVersionLabel(version);
-  show('sidebar-agent-version', id !== '@local');
+  element('sidebar-agent-version').textContent = id === 'local' ? '' : agentVersionLabel(version);
+  show('sidebar-agent-version', id !== 'local');
   const status = element('sidebar-node-status');
   status.dataset.contact = contact || '';
   status.textContent = nodeContactLabels[contact] || '未采集状态';
@@ -250,7 +250,7 @@ export function resetNodeWorkspace() {
   nodeNameRevision++;
   const select = element('resource-node');
   select.replaceChildren();
-  option(select,'@local',workspaceNodeName('@local'));
+  option(select,'local',workspaceNodeName('local'));
   element('node-search').value = '';
   element('node-contact-filter').value = '';
   element('node-list').replaceChildren();
@@ -523,7 +523,7 @@ export function renderNodeDirectory() {
   const query = element('node-search').value.trim().toLowerCase();
   const nodes = [...element('resource-node').options].filter(option => !option.dataset.direct);
   const filter = element('node-contact-filter').value;
-  const showStart = !localExecution && !query && !filter && nodes.length === 1 && nodes[0].value === '@local';
+  const showStart = !localExecution && !query && !filter && nodes.length === 1 && nodes[0].value === 'local';
   show('directory-start',showStart);
   if (showStart) {
     element('directory-start-title').textContent = '本机 Docker 当前不可用';
@@ -593,7 +593,7 @@ export function renderNodeDirectory() {
   for (const option of matches) {
     const id = option.value;
     const health = directoryHealth.get(id);
-    const local = id === '@local';
+    const local = id === 'local';
     const contact = nodeContact(id);
     const label = nodeContactLabels[contact] || '未采集状态';
     const row = workspaceText('li','','environment-row');
@@ -631,7 +631,7 @@ function nodeDeleteButton(id,generation) {
 }
 
 function confirmNodeDeletion(id,generation,identity) {
-  if (!platformAdmin || id === '@local' || !generation || pendingNodeDeletions.has(id)) return;
+  if (!platformAdmin || id === 'local' || !generation || pendingNodeDeletions.has(id)) return;
   const dialog = element('management-dialog');
   const version = accountEpoch;
   const cancel = managementButton('取消',() => dialog.close());
@@ -723,7 +723,7 @@ export function renderWorkspaceBody() {
   renderNodeRecovery(id,nodeSnapshot);
   element('node-workspace').classList.toggle('node-workspace-compact', !home);
   renderNodeHeading();
-  show('edit-node-display-name', home);
+  show('edit-node-display-name', home && id !== 'local');
   element('node-meta').textContent = [
     view?.host?.hostname && '主机名 ' + view.host.hostname, view?.host?.os, view?.engine?.version && 'Docker ' + view.engine.version,
     view?.host?.cpu_count && view.host.cpu_count + ' 核', view?.host?.memory_total_bytes && formatBytes(view.host.memory_total_bytes)
@@ -918,7 +918,7 @@ function buildNodeOverview(id,view) {
     hostIndicator('内存使用率',memoryPercent,memoryUsed == null ? '—' : bytePair(memoryUsed,host.memory_total_bytes)),
     snapshotFacts([['操作系统',host?.os], ['Docker 版本',view.engine?.version]]),links);
   layout.append(inventory,snapshot);
-  if (id !== '@local') void attachUpgradeEntry(links,nodeById(id),'',nodeSnapshot?.capabilities || []);
+  if (id !== 'local') void attachUpgradeEntry(links,nodeById(id),'',nodeSnapshot?.capabilities || []);
   return layout;
 }
 
@@ -1500,7 +1500,7 @@ function buildContainerDetails(id,target,view) {
   title.insertBefore(diagnostics,back);
   page.append(title);
   if (manageable) page.append(actionPanel);
-  if (id !== '@local') {
+  if (id !== 'local') {
     const upgrade = workspaceText('div','','management-actions');
     page.append(upgrade);
     void attachUpgradeEntry(upgrade,node,target,nodeSnapshot?.capabilities || [],actionGroups);

@@ -83,14 +83,14 @@ func TestNodeDisplayNamesPersistWithoutChangingIdentity(t *testing.T) {
 	}
 
 	const origin = "https://control"
-	update("@local", "办公室 Docker", admin, "https://other", http.StatusForbidden)
-	update("@local", "办公室 Docker", "", origin, http.StatusUnauthorized)
-	update("@local", "办公室 Docker", member, origin, http.StatusForbidden)
-	update("@local", "名字\n第二行", admin, origin, http.StatusBadRequest)
-	update("@local", strings.Repeat("节", 65), admin, origin, http.StatusBadRequest)
-	call("POST", "/api/v1/nodes/@local/display-name", "{}", admin, origin, http.StatusBadRequest)
+	update("local", "办公室 Docker", admin, "https://other", http.StatusForbidden)
+	update("local", "办公室 Docker", "", origin, http.StatusUnauthorized)
+	update("local", "办公室 Docker", member, origin, http.StatusForbidden)
+	update("local", "名字\n第二行", admin, origin, http.StatusBadRequest)
+	update("local", strings.Repeat("节", 65), admin, origin, http.StatusBadRequest)
+	call("POST", "/api/v1/nodes/local/display-name", "{}", admin, origin, http.StatusBadRequest)
 	update("unknown", "未注册节点", admin, origin, http.StatusNotFound)
-	update("@local", "　办公室 Docker　", admin, origin, http.StatusNoContent)
+	update("local", "　办公室 Docker　", admin, origin, http.StatusBadRequest)
 	update("edge-1", strings.Repeat("节", 64), admin, origin, http.StatusNoContent)
 	update("edge-1", strings.Repeat("节", 64), admin, origin, http.StatusNoContent)
 
@@ -116,7 +116,7 @@ func TestNodeDisplayNamesPersistWithoutChangingIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(page.Items) != 1 || page.Items[0].ID != "edge-1" || page.Items[0].Generation != generation ||
-		page.Items[0].DisplayName != strings.Repeat("节", 64) || page.LocalDisplayName != "办公室 Docker" {
+		page.Items[0].DisplayName != strings.Repeat("节", 64) || page.LocalDisplayName != "local" {
 		t.Fatalf("unexpected directory: %s", w.Body.String())
 	}
 	for _, tc := range []struct {
@@ -124,7 +124,7 @@ func TestNodeDisplayNamesPersistWithoutChangingIdentity(t *testing.T) {
 		name     string
 		hostname string
 	}{
-		{"@local", "办公室 Docker", "local-machine"},
+		{"local", "local", "local-machine"},
 		{"edge-1", strings.Repeat("节", 64), ""},
 	} {
 		res := call("GET", "/api/v1/nodes/"+tc.agent+"/resources", "", admin, "", http.StatusOK)
@@ -142,8 +142,8 @@ func TestNodeDisplayNamesPersistWithoutChangingIdentity(t *testing.T) {
 			t.Fatalf("unexpected resource view: %s", res.Body.String())
 		}
 	}
-	update("@local", "　 ", admin, origin, http.StatusNoContent)
-	w = call("GET", "/api/v1/nodes/@local/resources", "", admin, "", http.StatusOK)
+	update("edge-1", "　 ", admin, origin, http.StatusNoContent)
+	w = call("GET", "/api/v1/nodes/edge-1/resources", "", admin, "", http.StatusOK)
 	if strings.Contains(w.Body.String(), "display_name") {
 		t.Fatalf("cleared display name still exposed: %s", w.Body.String())
 	}
@@ -152,7 +152,7 @@ func TestNodeDisplayNamesPersistWithoutChangingIdentity(t *testing.T) {
 	}
 	update("edge-1", "退役节点", admin, origin, http.StatusNotFound)
 	w = call("GET", "/api/v1/audit", "", admin, "", http.StatusOK)
-	if strings.Count(w.Body.String(), "node.display_name_changed") != 3 {
+	if strings.Count(w.Body.String(), "node.display_name_changed") != 2 {
 		t.Fatalf("expected an audit event per effective change: %s", w.Body.String())
 	}
 }

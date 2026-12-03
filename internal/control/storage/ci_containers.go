@@ -192,9 +192,13 @@ func (b CIPipelineTarget) binding() ContainerWebhookBinding {
 }
 
 func (s *Store) QueueCIContainerDeployment(ctx context.Context, token, project, target, key, image string, now time.Time) (nodeops.Operation, error) {
+	return s.QueueCIContainerDeploymentWithConfig(ctx, token, project, target, key, image, now, nil)
+}
+
+func (s *Store) QueueCIContainerDeploymentWithConfig(ctx context.Context, token, project, target, key, image string, now time.Time, config *nodeops.ContainerReleaseConfig) (nodeops.Operation, error) {
 	var op nodeops.Operation
 	parsed, err := nodeops.ContainerReleaseImage(image)
-	if err != nil || !webhookKey.MatchString(key) {
+	if err != nil || !webhookKey.MatchString(key) || !config.Empty() && config.Validate() != nil {
 		return op, ErrInvalid
 	}
 	hash, err := credentialHash(token)
@@ -226,10 +230,13 @@ func (s *Store) QueueCIContainerDeployment(ctx context.Context, token, project, 
 	if err = retireExpiredNodeOperations(ctx, tx, b.Node, now); err != nil {
 		return op, err
 	}
-	var previous string
-	err = tx.QueryRowContext(ctx, `SELECT q.id,q.agent,q.generation,q.action,q.state,q.error,d.image
+	var previous, previousConfig, configHash string
+	if !config.Empty() {
+		configHash = declarationHash(config)
+	}
+	err = tx.QueryRowContext(ctx, `SELECT q.id,q.agent,q.generation,q.action,q.state,q.error,d.image,d.config_hash
  FROM ci_container_deliveries d JOIN node_operations q ON q.id=d.operation WHERE d.credential=? AND d.target=? AND d.delivery_key=?`, credential, target, key).
-		Scan(&op.ID, &op.Agent, &op.Generation, &op.Action, &op.State, &op.Error, &previous)
+		Scan(&op.ID, &op.Agent, &op.Generation, &op.Action, &op.State, &op.Error, &previous, &previousConfig)
 	if err == nil {
 		var allowed bool
 		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM ci_effective_grants WHERE credential=? AND target=? AND (agent IS NULL OR (agent=? AND generation=?)))", credential, target, op.Agent, op.Generation).Scan(&allowed); err != nil {
@@ -238,7 +245,7 @@ func (s *Store) QueueCIContainerDeployment(ctx context.Context, token, project, 
 		if !allowed {
 			return nodeops.Operation{}, ErrForbidden
 		}
-		if previous != image {
+		if previous != image || previousConfig != configHash {
 			return nodeops.Operation{}, ErrConflict
 		}
 		return op, tx.Commit()
@@ -263,11 +270,11 @@ func (s *Store) QueueCIContainerDeployment(ctx context.Context, token, project, 
 			return op, err
 		}
 	}
-	op, err = s.queueNodeOperation(ctx, tx, "ci:"+credential, b.Node, b.Generation, command, now)
+	op, err = s.queueNodeOperationUntil(ctx, tx, "ci:"+credential, b.Node, b.Generation, command, now, time.Time{}, config)
 	if err != nil {
 		return op, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ci_container_deliveries(credential,delivery_key,target,image,operation) VALUES(?,?,?,?,?)`, credential, key, target, image, op.ID); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ci_container_deliveries(credential,delivery_key,target,image,operation,config_hash) VALUES(?,?,?,?,?,?)`, credential, key, target, image, op.ID, configHash); err != nil {
 		return op, err
 	}
 	return op, tx.Commit()

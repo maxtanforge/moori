@@ -26,7 +26,7 @@ const (
 	replacementCleanupMargin   = 5 * time.Second
 )
 
-func (r Runner) replaceContainer(ctx context.Context, req nodeops.Request, expected *container.InspectResponse, expectedImageID string) (nodeops.Result, error) {
+func (r Runner) replaceContainer(ctx context.Context, req nodeops.Request, expected *container.InspectResponse, expectedImageID string, configuration *releaseConfiguration) (nodeops.Result, error) {
 	deadline, _ := ctx.Deadline() // Set by Run for both replacements and releases.
 	workDeadline := deadline.Add(-replacementRecoveryTimeout)
 	ctx, cancelWork := context.WithDeadline(ctx, workDeadline)
@@ -116,7 +116,8 @@ func (r Runner) replaceContainer(ctx context.Context, req nodeops.Request, expec
 		return nodeops.Result{}, errors.New("Docker could not apply the replacement. The original container was restored.")
 	}
 	var expectsHealth bool
-	if old.State.Running || expectedImageID != "" {
+	var configFingerprints map[string]string
+	if old.State.Running || expectedImageID != "" || configuration != nil {
 		// A different image can add a health check when Docker merges image defaults.
 		staged, err := r.exactContainer(ctx, stage.ID)
 		if errors.Is(err, errContainerGone) {
@@ -130,6 +131,17 @@ func (r Runner) replaceContainer(ctx context.Context, req nodeops.Request, expec
 		}
 		if expectedImageID != "" && staged.Image != expectedImageID {
 			return discardStage(errors.New("the release tag changed during container creation"))
+		}
+		if configuration != nil {
+			if !configuration.matches(staged.Config) {
+				return discardStage(errors.New("Docker did not apply the requested environment or labels"))
+			}
+			if req.CIVolumeOwner != "" {
+				configFingerprints, err = runtimeFingerprints(staged, configuration.patch.Fields(), req.CIVolumeOwner)
+				if err != nil {
+					return discardStage(err)
+				}
+			}
 		}
 		if old.State.Running {
 			if err := checkReplacementBudget(old.Config.StopTimeout, staged.Config.Healthcheck, time.Until(workDeadline)); err != nil {
@@ -198,7 +210,9 @@ func (r Runner) replaceContainer(ctx context.Context, req nodeops.Request, expec
 		return renamed, nil
 	}
 	replacement := nodeops.Container{FullID: stage.ID, Name: name, Image: config.Image}
-	return r.confirmedContainerResult(ctx, replacement), nil
+	result := r.confirmedContainerResult(ctx, replacement)
+	result.CIRuntime = configFingerprints
+	return result, nil
 }
 
 func hasReplacementHealthCheck(config *container.HealthConfig) bool {

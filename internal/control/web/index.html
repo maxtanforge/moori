@@ -40,7 +40,7 @@
             <span class="sidebar-node-icon" id="sidebar-node-icon"></span>
             <div class="sidebar-node-identity">
               <span id="sidebar-node-label">本机 Docker</span>
-              <label><span class="visually-hidden">切换节点</span><select id="resource-node" hidden><option value="@local">本机 Docker</option></select></label>
+              <label><span class="visually-hidden">切换节点</span><select id="resource-node" hidden><option value="local">local</option></select></label>
               <span id="sidebar-node-status"></span>
               <small id="sidebar-agent-version" hidden></small>
             </div>
@@ -109,7 +109,7 @@
           <div class="row">
             <label>项目名称<input name="project" required maxlength="128" pattern="[A-Za-z0-9][A-Za-z0-9._-]*" placeholder="my-app"></label>
             <label>目标名称<input name="target" required maxlength="128" pattern="[A-Za-z0-9][A-Za-z0-9._-]*" placeholder="my-app-production"></label>
-            <label>运行环境<select id="execution-mode" name="mode"><option value="local">本机 Docker</option><option value="existing">远程 Agent</option></select></label>
+            <label>运行环境<select id="execution-mode" name="mode"><option value="local">local</option><option value="existing">远程 Agent</option></select></label>
           </div>
           <p id="local-status"></p>
           <div id="existing-agent-fields" hidden>

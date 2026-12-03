@@ -47,7 +47,7 @@ func (s *Store) requestRollback(ctx context.Context, r RollbackRequest, hash *[3
 		return "", ErrInvalid
 	}
 	a := Admission{ID: r.ID, Caller: r.Operator, Key: r.Key, rollbackOf: r.Source, rollbackReason: r.Note, session: session}
-	query := `SELECT d.project,d.target,d.release_id,d.digest,d.state,p.document
+	query := `SELECT d.project,d.target,d.release_id,d.digest,d.state,p.document,coalesce(d.agent,'')
  FROM deployments d JOIN snapshots p ON p.deployment_id=d.id WHERE d.id=?`
 	args := []any{r.Source}
 	if session != nil {
@@ -59,9 +59,9 @@ func (s *Store) requestRollback(ctx context.Context, r RollbackRequest, hash *[3
  AND c.token_hash=? AND c.revoked=0 AND c.expires_ms>? AND EXISTS(SELECT 1 FROM ci_deployment_grants g WHERE g.credential=c.id AND g.deployment=d.id))`
 		args = append(args, hash[:], time.Now().UnixMilli())
 	}
-	var document, digest string
+	var document, digest, previousAgent string
 	var state deployment.State
-	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&a.Project, &a.Target, &a.Release, &digest, &state, &document); err != nil {
+	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&a.Project, &a.Target, &a.Release, &digest, &state, &document, &previousAgent); err != nil {
 		return "", err
 	}
 	if state != deployment.Succeeded {
@@ -70,6 +70,19 @@ func (s *Store) requestRollback(ctx context.Context, r RollbackRequest, hash *[3
 	snapshot, err := release.ParseSnapshot(ctx, document, digest)
 	if err != nil {
 		return "", err
+	}
+	node := snapshot.ExternalNode()
+	if previousAgent == retiredRemoteLocalID && node.Agent == LocalExecutorID {
+		// This archived remote installation had the now-reserved local spelling.
+		return "", ErrConflict
+	}
+	if node.Agent == previousLocalExecutorID {
+		a.rollbackSourceDigest = snapshot.Digest()
+		node.Agent = LocalExecutorID
+		snapshot, err = snapshot.RebindExternalNode(node)
+		if err != nil {
+			return "", err
+		}
 	}
 	return s.admitSnapshot(ctx, a, snapshot, hash, "")
 }
@@ -85,7 +98,11 @@ func validateRollbackSource(ctx context.Context, tx *sql.Tx, a Admission, snapsh
 	if state != deployment.Succeeded {
 		return ErrState
 	}
-	if digest != snapshot.Digest() {
+	expectedDigest := snapshot.Digest()
+	if a.rollbackSourceDigest != "" {
+		expectedDigest = a.rollbackSourceDigest
+	}
+	if digest != expectedDigest {
 		return ErrConflict
 	}
 	if id, ok := credential.(string); ok && (!owner.Valid || owner.String != id) {

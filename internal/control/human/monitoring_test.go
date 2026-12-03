@@ -88,7 +88,7 @@ func TestMonitoringRoutesAuthorizeAndShowCurrentNodes(t *testing.T) {
 			t.Fatal(path, w.Code, w.Body.String())
 		}
 	}
-	w = get("/api/v1/monitor/nodes/@local/history?range=1h", admin)
+	w = get("/api/v1/monitor/nodes/local/history?range=1h", admin)
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
