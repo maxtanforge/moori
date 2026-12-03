@@ -1,5 +1,5 @@
-import {managementActions,workspaceText,field,option,row,readTablePage,tablePageControls} from './ui-components.js';
-import {webhookSettingsPath,webhookCreatePath,currentSettingsPath,settingsRevision,managementButton,settingsTableEntry,showSettingsList,settingsCreateButton,managementText,managedForm,registriesPath,loadSystemSettings} from './management.js';
+import {workspaceText,field,option,row,readTablePage,tablePageControls} from './ui-components.js';
+import {webhookSettingsPath,webhookCreatePath,currentSettingsPath,settingsRevision,managementButton,showInlineConfirmation,settingsTableEntry,showSettingsList,settingsCreateButton,managementText,managedForm,registriesPath,loadSystemSettings} from './management.js';
 import {workspaceNodeName} from './node-workspace.js';
 import {splitStandaloneImage} from './container-maintenance.js';
 import {element,request,enc} from './api.js';
@@ -63,33 +63,18 @@ export async function listContainerWebhooks(after = '', history = []) {
 
 function confirmContainerWebhookRevocation(hook, trigger, reopenList) {
   const panel = element('settings-list');
-  panel.querySelector('#webhook-revoke-confirmation')?.remove();
-  const confirmation = workspaceText('section','','webhook-revoke-confirmation user-settings-editor');
-  confirmation.id = 'webhook-revoke-confirmation';
-  const title = workspaceText('h3','撤销 Webhook · ' + hook.container);
-  title.id = 'webhook-revoke-title';
-  confirmation.setAttribute('aria-labelledby',title.id);
-  const status = workspaceText('p','','user-settings-status');
-  status.setAttribute('role','status');
-  const cancel = managementButton('取消',() => {
-    confirmation.remove();
-    trigger.focus();
-  });
-  const revoke = managementButton('确认撤销',async () => {
-    status.textContent = '';
-    cancel.disabled = true;
-    try {
-      await request(containerWebhooksPath + '/' + enc(hook.id),undefined,undefined,undefined,'DELETE');
-      if (currentSettingsPath !== webhookSettingsPath || !trigger.isConnected) return;
-      await reopenList();
-    } finally {
-      cancel.disabled = false;
-    }
-  },true,status);
-  confirmation.append(title,managementText('撤销后，此 URL 和令牌将失效，尚在排队的发布将取消。已开始的发布可能继续运行。'),managementActions(cancel,revoke),status);
   const heading = panel.querySelector('.settings-table-heading');
-  heading.after(confirmation);
-  cancel.focus();
+  const before = panel.querySelector('.settings-table') || heading.nextSibling;
+  showInlineConfirmation(panel,before,{
+    id:'webhook-revoke-confirmation',
+    title:'撤销 Webhook · ' + hook.container,
+    message:'此 URL 和令牌将失效，尚在排队的发布将取消。已开始的发布可能继续运行。',
+    label:'确认撤销',icon:'webhook',trigger,
+    async submit() {
+      await request(containerWebhooksPath + '/' + enc(hook.id),undefined,undefined,undefined,'DELETE');
+      if (currentSettingsPath === webhookSettingsPath && trigger.isConnected) await reopenList();
+    }
+  });
 }
 
 export function editContainerWebhook(draft = {}) {

@@ -1,5 +1,5 @@
 import {documentPreview,managementActions,tablePagination,statusPill,resourceTable,workspaceText,field,option,optionField,snapshotFacts,joined,dateTime,row,deploymentStates,workspaceLink,readTablePage,tablePageControls} from './ui-components.js';
-import {registrySettingsPath,performOperation,managementDialog,ciTokensPath,ciSettingsPath,settingsRevision,managementButton,showSettingsList,settingsCreateButton,managementText,managedForm,registriesPath,nodeById,settingsTableEntry} from './management.js';
+import {registrySettingsPath,performOperation,managementDialog,ciTokensPath,ciSettingsPath,settingsRevision,managementButton,showInlineConfirmation,showSettingsList,settingsCreateButton,managementText,managedForm,registriesPath,nodeById,settingsTableEntry} from './management.js';
 import {imageRegistryParts,imageRegistryScopes} from './image-management.js';
 import {registryHost,containerImageHost} from './webhook-management.js';
 import {directoryHealth,workspaceNodeName} from './node-workspace.js';
@@ -511,14 +511,12 @@ function editCITarget(draft = {},before) {
 export function listCITokens() {
   clearCICredential();
   const body = workspaceText('section');
-  const status = workspaceText('p','','user-settings-status');
-  status.setAttribute('role','status');
   const tokens = workspaceText('div');
-  body.append(tokens,status);
+  body.append(tokens);
   const header = workspaceText('header','','work-panel-header settings-table-heading');
   header.append(workspaceText('h2','流水线令牌'),settingsCreateButton('签发令牌',()=>showCITarget(null,listCITokens,true)));
   element('settings-list').replaceChildren(header,body);
-  void tokenList(tokens,status).load();
+  void tokenList(tokens).load();
 }
 
 async function verifyCIBinding(target) {
@@ -583,7 +581,7 @@ function showCITarget(target, back, tokensOnly = false, saved = '', environmentC
     body.append(actions,ciDetailSection('应用与部署环境',facts),ciDetailSection('流水线令牌',
       workspaceLink(ciTokensPath,'管理节点授权','editor-link'),tokens),historyPanel,status);
     ciSettingsPage(target.project+' / '+target.target,back,body);
-    void tokenList(tokens,status,target).load();
+    void tokenList(tokens,target).load();
     return;
   }
   const additionalTargets = tokensOnly ? ciTokenGrantPicker() : null;
@@ -624,7 +622,7 @@ function showCITarget(target, back, tokensOnly = false, saved = '', environmentC
     await listing.load();
   },undefined,status);
   tokenForm.id = 'ci-token-form';
-  const listing = tokenList(tokens,status,target);
+  const listing = tokenList(tokens,target);
   const issue = workspaceText('details');
   issue.append(workspaceText('summary','签发新令牌'),tokenForm,credentials);
   if (tokensOnly) body.append(tokenForm,credentials,tokens,status);
@@ -812,7 +810,7 @@ async function configureTokenGrants(token,reload) {
   },undefined,status));
 }
 
-function tokenList(tokens,status,target) {
+function tokenList(tokens,target) {
   const pager = tablePagination();
   const url = target ? ciTargetsPath + '/' + enc(target.target) + '/tokens' : '/api/v1/ci/tokens';
   const errorStatus = workspaceText('div');
@@ -835,17 +833,21 @@ function tokenList(tokens,status,target) {
         const nodes = (item.node_grants || []).map(g => workspaceNodeName(g.node)).join("、");
         const scope = grants.map(grant => `${grant.project} / ${grant.target}（${grant.allow_publish ? '发布与部署' : '部署'}）`).join('、');
         const state = item.revoked ? '已撤销' : Date.parse(item.expires_at) <= Date.now() ? '已过期' : '有效';
+        const tokenAction = (label,removeRecord = false) => {
+          const trigger = managementButton(label,() => confirmTokenChange(item,trigger,removeRecord),true);
+          return trigger;
+        };
         let actions = '—';
         if (item.revoked) {
-          if (!target) actions = managementButton('删除令牌',() => confirmTokenChange(item,true),true,status);
+          if (!target) actions = tokenAction('删除令牌',true);
         } else if (target) {
           actions = !target.declaration_source && grants.some(g=>g.target===target.target) ?
-            managementButton('解除本环境授权',() => confirmTokenChange(item),true,status) :
+            tokenAction('解除本环境授权') :
             managementButton('管理节点授权',() => manageCINodes(item,loadTokens));
         } else {
           actions = managementActions(managementButton('节点授权',() => manageCINodes(item,loadTokens)),
             managementButton('配置授权',() => configureTokenGrants(item,loadTokens)),
-            managementButton('撤销',() => confirmTokenChange(item),true,status));
+            tokenAction('撤销'));
         }
         return [item.id,dateTime(item.expires_at),[nodes,scope].filter(Boolean).join(' · ') || '未授权',state,actions];
       });
@@ -864,27 +866,38 @@ function tokenList(tokens,status,target) {
     }
   }
 
-  function confirmTokenChange(item,removeRecord = false) {
-    element('ci-revoke-confirmation')?.remove();
-    const confirmation = workspaceText('div');
-    confirmation.id = 'ci-revoke-confirmation';
-    const confirm = managementButton(removeRecord ? '确认删除令牌' : target ? '确认解除授权' : '确认撤销',async () => {
-      const path=tokensAPI+'/'+enc(item.id);
-      if (removeRecord) await request(path+'/record',undefined,undefined,undefined,'DELETE');
-      else if (target) await request(path+'/grants/'+enc(target.target),{instance_id:target.instance_id,project:target.project,target:target.target},undefined,undefined,'DELETE');
-      else await request(path,undefined,undefined,undefined,'DELETE');
-      if (!tokens.isConnected) return;
-      if (element('ci-credential')?.dataset.id === item.id) clearCICredential();
-      await loadTokens();
-    },true,status);
-    const message = removeRecord ? '删除已撤销的流水线令牌 ' + item.id + '？发布记录与审计会保留原令牌 ID。' : target ? `解除 ${item.id} 对 ${target.target} 的授权？此环境中该令牌尚在排队的发布将取消，其他环境可继续使用此令牌。${(item.node_grants || []).some(g=>g.node===target.node && g.generation===target.generation) ? " 当前节点授权仍允许此令牌部署到本环境。" : ""}` : `撤销流水线令牌 ${item.id}？此令牌将在所有授权目标上失效。`;
-    confirmation.append(managementText(message),
-      managementActions(managementButton('取消',() => {
-        confirmation.remove();
-        tokens.querySelector('button')?.focus();
-      }),confirm));
-    tokens.append(confirmation);
-    confirm.focus();
+  function confirmTokenChange(item,trigger,removeRecord) {
+    let title = '撤销流水线令牌 · ' + item.id;
+    let message = '此令牌将在所有授权目标上失效。';
+    let label = '确认撤销';
+    if (removeRecord) {
+      title = '删除流水线令牌 · ' + item.id;
+      message = '发布记录与审计会保留原令牌 ID。';
+      label = '确认删除令牌';
+    } else if (target) {
+      title = '解除环境授权 · ' + item.id;
+      message = '此令牌在 ' + target.target + ' 上尚在排队的发布将取消。';
+      if ((item.node_grants || []).some(g => g.node === target.node && g.generation === target.generation)) {
+        message += ' 当前节点授权仍允许此令牌部署到本环境。';
+      }
+      label = '确认解除授权';
+    }
+    showInlineConfirmation(tokens,tokens.firstChild,{
+      id:'ci-revoke-confirmation',title,message,label,icon:removeRecord ? 'remove' : 'key',trigger,
+      async submit() {
+        const path = tokensAPI + '/' + enc(item.id);
+        if (removeRecord) await request(path+'/record',undefined,undefined,undefined,'DELETE');
+        else if (target) await request(path+'/grants/'+enc(target.target),{instance_id:target.instance_id,project:target.project,target:target.target},undefined,undefined,'DELETE');
+        else await request(path,undefined,undefined,undefined,'DELETE');
+        if (!tokens.isConnected) return;
+        if (element('ci-credential')?.dataset.id === item.id) clearCICredential();
+        await loadTokens();
+        if (tokens.isConnected && document.activeElement === document.body) {
+          tokens.tabIndex = -1;
+          tokens.focus({preventScroll:true});
+        }
+      }
+    });
   }
 
   return {load:loadTokens};

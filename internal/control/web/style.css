@@ -1070,7 +1070,36 @@ html:has(#management-dialog[open]) { overflow: hidden; }
 .alert-target-editor form { max-width: 26rem; }
 .webhook-credential-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 8px; margin-bottom: 10px; }
 .webhook-credential-row input { font-family: ui-monospace, Consolas, monospace; }
-.webhook-revoke-confirmation { margin: 10px 14px 14px; padding: 10px 12px; border-radius: 9px; background: var(--warn-soft); }
+.inline-confirmation {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  align-items: start;
+  gap: 10px;
+  margin: 0 var(--panel-padding) var(--panel-padding);
+  padding: var(--panel-padding);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--well);
+}
+.ci-detail-section .inline-confirmation { margin-inline: 0; }
+.inline-confirmation > .workspace-glyph {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--control-radius);
+  color: var(--bad);
+  background: var(--bad-soft);
+}
+.inline-confirmation-copy { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.inline-confirmation-copy h3 { margin: 0; font-size: 14px; }
+.inline-confirmation-copy p { margin: 0; color: var(--muted); font-size: 13px; }
+.inline-confirmation-copy .inline-confirmation-error { color: var(--bad); }
+.inline-confirmation-error:empty { position: absolute; }
+.inline-confirmation .resource-actions { align-self: center; justify-content: flex-end; gap: 8px; }
+@media (max-width: 640px) {
+  .inline-confirmation { grid-template-columns: auto minmax(0,1fr); }
+  .inline-confirmation .resource-actions { grid-column: 1 / -1; }
+  .inline-confirmation button { min-height: 44px; }
+}
 .webhook-settings-editor details { margin: 10px 0 14px; }
 .webhook-settings-editor details summary { cursor: pointer; color: var(--accent); font-weight: 600; }
 .webhook-settings-editor details label { margin-top: 8px; }

@@ -2851,6 +2851,28 @@ try {
     await evaluate("[...document.querySelectorAll('#settings-list tbody tr')].find(r=>r.cells[0].textContent==='central-token').querySelector('button:last-child').click(); [...document.querySelectorAll('#ci-revoke-confirmation button')].find(b=>b.textContent==='确认撤销').click()");
     await until("[...document.querySelectorAll('#settings-list tbody tr')].some(r=>r.cells[0].textContent==='central-token' && r.textContent.includes('已撤销'))");
     await evaluate("[...document.querySelectorAll('#settings-list tbody tr')].find(r=>r.cells[0].textContent==='central-token').querySelector('button').click()");
+    for (const width of [1440,390]) {
+      await send('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===390},sessionId);
+      const layout = await evaluate(`(() => {
+        const panel = document.getElementById('ci-revoke-confirmation');
+        const table = document.querySelector('#settings-list .table-wrap');
+        const copy = panel.querySelector('h3')?.getBoundingClientRect();
+        const actions = panel.querySelector('.resource-actions').getBoundingClientRect();
+        const box = panel.getBoundingClientRect();
+        return {
+          aboveTable:box.bottom <= table.getBoundingClientRect().top,
+          inset:!!copy && copy.left-box.left >= 10 && box.right-actions.right >= 10 && box.bottom-actions.bottom >= 10,
+          fits:panel.scrollWidth <= panel.clientWidth && document.documentElement.scrollWidth <= innerWidth,
+          focus:document.activeElement.textContent,
+          name:panel.getAttribute('aria-labelledby') && document.getElementById(panel.getAttribute('aria-labelledby'))?.textContent
+        };
+      })()`);
+      assert.deepEqual(layout,{aboveTable:true,inset:true,fits:true,focus:'取消',name:'删除流水线令牌 · central-token'});
+    }
+    await evaluate("document.querySelector('#ci-revoke-confirmation button').click()");
+    assert.equal(await evaluate("document.activeElement.closest('tr').cells[0].textContent"),'central-token');
+    await evaluate("document.activeElement.click()");
+    await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
     await evaluate("[...document.querySelectorAll('#ci-revoke-confirmation button')].find(b=>b.textContent==='确认删除令牌').click()");
     await until("!document.querySelector('#ci-revoke-confirmation') && ![...document.querySelectorAll('#settings-list tbody tr')].some(r=>r.cells[0].textContent==='central-token')");
     assert.equal(await evaluate("[...document.querySelectorAll('#settings-list tbody tr')].some(r=>r.cells[0].textContent==='gitea-edge')"),true);

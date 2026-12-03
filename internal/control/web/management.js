@@ -1,4 +1,4 @@
-import {documentPreview,uiIcon,linkRoute,workspaceText,managementActions,actionIcon,tablePagination,resourceTable,option,workspaceLink,statusPill,routeHref,optionField,field,dateTime,download,row,readTablePage,tablePageControls} from './ui-components.js';
+import {documentPreview,uiIcon,linkRoute,workspaceText,workspaceGlyph,managementActions,actionIcon,tablePagination,resourceTable,option,workspaceLink,statusPill,routeHref,optionField,field,dateTime,download,row,readTablePage,tablePageControls} from './ui-components.js';
 import {listUsers} from './user-management.js';
 import {listContainerWebhooks,editContainerWebhook} from './webhook-management.js';
 import {listAlertSettings} from './alert-settings.js';
@@ -47,6 +47,38 @@ export function managementButton(label, onClick, danger = false, statusElement) 
     }
   });
   return button;
+}
+
+export function showInlineConfirmation(list, before, {id,title,message,label,icon,trigger,submit}) {
+  const existing = list.querySelector('#' + id);
+  if (existing?.querySelector('[aria-busy="true"]')) return;
+  existing?.remove();
+
+  const panel = workspaceText('section','','inline-confirmation');
+  panel.id = id;
+  const heading = workspaceText('h3',title);
+  heading.id = id + '-title';
+  panel.setAttribute('aria-labelledby',heading.id);
+  const description = managementText(message);
+  description.id = id + '-description';
+  panel.setAttribute('aria-describedby',description.id);
+  const status = workspaceText('p','','inline-confirmation-error');
+  status.setAttribute('role','status');
+  const copy = workspaceText('div','','inline-confirmation-copy');
+  copy.append(heading,description,status);
+  const cancel = managementButton('取消',() => {
+    panel.remove();
+    trigger.focus();
+  });
+  const confirm = managementButton(label,async () => {
+    status.textContent = '';
+    cancel.disabled = true;
+    try { await submit(); }
+    finally { cancel.disabled = false; }
+  },true,status);
+  panel.append(workspaceGlyph(icon),copy,managementActions(cancel,confirm));
+  list.insertBefore(panel,before);
+  cancel.focus();
 }
 
 export function managementDialog(title, ...content) {
