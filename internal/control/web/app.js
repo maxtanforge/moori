@@ -71,6 +71,11 @@ export function renderConsoleView(requested, moveFocus = false) {
   const route = platformAdmin ? parseNodeRoute(requested) : null;
   const returnToList = trackInventoryListNavigation(nodeRoute,route,moveFocus);
   const returnToDetail = trackContainerDrilldown(nodeRoute,route,requested,moveFocus);
+  const logOrigin = route?.logs && history.state?.logOrigin;
+  if (typeof logOrigin === 'string' && logOrigin.startsWith('settings/ci/') && resolveSystemSettingsPath(logOrigin)) {
+    route.returnPath = logOrigin;
+    route.returnLabel = '返回部署环境';
+  }
   const editor = route?.mode ? route : platformAdmin ? parseDeploymentEditor(requested) : null;
   const settingsPath = resolveSystemSettingsPath(requested);
   const view = editor ? 'maintenance' : route?.monitor ? 'monitoring' : route ? 'environments' :
@@ -129,7 +134,7 @@ export function renderConsoleView(requested, moveFocus = false) {
   const panel = consoleViews.find(item => item.dataset.consoleView === view);
   if (returnToDetail) {
     const tab = panel?.querySelector('.container-tab[aria-selected="true"]');
-    tab?.focus({preventScroll:true});
+    (tab || panel?.querySelector('.container-work-heading h1'))?.focus({preventScroll:true});
     window.scrollTo(0,returnToDetail.top);
     return;
   }
@@ -148,21 +153,25 @@ function confirmComposeLeave() {
 
 function trackContainerDrilldown(previous,route,path,moving) {
   const drilled = item => item?.container && (item.logs || item.term || item.monitor || item.mode);
-  if (moving && drilled(route) && previous?.id === route.id && previous.category === 'containers' &&
-      !drilled(previous) && (!previous.container || previous.container === route.container)) {
+  const fromContainers = previous?.category === 'containers' && !drilled(previous) &&
+    (!previous.container || previous.container === route?.container);
+  const fromCompose = route?.logs && previous?.category === 'compose' && previous.resource && !previous.mode;
+  if (moving && drilled(route) && previous?.id === route.id && (fromContainers || fromCompose)) {
     containerDrillOrigin = {
       node:route.id,target:route.container,top:window.scrollY,
-      path:nodePath(route.id,'containers',previous.container,previous.detailTab)
+      path:fromCompose ? nodePath(route.id,'compose',previous.resource) : nodePath(route.id,'containers',previous.container,previous.detailTab),
+      label:fromCompose ? '返回 Compose 项目' : undefined
     };
   }
   const origin = containerDrillOrigin;
   if (drilled(route) && origin?.node === route.id && origin.target === route.container) {
     route.returnPath = origin.path;
+    route.returnLabel = origin.label;
     return;
   }
   if (moving && origin) {
     containerDrillOrigin = undefined;
-    if (drilled(previous) && origin.path === path && route?.container === origin.target) return origin;
+    if (drilled(previous) && origin.path === path && (route?.container === origin.target || route?.category === 'compose')) return origin;
   }
 }
 

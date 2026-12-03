@@ -742,7 +742,7 @@ export function renderContainerLogs(node,target,name) {
   const destination = nodeRoute?.returnPath || nodePath(node.id,'containers',target);
   back.href = routeHref(destination);
   const fromList = destination === nodePath(node.id,'containers');
-  back.textContent = fromList ? '返回容器列表' : '返回容器详情';
+  back.textContent = nodeRoute?.returnLabel || (fromList ? '返回容器列表' : '返回容器详情');
   element('container-logs-list').hidden = fromList;
   back.previousElementSibling.hidden = fromList;
   element('container-logs-title').textContent = name;
@@ -975,8 +975,13 @@ export function renderContainerLogs(node,target,name) {
       }
     } catch (error) {
       if (!current()) return;
-      if (mode !== 'stream') status.textContent =
-        (mode === 'fallback' ? fallback : paused) + ' 读取日志失败：' + (error.message || '请重试。');
+      if (mode !== 'stream') {
+        rawLog = '';
+        output.textContent = '';
+        show('container-logs-output',false);
+        filterCount.textContent = '';
+        status.textContent = (mode === 'fallback' ? fallback : paused) + ' 读取日志失败：' + (error.message || '请重试。');
+      }
     } finally {
       if (current()) {
         active = undefined;

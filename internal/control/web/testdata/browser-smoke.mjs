@@ -1522,6 +1522,20 @@ try {
     await evaluate("window.XMLHttpRequest = nativeImageXHR; window.fetch = imageFetch");
     await evaluate("history.pushState(null, '', " + JSON.stringify(containerHash) + "); dispatchEvent(new PopStateEvent('popstate'))");
     await until("document.getElementById('container-heading')?.textContent === 'test-web'");
+    await evaluate(`history.pushState(null,'','/node/local/compose/test-stack'); dispatchEvent(new PopStateEvent('popstate'))`);
+    await until("document.querySelector('#resource-view a[href$=\"/containers/" + 'a'.repeat(64) + "/logs\"]')");
+    await evaluate(`window.composeLogFetch = window.fetch;
+      window.fetch = (path,options) => String(path).includes('/log-stream?')
+        ? Promise.resolve(new Response('current service output',{headers:{'Content-Type':'text/plain'}}))
+        : composeLogFetch(path,options);`);
+    await evaluate("document.querySelector('#resource-view a[href$=\"/containers/" + 'a'.repeat(64) + "/logs\"]').click()");
+    await until("document.getElementById('container-logs-output').textContent === 'current service output'");
+    await until("document.getElementById('container-logs-back').pathname === '/node/local/compose/test-stack'");
+    await evaluate("document.getElementById('container-logs-back').click()");
+    await until("location.pathname === '/node/local/compose/test-stack'");
+    await evaluate(`window.fetch = composeLogFetch;
+      history.pushState(null,'','/node/local/containers/'+'a'.repeat(64)); dispatchEvent(new PopStateEvent('popstate'))`);
+    await until("document.querySelector('.container-action-panel a[href$=\"/compose/test-stack/edit\"]')");
     await evaluate("document.querySelector('.container-action-panel a[href$=\"/compose/test-stack/edit\"]').click()");
     await until("document.querySelector('#maintenance-page').textContent.includes('受限管理')");
     assert.equal(await evaluate("document.querySelector('#maintenance-page textarea')"),null);
@@ -2352,6 +2366,11 @@ try {
     await until('liveLogReads.length === 4 && liveLogReads[2].signal.aborted');
     assert.equal(new URL(await evaluate('liveLogReads[3].path'),pageURL).searchParams.get('all_log_runs'),'true');
     assert.equal(await evaluate("document.getElementById('container-logs-output').textContent"),'暂无容器日志。');
+    await evaluate(autoRefresh + '.click()');
+    await evaluate("document.querySelector('#container-logs-controls .log-refresh').click()");
+    await until("logCalls.at(-1).all_log_runs === true && !document.querySelector('#container-logs-controls .log-refresh').disabled");
+    await evaluate("const currentScope = document.querySelector('[name=log-run-scope]'); currentScope.value = 'current'; currentScope.dispatchEvent(new Event('change'))");
+    await until("!logCalls.at(-1).all_log_runs && !document.querySelector('#container-logs-controls .log-refresh').disabled");
     await evaluate("document.getElementById('container-logs-back').click()");
     await until(`location.pathname === '${containerPath}' && liveLogReads[3].signal.aborted`);
     await evaluate('window.fetch = logFetch');
@@ -2739,6 +2758,35 @@ try {
       await checkFirstColumn('#settings-list tbody tr > :first-child');
       await screenshot('ci-environment-'+width);
     }
+    const currentLogs = await evaluate(`(async () => {
+      const button = [...document.querySelectorAll('#settings-list button')].find(b=>b.textContent==='当前容器日志');
+      if (!button) return null;
+      const nodeFetch = window.fetch;
+      const origin = location.pathname;
+      try {
+        window.fetch = async (input,options) => {
+          if (String(input).includes('/log-stream?')) {
+            if (!String(input).includes('/containers/'+'d'.repeat(64)+'/log-stream?')) throw new Error('read old container');
+            return new Response('replacement output',{headers:{'Content-Type':'text/plain'}});
+          }
+          if (input === '/api/v1/nodes/local/resources') {
+            const response = await nodeFetch(input,options);
+            const data = await response.json();
+            const replacement = data.overview.containers.find(item=>item.full_id==='c'.repeat(64));
+            replacement.full_id = 'd'.repeat(64);
+            return Response.json(data);
+          }
+          return nodeFetch(input,options);
+        };
+        button.click();
+        const output = document.getElementById('container-logs-output');
+        for(let i=0;i<80 && (location.pathname===origin || !output.textContent);i++) await new Promise(done=>setTimeout(done,20));
+        return [location.pathname,document.getElementById('container-logs-back').pathname,output.textContent];
+      } finally {window.fetch=nodeFetch;}
+    })()`);
+    assert.deepEqual(currentLogs,['/node/local/containers/'+'d'.repeat(64)+'/logs','/settings/ci/apps/my-app/environments/edge-ci','replacement output']);
+    await evaluate("document.getElementById('container-logs-back').click()");
+    await until("document.getElementById('ci-token-form')");
     await evaluate("[...document.querySelectorAll('#settings-list button')].find(b=>b.textContent==='编辑部署环境').click()");
     await until("document.querySelector('#ci-target-form select[name=node] option[value=test-worker]') && !document.querySelector('#ci-target-form button[type=submit]').disabled");
     assert.equal(await evaluate("location.pathname"),'/settings/ci/apps/my-app/environments/edge-ci/edit');

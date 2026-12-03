@@ -2,7 +2,7 @@ import {documentPreview,managementActions,tablePagination,statusPill,resourceTab
 import {registrySettingsPath,performOperation,managementDialog,ciTokensPath,ciSettingsPath,settingsRevision,managementButton,showInlineConfirmation,showSettingsList,settingsCreateButton,managementText,managedForm,registriesPath,nodeById,settingsTableEntry} from './management.js';
 import {imageRegistryParts,imageRegistryScopes} from './image-management.js';
 import {registryHost,containerImageHost} from './webhook-management.js';
-import {directoryHealth,workspaceNodeName} from './node-workspace.js';
+import {directoryHealth,nodePath,workspaceNodeName} from './node-workspace.js';
 import {element,request,enc,show} from './api.js';
 import {goToConsoleView,currentRoute,selected,projects,localExecution,agents,base} from './app.js';
 
@@ -576,8 +576,7 @@ function showCITarget(target, back, tokensOnly = false, saved = '', environmentC
     ]);
     const actions = managementActions(workspaceLink(ciSettingsPath+'/workflow','从流水线部署','editor-link'),
       managementButton('删除接入',()=>deleteCIEnvironment(target,environmentCount),true));
-    const historyPanel = ciDetailSection('本环境发布记录',runs);
-    if (!compose) historyPanel.append(containerRunDetails(target));
+    const historyPanel = ciDeploymentHistory(target,runs);
     body.append(actions,ciDetailSection('应用与部署环境',facts),ciDetailSection('流水线令牌',
       workspaceLink(ciTokensPath,'管理节点授权','editor-link'),tokens),historyPanel,status);
     ciSettingsPage(target.project+' / '+target.target,back,body);
@@ -642,8 +641,7 @@ function showCITarget(target, back, tokensOnly = false, saved = '', environmentC
       managementButton('授权已有令牌',() => authorizeExistingToken(target,listing.load)),
       workspaceLink(ciTokensPath,'管理全部令牌','editor-link')
     );
-    const history = ciDetailSection('本环境发布记录',runs);
-    if (!compose) history.append(containerRunDetails(target));
+    const history = ciDeploymentHistory(target,runs);
     body.append(actions,ciDetailSection('应用与部署环境',facts),
       ciDetailSection('接入凭证',tokenActions,tokens,issue),
       ciDetailSection('流水线部署步骤',ciIntegrationPanel(target,status)),history,status);
@@ -651,6 +649,27 @@ function showCITarget(target, back, tokensOnly = false, saved = '', environmentC
   if (saved) {const notice = managementText(saved);notice.setAttribute("role","status");body.prepend(notice);}
   ciSettingsPage(tokensOnly ? '签发流水线令牌' : target.project + ' / ' + target.target,back,body);
   void listing.load();
+}
+
+function ciDeploymentHistory(target,runs) {
+  if (target.kind === 'compose') return ciDetailSection('本环境发布记录',runs);
+  const status = workspaceText('p','','user-settings-status');
+  status.setAttribute('role','status');
+  const open = managementButton('当前容器日志',async () => {
+    status.textContent = '';
+    const origin = currentRoute();
+    const snapshot = await request('/api/v1/nodes/' + enc(target.node) + '/resources');
+    if (!open.isConnected || currentRoute() !== origin) return;
+    if (snapshot.generation !== target.generation || snapshot.stale || !snapshot.overview?.available) {
+      throw new Error('当前节点资源尚未就绪，请在节点上刷新资源后重试。');
+    }
+    const container = snapshot.overview.containers?.find(item => item.name === target.container && !item.compose_project);
+    if (!/^[a-f0-9]{64}$/.test(container?.full_id || '')) {
+      throw new Error('当前节点未报告此部署环境的容器，请刷新资源后重试。');
+    }
+    goToConsoleView(nodePath(target.node,'containers',container.full_id,'logs'),{state:{logOrigin:origin}});
+  },false,status);
+  return ciDetailSection('本环境发布记录',managementActions(open),status,runs,containerRunDetails(target));
 }
 
 function containerRunDetails(target) {

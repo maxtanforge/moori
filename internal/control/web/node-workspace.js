@@ -1783,13 +1783,17 @@ function buildResourceDetail(id,category,key,view) {
     const label = container.name || container.id;
     const link = /^[0-9a-f]{64}$/.test(target) ? workspaceLink(nodePath(id,'containers',target),label,'workspace-link') : label;
     if (link instanceof Node) link.dataset.resourceFocus = target + ':related';
-    return [link,containerState(container),container.compose_service,container.image];
+    const row = [link,containerState(container),container.compose_service,container.image];
+    if (category === 'compose') row.push(manageable && /^[0-9a-f]{64}$/.test(target) ? containerLogsLink(id,target) : '—');
+    return row;
   });
   const hiddenReferences = category === 'volumes' && item.ref_count > rows.length;
   const referenceNote = hiddenReferences
     ? `快照记录了 ${item.ref_count} 个挂载容器，当前列出 ${rows.length} 个。可通过「检查卷」核对实时挂载。`
     : category === 'volumes' && item.ref_count == null ? '挂载状态未知，可通过「检查卷」核对。' : '';
-  const relationships = maintenanceTable('关联容器',['名称','状态','Compose 服务','镜像'],rows,referenceNote || '当前快照中无关联容器。');
+  const columns = ['名称','状态','Compose 服务','镜像'];
+  if (category === 'compose') columns.push('日志');
+  const relationships = maintenanceTable('关联容器',columns,rows,referenceNote || '当前快照中无关联容器。');
   page.append(summary,relationships);
   if (hiddenReferences && rows.length) relationships.append(workspaceText('p',referenceNote,'work-note resource-detail-note'));
   return page;
