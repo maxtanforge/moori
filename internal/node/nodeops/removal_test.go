@@ -9,7 +9,6 @@ import (
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/volume"
-	"github.com/docker/docker/errdefs"
 
 	"github.com/maxtanforge/moori/internal/core/nodeops"
 )
@@ -76,7 +75,7 @@ func (d *removalDocker) VolumeRemove(_ context.Context, name string, force bool)
 	}
 	return nil
 }
-func TestRemovalPreservesNetworksAndKeepsVolumesUnlessSelected(t *testing.T) {
+func TestRemovalPreservesVolumesAndRejectsCombinedDeletion(t *testing.T) {
 	for _, compose := range []bool{false, true} {
 		for _, removeVolumes := range []bool{false, true} {
 			d := &removalDocker{compose: compose}
@@ -86,7 +85,13 @@ func TestRemovalPreservesNetworksAndKeepsVolumesUnlessSelected(t *testing.T) {
 				req.Target = "app"
 			}
 			result, err := (Runner{Docker: d}).Run(context.Background(), req)
-			if err != nil || len(d.removed) != 1 || (len(d.volumes) == 1) != removeVolumes {
+			if removeVolumes {
+				if !errors.Is(err, nodeops.ErrInvalid) || len(d.removed)+len(d.stopped)+len(d.volumes) != 0 {
+					t.Fatal("combined removal mutated resources", err)
+				}
+				continue
+			}
+			if err != nil || len(d.removed) != 1 || len(d.volumes) != 0 {
 				t.Fatalf("compose=%v selected=%v removed=%v volumes=%v err=%v", compose, removeVolumes, d.removed, d.volumes, err)
 			}
 			if compose {
@@ -98,32 +103,6 @@ func TestRemovalPreservesNetworksAndKeepsVolumesUnlessSelected(t *testing.T) {
 				t.Fatal(d)
 			}
 		}
-	}
-}
-
-func TestSharedVolumeFailureReportsContainerAlreadyRemoved(t *testing.T) {
-	d := &removalDocker{volumeErr: errdefs.Conflict(errors.New("in use"))}
-	_, err := (Runner{Docker: d}).Run(context.Background(), nodeops.Request{Action: nodeops.ContainerRemove, Target: strings.Repeat("a", 64), RemoveVolumes: true})
-	if err == nil || !strings.Contains(err.Error(), "容器已删除") || len(d.removed) != 1 {
-		t.Fatal(err, d.removed)
-	}
-}
-
-func TestComposeCleanupContinuesAfterAReferencedVolume(t *testing.T) {
-	d := &removalDocker{compose: true, volumeErr: errdefs.Conflict(errors.New("in use")), extraMounts: []container.MountPoint{
-		{Type: "volume", Name: "another_local_volume"}, {Type: "volume", Name: "cluster_data"},
-	}}
-	_, err := (Runner{Docker: d}).Run(context.Background(), nodeops.Request{Action: nodeops.ComposeRemove, Target: "app", RemoveVolumes: true})
-	if err == nil || !strings.Contains(err.Error(), "app_data") || strings.Join(d.volumes, ",") != "app_data,another_local_volume" {
-		t.Fatalf("cleanup error=%v volumes=%v", err, d.volumes)
-	}
-}
-
-func TestContainerCleanupPreservesComposeAndNonLocalVolumes(t *testing.T) {
-	d := &removalDocker{extraMounts: []container.MountPoint{{Type: "volume", Name: "compose_owned"}, {Type: "volume", Name: "cluster_data"}}}
-	_, err := (Runner{Docker: d}).Run(context.Background(), nodeops.Request{Action: nodeops.ContainerRemove, Target: strings.Repeat("a", 64), RemoveVolumes: true})
-	if err != nil || strings.Join(d.volumes, ",") != "app_data" {
-		t.Fatalf("cleanup error=%v volumes=%v", err, d.volumes)
 	}
 }
 

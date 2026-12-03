@@ -67,6 +67,9 @@ func Mount(mux *http.ServeMux, store *storage.Store, views ViewOptions) {
 	mux.HandleFunc("POST /api/v1/agents", h.guard(h.createAgentToken))
 	mux.HandleFunc("GET /api/v1/nodes/{agent}/resources", h.guard(h.agentResources))
 	mux.HandleFunc("POST /api/v1/nodes/{agent}/display-name", h.guard(h.setNodeDisplayName))
+	mux.HandleFunc("GET /api/v1/nodes/{agent}/volumes/{volume}/grants", h.guard(h.listVolumeGrants))
+	mux.HandleFunc("PUT /api/v1/nodes/{agent}/volumes/{volume}/grants", h.guard(h.setVolumeGrant))
+	mux.HandleFunc("DELETE /api/v1/nodes/{agent}/volumes/{volume}/grants", h.guard(h.setVolumeGrant))
 	mux.HandleFunc("POST /api/v1/nodes/{agent}/operations", h.guard(h.submitNodeOperation))
 	mux.HandleFunc("GET /api/v1/nodes/{agent}/operations", h.guard(h.listNodeOperationHistory))
 	mux.HandleFunc("GET /api/v1/nodes/{agent}/operations/{operation}", h.guard(h.getNodeOperation))
@@ -269,6 +272,8 @@ func writeError(w http.ResponseWriter, err error) {
 	var code, message string
 	var status int
 	switch {
+	case errors.Is(err, storage.ErrVolumeGrantRequired):
+		code, message, status = "volume_grant_required", err.Error(), http.StatusForbidden
 	case errors.Is(err, storage.ErrAccessDenied):
 		code, message, status = "access_denied", "project action is not granted", http.StatusForbidden
 	case errors.Is(err, storage.ErrForbidden):

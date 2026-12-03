@@ -88,3 +88,44 @@ func externalNames(items map[string]resource) []string {
 	slices.Sort(names)
 	return names
 }
+
+// RequiredVolumeGrants returns the strongest mount access requested for each
+// external Docker volume. A declaration without a mount still requires access.
+func (r Release) RequiredVolumeGrants() (map[string]string, error) {
+	var doc compose
+	if err := json.Unmarshal([]byte(r.document), &doc); err != nil {
+		return nil, err
+	}
+	modes := make(map[string]string)
+	for _, v := range doc.Volumes {
+		if v.External {
+			modes[v.Name] = "ro"
+		}
+	}
+	for _, svc := range doc.Services {
+		for _, mount := range svc.Volumes {
+			parts := strings.Split(mount, ":")
+			if v := doc.Volumes[parts[0]]; v.External && (len(parts) != 3 || parts[2] != "ro") {
+				modes[v.Name] = "rw"
+			}
+		}
+	}
+	return modes, nil
+}
+
+func CheckVolumeGrants(required, granted map[string]string) error {
+	for name, mode := range required {
+		if granted[name] != "rw" && !(mode == "ro" && granted[name] == "ro") {
+			return fmt.Errorf("external volume %q requires %s authorization", name, mode)
+		}
+	}
+	return nil
+}
+
+func (r Release) ValidateVolumeGrants(granted map[string]string) error {
+	required, err := r.RequiredVolumeGrants()
+	if err != nil {
+		return err
+	}
+	return CheckVolumeGrants(required, granted)
+}

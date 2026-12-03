@@ -37,6 +37,7 @@ docker compose -f deploy/compose.example.yml up -d
 | 要做什么 | 文档 |
 | --- | --- |
 | 管理容器和共享镜像仓库，维护 Docker 资源 | [Docker 资源管理](docs/docker-management.md) |
+| 配置应用私有卷、授权已有卷并迁移宿主机绑定 | [部署卷](docs/deployment-volumes.md) |
 | 在节点粘贴 YAML 创建项目，维护已有 Compose 源文件 | [Compose 支持范围](docs/compose-support.md) |
 | 从 Gitea Actions 或其他 CI 部署到多个节点 | [CI Token、部署 API 和 Webhook](docs/integrations.md) |
 | 查看节点健康、容器指标与告警 | [监控](docs/observability.md) |

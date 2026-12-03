@@ -148,7 +148,7 @@ func TestExternalSnapshotWithoutNodeCannotBeDispatched(t *testing.T) {
 	artifact, err := release.Compile(ctx, []byte(`services: {app: {image: 'nginx@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', volumes: ['data:/data']}}
 volumes: {data: {name: old-data, external: true}}`), nil, nil, nil)
 	must(err)
-	snapshot, err := artifact.Bind(release.Binding{Target: "target", ConfigVersion: "legacy", HealthTimeout: time.Minute})
+	snapshot, err := artifact.Bind(release.Binding{Target: "target", ConfigVersion: "legacy", HealthTimeout: time.Minute, VolumeGrants: map[string]string{"old-data": "rw"}})
 	must(err)
 	_, err = store.db.Exec("INSERT INTO deployments(id,project,caller,request_key,target,release_id,digest,state) VALUES ('queued','project','former-admin','key','target','console-template-old',?,'queued')", snapshot.Digest())
 	must(err)

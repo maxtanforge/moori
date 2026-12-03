@@ -65,7 +65,25 @@ Compose 默认读取仓库中的 `compose.yaml`，用 `MOORI_COMPOSE_FILE` 更�
 
 Compose 使用 `"kind": "compose"`，配置保留 project、target、node，省略 container 和 repository。脚本默认读取 `compose.yaml`，使用 `MOORI_IMAGE` 更新 web 服务。多服务用 `MOORI_IMAGES` 指定服务到摘要的映射。可通过 `repositories` 指定允许的仓库域名，否则首次声明从已校验的服务镜像中登记域名。
 
-独立容器的可选 `runtime` 用于首次创建，例如 `{"ports":["8080:80"],"restart":"unless-stopped","resources":{"memory_bytes":268435456}}`。命名卷由所属部署环境创建或复用。后续可以省略 runtime；更新 env 和 label 使用下文的顶层字段。只提交镜像时保留原运行配置。如果声明中的运行配置改变，服务会返回 `runtime_changed`。需要随 Git 一起变更服务拓扑或挂载时，使用 Compose 声明。
+独立容器的可选 `runtime` 用于首次创建。在应用仓库的配置中，例如可以添加以下字段：
+
+```json
+{
+  "runtime": {
+    "ports": ["8080:80"],
+    "restart": "unless-stopped",
+    "resources": {"memory_bytes": 268435456},
+    "volumes": ["state:/var/lib/app"],
+    "external_volumes": ["shared-assets:/srv/assets:ro"]
+  }
+}
+```
+
+`volumes` 中的 `state` 是环境私有的逻辑名称。同一节点上另一个环境也声明 `state` 时有自己的数据。 `external_volumes` 中的 `shared-assets` 是目标节点上已有卷的完整 Docker 名称。服务挂载省略模式时请求读写权限。只读授权应显式填写 `:ro`。
+
+若首次声明校验通过、仅缺少外部卷授权，Moori 登记该来源的部署环境，等待管理员在节点的卷详情中授权。此时应用尚未启动。授权后，使用相同声明和幂等键重试。撤销授权后，下一次发布会重新核验卷和模式，已运行的实例继续使用原挂载。[部署卷](deployment-volumes.md)
+
+后续发布可以省略 `runtime`。只提交镜像时沿用当前挂载。改变已登记的运行配置会返回 `runtime_changed`。更新环境变量和标签可使用下文的顶层字段。需要随 Git 一起变更服务拓扑或挂载时，使用 Compose 声明。
 
 将同一环境改绑至另一节点时，在声明里填新 `node`、当前 `expected_revision`，并用 `rebind_from` 指明原 node、generation 和 instance_id。管理员可以在部署环境 API 中读取这些值。令牌需要同时获准访问原节点和新节点。旧节点上的数据和容器需要另行安排迁移。
 
@@ -192,6 +210,10 @@ moori issue-ci-token -id build-test-1 -project team -target test -ttl 24h
   "repository": "registry.example"
 }
 ```
+
+需要挂载环境私有卷或已授权外部卷时，在创建 Webhook 表单中选好节点和容器，再从「卷授权环境」选择对应的部署环境。API 请求须同时携带 `project`、`target` 和该环境当前的 `instance_id`。管理员可以用 `GET /api/v1/ci/container-target?node=local&generation=1&container=web` 查询这一实例。Webhook 每次发布使用该环境在当前节点代次的有效卷授权。
+
+旧版签发的 Webhook 和创建时未选环境的 Webhook 均只按容器名发布，遇到需要环境卷授权的挂载会失败。部署环境删除后以同名重建会生成新的实例 ID。Webhook 列表会标明旧实例绑定已失效。需使用新实例时，撤销原 Webhook，选择新环境重新签发并更新流水线凭证。
 
 拉取私有镜像时，可在上述请求中添加 `registry_id` 指定共享凭证，也可省略以自动匹配。匹配要求注册表域名相同，仓库路径符合登记的前缀。Webhook 接受上述域名和端口下镜像的固定摘要。[共享 Registry 凭证](docker-management.md#registry)
 

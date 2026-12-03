@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +20,19 @@ var (
 	ErrNodeOperationsUnavailable = errors.New("this node has not recently advertised Docker management")
 	ErrNodeOperationsBusy        = errors.New("too many Docker operations are waiting for this node")
 )
+
+var volumePolicyActions = []nodeops.Action{
+	nodeops.ContainerCreate, nodeops.ContainerReplace, nodeops.ContainerRelease, nodeops.ContainerRename,
+	nodeops.ComposeSourceCreate, nodeops.ComposeSourcePreview, nodeops.ComposeSourceSave, nodeops.ComposeSourceDeploy,
+}
+
+func volumePolicyActionSQL() string {
+	names := make([]string, len(volumePolicyActions))
+	for i, action := range volumePolicyActions {
+		names[i] = "'" + string(action) + "'"
+	}
+	return "(" + strings.Join(names, ",") + ")"
+}
 
 const nodeCapabilityTTL = 2 * time.Minute
 const nodeOperationStartWindow = 15 * time.Second
@@ -102,7 +116,7 @@ func (s *Store) StartLocalNodeOperation(ctx context.Context, token string, gener
 }
 
 func (s *Store) admitNodeOperation(ctx context.Context, token, agent string, generation int64, req nodeops.Request, now time.Time, immediate bool) (nodeops.Operation, error) {
-	if req.Action == nodeops.ContainerRelease {
+	if req.Action == nodeops.ContainerRelease || req.CIDeclaration || req.CIVolumeOwner != "" || len(req.CIVolumeGrants) != 0 || len(req.CIRuntime) != 0 || req.ReleaseConfig != nil {
 		return nodeops.Operation{}, ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -139,6 +153,14 @@ func (s *Store) queueNodeOperationUntil(ctx context.Context, tx *sql.Tx, actor, 
 		req.Generation != 0 && req.Generation != generation || now.IsZero() || req.Validate() != nil {
 		return op, ErrInvalid
 	}
+	if req.Action == nodeops.ContainerRelease || req.CIDeclaration {
+		if err := containerVolumeAuthority(ctx, tx, agent, generation, &req); err != nil {
+			return op, err
+		}
+		if err := checkDeploymentVolumeGrants(req.Edit.RequiredVolumeGrants(), req.CIVolumeGrants); err != nil {
+			return op, err
+		}
+	}
 	if err := guardAgentWorkload(ctx, tx, agent, generation, &req); err != nil {
 		return op, err
 	}
@@ -166,6 +188,11 @@ func (s *Store) queueNodeOperationUntil(ctx context.Context, tx *sql.Tx, actor, 
 	}
 	if err := requireNodeCapability(ctx, tx, agent, generation, nodecaps.Operation(req.Action)); err != nil {
 		return op, err
+	}
+	if slices.Contains(volumePolicyActions, req.Action) {
+		if err := requireNodeCapability(ctx, tx, agent, generation, nodecaps.NamedVolumes); err != nil {
+			return op, err
+		}
 	}
 	if req.CIDeclaration {
 		if err := requireNodeCapability(ctx, tx, agent, generation, nodecaps.CIDeclaration); err != nil {
@@ -357,6 +384,7 @@ func (s *Store) claimNodeOperation(ctx context.Context, tx *sql.Tx, agent string
  AND NOT EXISTS(SELECT 1 FROM agent_upgrades u WHERE u.agent=q.agent AND u.generation=q.generation AND u.active=1)
  AND NOT EXISTS (SELECT 1 FROM agent_credentials c WHERE c.agent=q.agent AND c.generation=q.generation
  AND (NOT EXISTS(SELECT 1 FROM json_each(c.reported_capabilities) WHERE value=q.action||'/1')
+ OR (q.action IN `+volumePolicyActionSQL()+` AND NOT EXISTS(SELECT 1 FROM json_each(c.reported_capabilities) WHERE value=?))
  OR (EXISTS(SELECT 1 FROM ci_declaration_runs r WHERE r.operation=q.id)
  AND NOT EXISTS(SELECT 1 FROM json_each(c.reported_capabilities) WHERE value='container.declare/1'))
  OR (q.action='container.release' AND json_extract(q.request,'$.ci_config_ciphertext') IS NOT NULL
@@ -370,7 +398,7 @@ func (s *Store) claimNodeOperation(ctx context.Context, tx *sql.Tx, agent string
  AND (q.mutation=0 OR (`+restoredNodeMutationAllowed+` AND NOT `+nodeHasActiveRecoveryEvidence+` AND NOT EXISTS (
   SELECT 1 FROM target_slots t JOIN deployments d ON t.deployment_id=d.id WHERE d.agent=q.agent
   ))) ORDER BY q.created_ms,q.rowid LIMIT 1`,
-		agent, generation, ms, s.ciContainerConfigKey != (SecretKey{}), nodecaps.ReleaseConfig, nodecaps.RepositoryMigration, agent, generation, ms, ms, ms).Scan(&id, &action, &raw)
+		agent, generation, ms, s.ciContainerConfigKey != (SecretKey{}), nodecaps.NamedVolumes, nodecaps.ReleaseConfig, nodecaps.RepositoryMigration, agent, generation, ms, ms, ms).Scan(&id, &action, &raw)
 	if err != nil {
 		return req, none, err
 	}
@@ -402,8 +430,48 @@ func (s *Store) claimNodeOperation(ctx context.Context, tx *sql.Tx, agent string
 		}
 		return req, none, sql.ErrNoRows
 	}
+	if req.Action == nodeops.ContainerRelease || req.CIDeclaration {
+		original := req.CIVolumeGrants
+		originalOwner := req.CIVolumeOwner
+		if err = containerVolumeAuthority(ctx, tx, agent, generation, &req); err == nil {
+			if originalOwner != req.CIVolumeOwner {
+				err = ErrAccessDenied
+			}
+			// An operation can lose access while queued, but cannot gain new access.
+			for name, mode := range req.CIVolumeGrants {
+				before := original[name]
+				if before == "" {
+					delete(req.CIVolumeGrants, name)
+				} else if before == "ro" && mode == "rw" {
+					req.CIVolumeGrants[name] = "ro"
+				}
+			}
+		}
+		if err == nil {
+			err = checkDeploymentVolumeGrants(req.Edit.RequiredVolumeGrants(), req.CIVolumeGrants)
+		}
+		if errors.Is(err, ErrAccessDenied) {
+			if _, e := tx.ExecContext(ctx, "UPDATE node_operations SET state='failed',completed_ms=?,request='{}',error='Deployment environment volume authority changed.' WHERE id=?", ms, id); e != nil {
+				return req, none, e
+			}
+			if e := tx.Commit(); e != nil {
+				return req, none, e
+			}
+			return req, none, sql.ErrNoRows
+		}
+		if err != nil {
+			return req, none, err
+		}
+	}
 	if err := req.Validate(); err != nil {
-		return req, none, err
+		// Older queued writes may use a mount type that this controller now rejects.
+		if _, e := tx.ExecContext(ctx, "UPDATE node_operations SET state='failed',completed_ms=?,request='{}',error='Queued operation is incompatible with the current deployment policy.' WHERE id=?", ms, id); e != nil {
+			return req, none, e
+		}
+		if e := tx.Commit(); e != nil {
+			return req, none, e
+		}
+		return req, none, sql.ErrNoRows
 	}
 	if err := guardAgentWorkload(ctx, tx, agent, generation, &req); err != nil {
 		if !errors.Is(err, ErrAccessDenied) {
@@ -518,6 +586,12 @@ func (s *Store) CompleteNodeOperation(ctx context.Context, agent string, generat
 		}
 		if state == nodeops.Succeeded && (action == nodeops.ContainerRelease || action == nodeops.ContainerCreate) {
 			if err := recordCIDeclaredContainer(ctx, tx, id, result); err != nil {
+				return err
+			}
+		}
+		if action == nodeops.VolumeDelete && state == nodeops.Succeeded {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM volume_grants WHERE agent=? AND generation=?
+    AND volume=(SELECT json_extract(request,'$.target') FROM node_operations WHERE id=?)`, agent, generation, id); err != nil {
 				return err
 			}
 		}

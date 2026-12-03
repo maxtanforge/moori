@@ -98,3 +98,99 @@ func TestSecretBindingsRejectOverlappingVolumeTargets(t *testing.T) {
 		}
 	}
 }
+
+func TestExternalVolumeRequiresGrantAtBind(t *testing.T) {
+	r, err := Compile(t.Context(), []byte(`{"services":{"app":{"image":"nginx@`+digest+`","volumes":["data:/db:ro"]}},"volumes":{"data":{"external":true,"name":"db-prod"}}}`), nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.Bind(Binding{Target: "target", ConfigVersion: "1", HealthTimeout: time.Minute}); err == nil {
+		t.Fatal("external volume accepted without grant")
+	}
+}
+
+func TestSnapshotCapturesOnlyUsedGrantsAndReadsLegacyHistory(t *testing.T) {
+	r, err := Compile(t.Context(), []byte(`{"services":{"app":{"image":"nginx@`+digest+`","volumes":["data:/a:ro","data:/b"]}},"volumes":{"data":{"name":"db","external":true}}}`), nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := Binding{Target: "prod", ConfigVersion: "v", HealthTimeout: time.Minute, VolumeGrants: map[string]string{"db": "ro"}}
+	if _, err := r.Bind(b); err == nil {
+		t.Fatal("accepted write through ro grant")
+	}
+	b.VolumeGrants = map[string]string{"db": "rw", "unrelated": "rw"}
+	b.RequireExistingVolumes = true
+	s, err := r.Bind(b)
+	if err != nil || strings.Contains(s.JSON(), "unrelated") {
+		t.Fatalf("snapshot: %s %v", s.JSON(), err)
+	}
+	v, err := Verify(t.Context(), s.JSON(), s.Digest())
+	if err != nil || !v.RequireExistingVolumes {
+		t.Fatalf("verify %v %v", v, err)
+	}
+	legacy, err := r.bind(b, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, err := ParseSnapshot(t.Context(), legacy.JSON(), legacy.Digest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	modes, err := history.RequiredVolumeGrants()
+	if err != nil || modes["db"] != "rw" {
+		t.Fatal(modes, err)
+	}
+	if _, err := Verify(t.Context(), legacy.JSON(), legacy.Digest()); err == nil {
+		t.Fatal("legacy external snapshot executed without grants")
+	}
+}
+
+func TestDeclarativeLongNamedMountAndRollback(t *testing.T) {
+	r, err := Compile(t.Context(), []byte(`services:
+  app:
+    image: nginx@`+digest+`
+    volumes:
+      - {type: volume, source: shared, target: /shared, read_only: true}
+      - {type: volume, source: data, target: /db}
+volumes: {shared: {name: db_ro, external: true}, data: {}}
+`), nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := r.Bind(Binding{Target: "prod", ConfigVersion: "v3", HealthTimeout: time.Minute, VolumeGrants: map[string]string{"db_ro": "ro"}, ForceRecreate: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ForVolumeRollback(nil, strings.Repeat("a", 32)); err == nil {
+		t.Fatal("rollback trusted stale authorization")
+	}
+	replay, err := s.ForVolumeRollback(map[string]string{"db_ro": "rw"}, strings.Repeat("a", 32))
+	if err != nil || !replay.RequiresExistingVolumes() || s.Digest() == replay.Digest() || s.ReleaseDigest() != replay.ReleaseDigest() {
+		t.Fatalf("rollback: %v %v", replay, err)
+	}
+	v, err := Verify(t.Context(), replay.JSON(), replay.Digest())
+	if err != nil || !v.ForceRecreate || !strings.Contains(v.Compose, "shared:/shared:ro") {
+		t.Fatal(v, err)
+	}
+}
+
+func TestBindRequiresOnlyPreviouslyMaterializedPrivateVolumeKeys(t *testing.T) {
+	r, err := Compile(t.Context(), []byte(`{"services":{"app":{"image":"nginx@`+digest+`"}},"volumes":{"new":{},"old":{},"shared":{"external":true,"name":"my-db"}}}`), nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := r.Bind(Binding{Target: "prod", ConfigVersion: "1", HealthTimeout: time.Minute, VolumeGrants: map[string]string{"my-db": "ro"}, ExistingVolumeKeys: []string{"removed", "old", "shared", "old"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(s.PrivateVolumeKeys(), ","); got != "new,old" {
+		t.Fatal(got)
+	}
+	if got := strings.Join(s.ExistingVolumeKeys(), ","); got != "old" {
+		t.Fatal(got)
+	}
+	v, err := Verify(t.Context(), s.JSON(), s.Digest())
+	if err != nil || strings.Join(v.ExistingVolumeKeys, ",") != "old" {
+		t.Fatal(v, err)
+	}
+}

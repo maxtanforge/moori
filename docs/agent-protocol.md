@@ -38,13 +38,14 @@ Moori 采用单活主服务、多 Agent 和 SQLite。本机 Docker 使用进程�
 
 协议主版本定义会话语义。连接建立后双方协商能力及其版本，主服务向界面报告每个节点实际支持的操作。未知的可选能力可以跳过；没有共同主版本或操作所需能力时，提交前明确报告版本不兼容。协议主版本与产品发布版本独立演进。新增可选能力仅影响该能力的使用者；变更已有字段含义、授权范围或幂等语义时须分配新的能力版本。认证失败即结束握手。
 
-部署已进入队列后，如果目标 Agent 重连并报告缺少该部署需要的 Compose 或密钥能力，下一次领取任务时，主服务将尚未派发的部署标记为失败。部署记录显示缺少的能力，同一节点可继续领取其他兼容任务。
+部署已进入队列后，如果目标 Agent 重连并报告缺少该部署需要的 Compose、命名卷或密钥能力，下一次领取任务时，主服务将尚未派发的部署标记为失败。部署记录显示缺少的能力，同一节点可继续领取其他兼容任务。
 
 控制连接使用 `moori.agent.v1` 子协议，在内部握手的 `X-Moori-Capabilities` 头中交换能力。双方必须支持 `control/1`。节点资源接口的 `capabilities` 字段列出协商成功的能力。定义见 [能力列表](../internal/core/nodecaps/capabilities.go)。
 
 | 操作 | 相关能力与约束 |
 | --- | --- |
-| 受管 Compose 部署 | 需要 `deployment.compose/1`，绑定密钥时还需要 `deployment.secrets/1` |
+| 受管 Compose 部署 | 需要 `deployment.compose/1` 和 `deployment.named-volumes/1`，绑定密钥时还需要 `deployment.secrets/1` |
+| 独立容器部署及 Compose 源文件预览、保存、部署 | 需要 `deployment.named-volumes/1` 及对应的节点操作能力。升级主服务及 Agent 后核对协商结果。 |
 | 日志与终端 | `stream.logs/1`、`stream.terminal/1` 分别建立独立的数据流 |
 | 独立容器改名 | `container.rename/1` 以完整容器 ID 和原名校验，支持单独改名或随配置修改一起替换 |
 | 独立容器版本更新 | `container.release/1` 按摘要更新绑定的独立容器。主服务校验新镜像源域名，节点复核容器身份和候选镜像 |

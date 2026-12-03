@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -20,6 +21,9 @@ func LocalCompose(dockerPath string) Apply {
 		defer cancel()
 		inspectCtx, done := context.WithTimeout(ctx, 10*time.Second)
 		err := checkExternalResources(inspectCtx, plan.Compose, dockerInspectResources(dockerPath))
+		if err == nil {
+			plan.Compose, err = prepareComposeDocument(inspectCtx, dockerPath, plan)
+		}
 		done()
 		if err != nil {
 			if ctx.Err() != nil {
@@ -66,4 +70,19 @@ func dockerInspectResources(dockerPath string) inspectResources {
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
 		return cmd.Output()
 	}
+}
+
+func prepareComposeDocument(ctx context.Context, dockerPath string, plan Plan) (string, error) {
+	var model struct{ Volumes map[string]VolumeDefinition }
+	if err := json.Unmarshal([]byte(plan.Compose), &model); err != nil {
+		return "", err
+	}
+	if len(model.Volumes) == 0 {
+		return plan.Compose, nil
+	}
+	refs, err := PrepareProjectVolumes(ctx, dockerPath, plan.Project, model.Volumes, ProjectVolumePolicy{Owner: plan.VolumeOwner, RequireExisting: plan.RequireExistingVolumes, ExistingKeys: plan.ExistingVolumeKeys})
+	if err != nil {
+		return "", err
+	}
+	return pinComposeVolumes(plan.Compose, refs)
 }

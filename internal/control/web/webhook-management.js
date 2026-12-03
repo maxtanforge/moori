@@ -50,11 +50,14 @@ export async function listContainerWebhooks(after = '', history = []) {
       settingsTableEntry(hook.container,hook.id),
       settingsTableEntry(workspaceNodeName(hook.node),hook.node + ' · 第 ' + hook.generation + ' 代'),
       settingsTableEntry(registryHost(hook.repository.split('/')[0]),hook.registry_id ? (hook.registry_name || '已指定共享仓库凭证') : '自动匹配共享仓库凭证'),
+      hook.instance_id
+        ? settingsTableEntry(hook.project + ' / ' + hook.target,(hook.environment_current ? '实例 ' : '绑定已失效 · 原实例 ') + hook.instance_id)
+        : settingsTableEntry('未绑定','无环境卷授权'),
       revoke
     ];
   });
   showSettingsList('Webhook 管理',settingsCreateButton('新建 Webhook',() => goToConsoleView(webhookCreatePath)),
-    ['容器','节点','允许的镜像仓库主机','操作'],rows,'暂无容器发布 Webhook。',
+    ['容器','节点','允许的镜像仓库主机','卷授权环境','操作'],rows,'暂无容器发布 Webhook。',
     tablePageControls(result,listContainerWebhooks));
 }
 
@@ -118,15 +121,32 @@ export function editContainerWebhook(draft = {}) {
   let registries;
   let readingRegistries = false;
 
+  const containerField = field('container','容器名称',{...nameInput,required:true,value:draft.container || ''});
+  const containerInput = containerField.querySelector('input');
+  const environmentField = field('instance_id','卷授权环境',{disabled:true},'select');
+  const environment = environmentField.querySelector('select');
+  const environmentStatus = workspaceText('p','','webhook-node-status');
+  environmentStatus.setAttribute('role','status');
+  let candidate;
+  let lookup = 0;
+  resetEnvironment();
+
   let working = false;
   const canSubmit = () => !working && Number(node.selectedOptions[0]?.dataset.generation) > 0;
-  const form = managedForm([nodeField,field('container','容器名称',{...nameInput,required:true,value:draft.container || ''}),
+  const form = managedForm([nodeField,containerField,environmentField,environmentStatus,
     repository,repositoryHint,privateScope],'创建 Webhook',async (data,form) => {
     const binding = {
       node:data.get('node'),generation:Number(node.selectedOptions[0]?.dataset.generation),
       container:data.get('container').trim(),repository:registryHost(data.get('repository')),
       ...(data.get('registry_id') ? {registry_id:data.get('registry_id')} : {})
     };
+    if (data.get('instance_id')) {
+      if (candidate?.instance_id !== data.get('instance_id') || candidate.node !== binding.node ||
+          candidate.generation !== binding.generation || candidate.container !== binding.container) {
+        throw new Error('节点或容器已改变，请重新选择卷授权环境。');
+      }
+      Object.assign(binding,{instance_id:candidate.instance_id,project:candidate.project,target:candidate.target});
+    }
     if (!binding.repository) throw new Error('请输入镜像仓库主机，可包含端口。');
     working = true;
     refresh.disabled = true;
@@ -150,7 +170,9 @@ export function editContainerWebhook(draft = {}) {
   form.method = 'post';
   const submit = form.querySelector('button[type=submit]');
   submit.disabled = true;
-  node.addEventListener('change',() => { submit.disabled = !canSubmit(); });
+  node.addEventListener('change',() => { submit.disabled = !canSubmit(); void loadEnvironment(); });
+  containerInput.addEventListener('input',resetEnvironment);
+  containerInput.addEventListener('change',loadEnvironment);
   repository.querySelector('input').addEventListener('input',updateRegistryScope);
   privateScope.addEventListener('toggle',() => {
     if (privateScope.open && !registries && !readingRegistries) void loadRegistries();
@@ -197,10 +219,43 @@ export function editContainerWebhook(draft = {}) {
     }
     node.value = options.has(selection) ? selection : '';
     submit.disabled = !canSubmit();
+    void loadEnvironment();
     refresh.hidden = !failed && options.size > 0;
     nodeStatus.textContent = failed ? (options.size ? '节点列表更新失败，已显示可用的节点记录。' : '无法读取节点。') :
       (options.size ? '' : '暂无可绑定的节点。');
     nodeStatus.hidden = !nodeStatus.textContent;
+  }
+
+  function resetEnvironment() {
+    lookup++;
+    candidate = undefined;
+    environment.replaceChildren();
+    option(environment,'','不绑定环境卷权限');
+    environment.disabled = true;
+    environmentStatus.textContent = '';
+  }
+
+  async function loadEnvironment() {
+    resetEnvironment();
+    const generation = Number(node.selectedOptions[0]?.dataset.generation);
+    const container = containerInput.value.trim();
+    if (!node.value || !generation || !container || !containerInput.validity.valid) return;
+    const current = lookup;
+    const params = new URLSearchParams({node:node.value,generation,container});
+    try {
+      const target = await request('/api/v1/ci/container-target?' + params);
+      if (current !== lookup || !form.isConnected) return;
+      if (target.assignment_mismatch || !target.instance_id) {
+        environmentStatus.textContent = '部署环境与当前节点绑定不一致。';
+        return;
+      }
+      candidate = target;
+      option(environment,target.instance_id,target.project + ' / ' + target.target + ' · ' + target.instance_id);
+      environment.disabled = false;
+    } catch (error) {
+      if (current === lookup && form.isConnected) environmentStatus.textContent = error.status === 404 ?
+        '当前节点与容器尚未登记部署环境。' : '无法读取部署环境。请重新打开表单后再绑定卷权限。';
+    }
   }
 
   async function loadRegistries() {

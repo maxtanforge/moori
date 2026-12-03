@@ -61,7 +61,7 @@ func TestDeploymentPreflightAndDowngradedAgent(t *testing.T) {
 	if _, err = s.AdmitSnapshot(ctx, admission, snap); !errors.Is(err, nodecaps.ErrIncompatible) {
 		t.Fatalf("missing deployment capability: %v", err)
 	}
-	if err = s.RecordAgentCapabilities(ctx, "edge", generation, []string{nodecaps.Control, nodecaps.Deployment}); err != nil {
+	if err = s.RecordAgentCapabilities(ctx, "edge", generation, []string{nodecaps.Control, nodecaps.Deployment, nodecaps.NamedVolumes}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = s.AdmitSnapshot(ctx, admission, snap); err != nil {
@@ -90,7 +90,7 @@ func TestDeploymentPreflightAndDowngradedAgent(t *testing.T) {
 	if _, err = s.db.Exec(`UPDATE snapshots SET document=json_set(document,'$.secrets',json('{"key":"v1"}')) WHERE deployment_id='secret-release'`); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.RecordAgentCapabilities(ctx, "edge", generation, []string{nodecaps.Control, nodecaps.Deployment}); err != nil {
+	if err = s.RecordAgentCapabilities(ctx, "edge", generation, []string{nodecaps.Control, nodecaps.Deployment, nodecaps.NamedVolumes}); err != nil {
 		t.Fatal(err)
 	}
 	offer, err := s.NextOffer(ctx, "edge", generation, time.Now(), time.Minute)
@@ -99,5 +99,42 @@ func TestDeploymentPreflightAndDowngradedAgent(t *testing.T) {
 	}
 	if err = s.db.QueryRow("SELECT state,last_reason FROM deployments WHERE id='secret-release'").Scan(&state, &reason); err != nil || state != "failed" || !strings.Contains(reason, nodecaps.Secrets) {
 		t.Fatalf("secret capability change: %s %q %v", state, reason, err)
+	}
+}
+
+func TestNamedVolumePolicyRequiresUpdatedExecutionNode(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, filepath.Join(t.TempDir(), "policy.db"))
+	session, err := s.InitializeAdmin(ctx, "admin", "test password", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, gen, err := s.IssueAgentCredential(ctx, "edge", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	req := nodeops.Request{Action: nodeops.ContainerReplace, Target: strings.Repeat("a", 64), Edit: &nodeops.ContainerEdit{}}
+	if err = s.RecordNodeOperationCapability(ctx, "edge", gen, now); err != nil {
+		t.Fatal(err)
+	}
+	old := []string{nodecaps.Control, nodecaps.Operation(req.Action)}
+	if err = s.RecordAgentCapabilities(ctx, "edge", gen, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.QueueNodeOperation(ctx, session, "edge", gen, req, now); !errors.Is(err, nodecaps.ErrIncompatible) {
+		t.Fatalf("old executor accepted container replacement: %v", err)
+	}
+	if err = s.RecordAgentCapabilities(ctx, "edge", gen, nodecaps.Supported()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.QueueNodeOperation(ctx, session, "edge", gen, req, now); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.RecordAgentCapabilities(ctx, "edge", gen, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.NextNodeOperation(ctx, "edge", gen, now); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("downgraded worker received replacement: %v", err)
 	}
 }

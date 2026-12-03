@@ -14,7 +14,7 @@ func TestStandaloneContainerConfiguration(t *testing.T) {
 		{"missing pull registry", `{"action":"container.create","name":"media","edit":{"image":"app:v1","pull_scope":{"project":"team"}}}`, false},
 		{"pull local ID", `{"action":"container.create","name":"media","edit":{"image":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","pull_scope":{"project":"team","registry_id":"private"}}}`, false},
 		{"pull short local ID", `{"action":"container.create","name":"media","edit":{"image":"abcdefabcdef","pull_scope":{"project":"team","registry_id":"private"}}}`, false},
-		{"create", `{"action":"container.create","name":"media","edit":{"image":"nginx:alpine","binds":["/srv/media:/media:ro"],"volumes":["media-cache:/cache"]}}`, true},
+		{"host bind create", `{"action":"container.create","name":"media","edit":{"image":"nginx:alpine","binds":["/srv/media:/media:ro"],"volumes":["media-cache:/cache"]}}`, false},
 		{"inspect edit configuration", `{"action":"container.edit-config","target":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`, true},
 		{"invalid name", `{"action":"container.create","name":"a/b","edit":{"image":"nginx:alpine"}}`, false},
 		{"missing image", `{"action":"container.create","name":"media","edit":{}}`, false},

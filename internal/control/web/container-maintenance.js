@@ -117,7 +117,7 @@ export function editStandaloneContainer(page,node,item,view,mode,configuration =
     if (edit.image) summary.push(['镜像',edit.image]);
     if (edit.pull_scope) summary.push(['镜像仓库',image.registryName()]);
     if (edit.restart) summary.push(['重启策略',edit.restart]);
-    for (const [key,label] of [['ports','端口映射'],['volumes','命名卷'],['binds','Bind 挂载'],['networks','网络']]) {
+    for (const [key,label] of [['ports','端口映射'],['volumes','命名卷'],['networks','网络']]) {
       if (edit[key]) summary.push([label,edit[key].length ? edit[key].join(' · ') : '清空']);
     }
     if (edit.environment) summary.push(['环境变量',Object.keys(edit.environment).join('、')]);
@@ -202,45 +202,32 @@ function containerResourceEditor(current,item,host) {
 }
 
 function standaloneMountEditor(initial,view) {
-  const volumes = (view.volumes || []).map(volume => volume.name);
-  const rows = initial.filter(mount => ['volume','bind'].includes(mount.type)).flatMap(mount => {
-    const row = {type:mount.type,destination:mount.destination,mode:mount.read_only ? 'ro' : 'rw'};
-    if (mount.type === 'bind') return mount.source ? [{...row,bind:mount.source}] : [];
-    const volume = mount.name || (view.volumes || []).find(volume => volumeMount(mount,volume))?.name;
-    return volume ? [{...row,volume}] : [];
+  const volumes = view.volumes || [];
+  const rows = initial.filter(mount => mount.type === 'volume').flatMap(mount => {
+    const volume = mount.name || volumes.find(item => volumeMount(mount,item))?.name;
+    return volume ? [{volume,destination:mount.destination,mode:mount.read_only ? 'ro' : 'rw'}] : [];
   });
-  const choices = resourceChoiceOptions([...volumes,...rows.map(row => row.volume)]);
+  const choices = resourceChoiceOptions([...volumes.map(volume => volume.name),...rows.map(row => row.volume)]);
   const group = editorRows('volumes','卷挂载',rows,[
-    ['type','挂载类型',{options:[['volume','命名卷'],['bind','Bind']]}],
-    ['volume','命名卷',{options:choices,optionalOptions:true}],
-    ['bind','宿主机路径',{required:true,placeholder:'/srv/data'}],
+    ['volume','命名卷',{options:choices}],
     ['destination','容器路径',{required:true,placeholder:'/data'}],
     ['mode','权限',{options:[['rw','可读写'],['ro','只读']]}]
-  ],{addLabel:'添加挂载',configureRow:row => {
-    const type = row.querySelector('[data-field=type]');
-    const volume = row.querySelector('[data-field=volume]');
-    if (!volume.value && choices.length === 1) type.value = 'bind';
-    const bind = row.querySelector('[data-field=bind]');
-    const toggle = () => {
-      volume.parentElement.hidden = volume.disabled = type.value !== 'volume';
-      bind.parentElement.hidden = bind.disabled = type.value !== 'bind';
-    };
-    type.addEventListener('change',toggle);
-    toggle();
-  }});
-  group.card.append(workspaceText('p','Bind 仅用于有权管理该宿主机的管理员。请核对绝对路径和访问权限。','editor-hint'));
+  ],{addLabel:'添加挂载'});
+  const binds = initial.filter(mount => mount.type === 'bind');
+  if (binds.length) {
+    group.card.append(workspaceText('h4','现有宿主机绑定目录'),snapshotFacts(binds.map(mount => [
+      mount.source,mount.destination + (mount.read_only ? '（只读）' : '（读写）')
+    ])),workspaceText('p','此配置仅供查看。重建前需将宿主机绑定目录迁移到命名卷。','editor-hint'));
+  }
   return {card:group.card,read() {
-    const result = {volumes:[],binds:[]};
     const destinations = new Set();
-    for (const row of group.rows()) {
+    const volumes = group.rows().map(row => {
       const destination = row.destination.trim();
       if (destinations.has(destination)) throw new Error('每个挂载必须使用不同的容器路径。');
       destinations.add(destination);
-      const bind = row.type === 'bind';
-      const source = (bind ? row.bind : row.volume).trim();
-      result[bind ? 'binds' : 'volumes'].push(source + ':' + destination + (row.mode === 'ro' ? ':ro' : ''));
-    }
-    return result;
+      return row.volume + ':' + destination + (row.mode === 'ro' ? ':ro' : '');
+    });
+    return {volumes};
   }};
 }
 
@@ -380,7 +367,7 @@ export function editorRows(key,title,initial,columns,{addLabel,configureRow} = {
   };
 
   function updateState() {
-    const unavailable = columns.some(([, , {options,optionalOptions}]) => options && !optionalOptions && !getOptions(options).some(([value]) => value));
+    const unavailable = columns.some(([, , {options}]) => options && !getOptions(options).some(([value]) => value));
     add.disabled = unavailable;
     empty.hidden = list.children.length !== 0;
     empty.textContent = unavailable ? '暂无可选资源。' : '当前没有配置项。';
@@ -403,7 +390,7 @@ export function editorRows(key,title,initial,columns,{addLabel,configureRow} = {
 
   function appendRow(values) {
     const row = workspaceText('div','','editor-row');
-    for (const [column,label,{options,optionalOptions,tag = 'input',...settings}] of columns) {
+    for (const [column,label,{options,tag = 'input',...settings}] of columns) {
       let wrapper;
       if (options) {
         const choices = getOptions(options);
@@ -418,8 +405,7 @@ export function editorRows(key,title,initial,columns,{addLabel,configureRow} = {
       if (label) {
         control.setAttribute('aria-label',label);
         if (key !== 'networks') {
-          const mountSource = key === 'volumes' && (column === 'volume' || column === 'bind');
-          wrapper.prepend(workspaceText('span',mountSource ? '挂载来源' : label,'editor-field-caption'));
+          wrapper.prepend(workspaceText('span',label,'editor-field-caption'));
         }
       }
       row.append(wrapper);

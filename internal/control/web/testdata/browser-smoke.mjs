@@ -259,6 +259,29 @@ try {
         return [stale,sent?.container_id,view.textContent.includes('已人工核实')];
       } finally {window.fetch=savedFetch;window.confirm=savedConfirm;view.remove();}
     })()`);
+    for (const width of [390,1440]) {
+      await send('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===390},sessionId);
+      const layout = await evaluate(`(async()=>{
+        const {renderAgentUpgrade} = await import('/agent-upgrade.js');
+        const view = document.body.appendChild(document.createElement('section'));
+        view.className = 'work-panel';
+        const saved = window.fetch;
+        const container = '7'.repeat(64);
+        const installation = {container_id:container,install_mode:'external-compose',image_digest:'registry.test/agent@sha256:'+container};
+        try {
+          window.fetch = async()=>new Response(JSON.stringify({installation}));
+          renderAgentUpgrade(view,{id:'edge',upgrade:container,upgradeGeneration:1,upgradePreview:true},[]);
+          for(let i=0;i<50 && !view.querySelector('dl');i++) await new Promise(done=>setTimeout(done,10));
+          const box = view.getBoundingClientRect();
+          const rect = selector => view.querySelector(selector).getBoundingClientRect();
+          const note = [...view.querySelectorAll('p')].find(p=>p.textContent.includes('基础设施仓库')).getBoundingClientRect();
+          return [rect('h2').left-box.left,rect('h2').top-box.top,rect('dt').left-box.left,
+            box.right-rect('dd').right,box.bottom-note.bottom,view.scrollWidth-view.clientWidth];
+        } finally {window.fetch=saved;view.remove();}
+      })()`);
+      assert.ok(layout.slice(0,5).every(gap=>gap>=8) && layout[5]<=1,
+        'Agent upgrade card insets and overflow at '+width+'px: '+layout);
+    }
     assert.deepEqual(upgradeRecovery,[false,'a'.repeat(64),true]);
     assert.deepEqual(upgradeCancel,['/api/v1/nodes/edge/upgrades/task123?generation=3',true,false]);
     assert.deepEqual(upgradeAccess,['查看升级方式','/node/edge/upgrade-preview/3/'+'7'.repeat(64),0,3]);
@@ -327,6 +350,19 @@ try {
     assert.equal(await evaluate("document.getElementById('settings-container-return').hidden"),true);
     await evaluate(`[...document.querySelectorAll('#settings-list button')].find(b=>b.textContent==='返回 Webhook 列表').click()`);
     await until("location.pathname === '/settings/webhooks'");
+    await until(newWebhook);
+    await evaluate(newWebhook + '.click()');
+    await until("document.querySelector('#webhook-create-form [name=node] option[value=local]')");
+    await evaluate(`var hookForm=document.getElementById('webhook-create-form');
+      hookForm.elements.node.value='local'; hookForm.elements.node.dispatchEvent(new Event('change'));
+      hookForm.elements.container.value='frontend-next'; hookForm.elements.container.dispatchEvent(new Event('change'));
+      hookForm.elements.repository.value='docker.io';`);
+    await until("document.querySelector('#webhook-create-form [name=instance_id] option:nth-child(2)')?.textContent.includes('app / prod')");
+    assert.equal(await evaluate("hookForm.elements.instance_id.value"),'','volume authority must be an explicit selection');
+    await evaluate("hookForm.elements.instance_id.selectedIndex=1; hookForm.requestSubmit()");
+    await until("document.getElementById('webhook-credential')");
+    await evaluate("[...document.querySelectorAll('#settings-list button')].find(b=>b.textContent==='返回 Webhook 列表').click()");
+    await until("document.getElementById('settings-list').textContent.includes('app / prod')");
     console.log('PASS: setup, session, logout, login and Agent endpoint through ' + mode);
   } else if (mode === 'setup') {
     await until(`document.getElementById('setup-panel') && !document.getElementById('setup-panel').hidden`);
@@ -699,13 +735,7 @@ try {
       var stopped = {full_id:'d'.repeat(64),name:'stopped-test',state:'exited',mounts:[{type:'volume',name:'test-data'},{type:'bind',source:'/srv/host-data'}]};
       containerRemoveButton(nodeById('local'),stopped).click();
     `);
-    assert.equal(await evaluate("document.querySelector('#management-content input[name=remove_volumes]').checked"),false);
-    assert.ok(await evaluate(`(() => {
-      const option = document.querySelector('.removal-volume-option');
-      const box = option.querySelector('input').getBoundingClientRect();
-      const description = option.querySelector('span').getBoundingClientRect();
-      return box.right < description.left && box.top < description.bottom && box.bottom > description.top;
-    })()`), 'volume checkbox and its label share a row');
+    assert.equal(await evaluate("document.querySelector('#management-content input[name=remove_volumes]')"),null);
     assert.match(await evaluate("document.getElementById('management-content').textContent"),/test-data/);
     assert.match(await evaluate("document.getElementById('management-content').textContent"),/宿主机绑定目录.*\/srv\/host-data.*保留/);
     assert.deepEqual(await evaluate(`(() => {
@@ -727,20 +757,19 @@ try {
     assert.equal(await evaluate('removalCalls.length'),0,'container removal requires confirmation');
     await evaluate("[...document.querySelectorAll('#management-content button')].find(button=>button.textContent==='确认删除容器').click()");
     await until("document.getElementById('management-status').textContent.includes('操作成功')");
-    assert.deepEqual(await evaluate('removalCalls[0]'),{action:'container.remove',target:'d'.repeat(64),remove_volumes:false,generation:1});
+    assert.deepEqual(await evaluate('removalCalls[0]'),{action:'container.remove',target:'d'.repeat(64),generation:1});
     await evaluate(`
       document.getElementById('management-dialog').close();
       composeRemoveButton(nodeById('local'),'cleanup-stack',[{compose_project:'cleanup-stack',mounts:[{type:'volume',name:'test-data'}]}]).click();
     `);
-    assert.equal(await evaluate("document.querySelector('#management-content input[name=remove_volumes]').checked"),false);
+    assert.equal(await evaluate("document.querySelector('#management-content input[name=remove_volumes]')"),null);
     assert.equal(await evaluate('removalCalls.length'),1,'Compose removal requires confirmation');
     assert.match(await evaluate("document.getElementById('management-content').textContent"), /网络及 Compose 源文件保留/);
     await evaluate(`
-      document.querySelector('#management-content input[name=remove_volumes]').checked = true;
       [...document.querySelectorAll('#management-content button')].find(button=>button.textContent==='确认删除项目').click();
     `);
     await until("document.getElementById('management-status').textContent.includes('操作成功')");
-    assert.deepEqual(await evaluate('removalCalls[1]'),{action:'compose.remove',target:'cleanup-stack',remove_volumes:true,generation:1});
+    assert.deepEqual(await evaluate('removalCalls[1]'),{action:'compose.remove',target:'cleanup-stack',generation:1});
     assert.equal(await evaluate("document.querySelector('#management-content a[href=\"/node/local/networks\"]')?.textContent"), '前往网络列表');
     await evaluate("document.getElementById('management-dialog').close();window.fetch=removalFetch");
     // The viewport checks use synthetic port bindings across multiple renders.
@@ -1079,6 +1108,52 @@ try {
         refresh.getClientRects().length && heading.contains(document.getElementById('resource-status'));
     })()`),'the volume name, manual refresh and snapshot status share the detail heading');
     await screenshot('volume-detail');
+    await evaluate(`
+      window.beforeVolumeGrants = window.fetch;
+      const resourceChoice = [...document.getElementById('resource-node').options].find(o=>o.value==='local');
+      window.beforeGrantGeneration = resourceChoice.dataset.generation;
+      resourceChoice.dataset.generation = '2';
+      window.beforeGrantContact = nodeSnapshot.contact;
+      nodeSnapshot.contact = 'offline';
+      renderWorkspaceBody();
+      window.grantsFixture = [];
+      window.writtenGrants = [];
+      window.fetch = (path,opts) => {
+        if (path.startsWith('/api/v1/nodes/local/volumes/test-data/grants')) {
+          if (opts?.method === 'PUT' || opts?.method === 'DELETE') {
+            const body = JSON.parse(opts.body);
+            writtenGrants.push({...body,method:opts.method});
+            grantsFixture = opts.method === 'PUT' ? [body] : [];
+            return Promise.resolve(new Response(null,{status:204}));
+          }
+          return Promise.resolve(Response.json({items:grantsFixture}));
+        }
+        if (path === '/api/v1/ci/targets') return Promise.resolve(Response.json({items:[
+          {node:'edge',generation:1,project:'app',target:'elsewhere',instance_id:'foreign'},
+          {node:'local',generation:2,project:'app',target:'old',instance_id:'old'}],next:'cursor'}));
+        if (path === '/api/v1/ci/targets?after=cursor') return Promise.resolve(Response.json({items:[
+          {node:'local',generation:1,project:'app',target:'prod',instance_id:'instance'}]}));
+        return beforeVolumeGrants(path,opts);
+      };
+      [...document.querySelectorAll('#resource-view button')].find(b=>b.textContent==='部署环境授权').click();
+    `);
+    await until("document.querySelector('#management-content select[name=environment] option[value=instance]')");
+    assert.deepEqual(await evaluate("[...document.querySelector('#management-content select[name=environment]').options].map(o=>o.value)"),['','instance']);
+    await evaluate("window.grantForm=document.querySelector('#management-content form'); grantForm.elements.environment.value='instance'; grantForm.elements.environment.dispatchEvent(new Event('change')); renderWorkspaceBody()");
+    assert.equal(await evaluate("grantForm.isConnected && grantForm.elements.environment.value==='instance' && grantForm.elements.mode.value==='ro'"),true);
+    await evaluate("grantForm.requestSubmit()");
+    await until("writtenGrants.length===1 && document.querySelector('#management-content tbody tr')");
+    await evaluate("document.querySelector('#management-content tbody button').click(); if(grantForm.elements.environment.value!=='instance') throw new Error('wrong environment'); grantForm.elements.mode.value='rw'; grantForm.requestSubmit()");
+    await until("writtenGrants.length===2 && document.querySelector('#management-content tbody tr').textContent.includes('读写')");
+    await evaluate("document.querySelector('#management-content tbody tr button.danger').click()");
+    await until("writtenGrants.length===3 && !document.querySelector('#management-content tbody tr')");
+    assert.deepEqual(await evaluate("writtenGrants.map(g=>[g.method,g.mode || '',g.project,g.target,g.instance_id,g.generation])"),
+      [['PUT','ro','app','prod','instance',1],['PUT','rw','app','prod','instance',1],['DELETE','','app','prod','instance',1]]);
+    await evaluate(`document.getElementById('management-dialog').close();
+      document.querySelector('#resource-node option[value=local]').dataset.generation = beforeGrantGeneration;
+      nodeSnapshot.contact = beforeGrantContact;
+      renderWorkspaceBody();
+      window.fetch = beforeVolumeGrants;`);
     assert.ok(await evaluate(`(() => {
       const volumes = nodeSnapshot.overview.volumes;
       try {
@@ -1470,7 +1545,7 @@ try {
       [...document.querySelectorAll('#management-content button')].find(b=>b.textContent==='确认删除项目').click();
     `);
     await until("location.pathname === '/node/local/compose' && !document.getElementById('management-dialog').open");
-    assert.deepEqual(await evaluate('projectRemoval'),{action:'compose.remove',target:'test-stack',remove_volumes:false,generation:1});
+    assert.deepEqual(await evaluate('projectRemoval'),{action:'compose.remove',target:'test-stack',generation:1});
     const projectRow = "document.querySelector('#resource-view a[href$=test-stack]')";
     assert.equal(await evaluate(projectRow),null,'confirmed removal immediately hides the project');
     assert.equal(await evaluate("document.getElementById('create-compose').hidden"),false);
@@ -1753,10 +1828,8 @@ try {
       createContainerForm.elements['image-source'].dispatchEvent(new Event('change',{bubbles:true}));
       createContainerForm.elements.image.value = 'alpine:3.20';
       document.querySelector('[data-edit-group=volumes] .editor-add-row').click();
-      const bindKind = document.querySelector('[data-edit-group=volumes] [data-field=type]');
-      bindKind.value = 'bind';
-      bindKind.dispatchEvent(new Event('change',{bubbles:true}));
-      document.querySelector('[data-edit-group=volumes] [data-field=bind]').value = '/srv/new-site';
+      if (document.querySelector('[data-field=bind]')) throw new Error('host path can be selected');
+      document.querySelector('[data-edit-group=volumes] [data-field=volume]').value = 'test-data';
       document.querySelector('[data-edit-group=volumes] [data-field=destination]').value = '/site';
       document.querySelector('[data-edit-group=volumes] [data-field=mode]').value = 'ro';
       createContainerForm.requestSubmit();
@@ -1768,7 +1841,7 @@ try {
     assert.equal(await evaluate("nodeSnapshot.overview.containers.find(container => container.name === 'new-app')?.state"),'running');
     await evaluate("nodeResourceChanges.delete('containers/'+'d'.repeat(64)); void loadNodeResources(true)");
     assert.equal(await evaluate('createBody.edit.image'), 'docker.io/alpine:3.20');
-    assert.deepEqual(await evaluate('createBody.edit.binds'), ['/srv/new-site:/site:ro']);
+    assert.deepEqual(await evaluate('createBody.edit.volumes'), ['test-data:/site:ro']);
     assert.match(await evaluate("document.querySelector('#maintenance-results a').pathname"), /dddd$/);
     await evaluate(`history.pushState(null, '', '/node/local/containers/' + 'c'.repeat(64) + '/edit'); dispatchEvent(new PopStateEvent('popstate'))`);
     await until("document.querySelector('#maintenance-page form')");
@@ -1839,8 +1912,7 @@ try {
     assert.equal(await evaluate("document.querySelector('#maintenance-page form') === replacementForm"), true, 'refresh keeps the draft form');
     await screenshot('container-edit');
     await checkOpenSelect('[data-edit-group=networks] select[data-field=network]','select-network-editor');
-    const secondMountCaption = "document.querySelector('[data-edit-group=volumes] .editor-row + .editor-row label:has([data-field=destination]) .editor-field-caption')";
-    assert.equal(await evaluate(secondMountCaption + ".getClientRects().length"),0);
+    const secondMountCaption = "document.querySelector('[data-edit-group=ports] .editor-row:last-child label:has([data-field=container]) .editor-field-caption')";
     assert.equal(await evaluate("document.querySelector('[data-edit-group=networks] select[data-field=network]').getAttribute('aria-label')"),'节点网络');
     assert.equal(await evaluate("document.querySelector('.editor-remove-row').getAttribute('aria-label')"), '移除一项端口映射');
     assert.equal(await evaluate("document.querySelector('.editor-remove-row svg')?.getAttribute('aria-hidden')"), 'true');
@@ -1849,7 +1921,8 @@ try {
     assert.equal(await evaluate("document.activeElement.textContent"), '卷挂载');
     assert.equal(await evaluate("document.querySelector('.editor-nav [aria-current=location]').textContent"), '卷挂载');
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('[data-edit-group=networks] select[data-field=network] option')).map(option => option.value)"), ['', 'test-net']);
-    assert.equal(await evaluate("document.querySelector('[data-edit-group=volumes] [data-field=bind]').value"), '/srv/site');
+    assert.equal(await evaluate("document.querySelector('[data-edit-group=volumes] [data-field=bind]')"), null);
+    assert.match(await evaluate("document.querySelector('[data-edit-group=volumes]').textContent"),/现有宿主机绑定目录.*\/srv\/site.*\/site.*只读/s);
 
     await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true},sessionId);
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);

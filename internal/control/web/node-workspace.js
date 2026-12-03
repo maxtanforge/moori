@@ -1,5 +1,5 @@
 import {workspaceLink,workspaceText,uiIcon,option,workspaceGlyph,statusPill,routeHref,resourceTable,snapshotFacts,actionIcon,managementActions,dateTime,row,formatBytes,percent,bytePair,joined,publishedPortLabels} from './ui-components.js';
-import {stopContainerLogs,renderContainerLogs,nodeById,renderNodeOperationHistory,managementButton,containerLogsLink,containerTerminalLink,containerRemoveButton,composeRemoveButton,maintenanceOperationButton,performOperation,dialogOperationSurface,nodeOperationPath,operationStates,containerOperationMessage,operationPending,managementDialog,isMissingContainer,networkMaintenance,guardedResourceRemoval} from './management.js';
+import {stopContainerLogs,renderContainerLogs,nodeById,renderNodeOperationHistory,managementButton,openVolumeGrants,containerLogsLink,containerTerminalLink,containerRemoveButton,composeRemoveButton,maintenanceOperationButton,performOperation,dialogOperationSurface,nodeOperationPath,operationStates,containerOperationMessage,operationPending,managementDialog,isMissingContainer,networkMaintenance,guardedResourceRemoval} from './management.js';
 import {attachUpgradeEntry,parseUpgradeRoute,renderAgentUpgrade} from './agent-upgrade.js';
 import {stopContainerTerminal,renderContainerTerminal} from './terminal.js';
 import {openContainerWebhookSettings} from './webhook-management.js';
@@ -1327,7 +1327,8 @@ function buildContainerDetails(id,target,view) {
   actionIcon(back,'back',undefined,false);
   if (!item) {
     clearContainerConfiguration();
-    page.append(back,workspaceText('p','此容器未出现在当前节点快照中。','work-empty'));
+    page.className = 'resource-detail-body';
+    page.append(back,workspaceText('p','此容器未出现在当前节点快照中。','work-note'));
     return page;
   }
   const name = item.name || item.id;
@@ -1714,7 +1715,8 @@ function buildResourceDetail(id,category,key,view) {
   const back = workspaceLink(nodePath(id,category),'返回' + catalog.title + '列表','workspace-link resource-back');
   actionIcon(back,'back',undefined,false);
   if (!item) {
-    page.append(back,workspaceText('p','此资源未出现在当前节点快照中。','work-empty'));
+    page.className = 'resource-detail-body';
+    page.append(back,workspaceText('p','此资源未出现在当前节点快照中。','work-note'));
     return page;
   }
   const heading = workspaceText('div','','maintenance-heading container-work-heading');
@@ -1739,7 +1741,7 @@ function buildResourceDetail(id,category,key,view) {
     actions = managementActions(
       workspaceLink(nodePath(id,'compose',key,'edit'),managed ? '修改配置' : '查看 Compose 源文件','editor-link'),
       managed && workspaceLink(nodePath(id,'compose',key,'redeploy'),'重新部署','editor-link'),
-      !managed && composeRemoveButton(node,name,related,view,false)
+      !managed && composeRemoveButton(node,name,related,view)
     );
   } else if (category === 'images') {
     related = containers.filter(container => containerImage(container,view) === item);
@@ -1761,12 +1763,14 @@ function buildResourceDetail(id,category,key,view) {
     const references = Math.max(related.length,item.ref_count || 0);
     const blocked = item.scope && item.scope !== 'local' ? '非本机卷，不能在此删除。' : references ?
       `仍有 ${references} 个容器引用。可通过「检查卷」核对当前挂载，已停止的容器也会保留引用。` : '';
+    const grantNode = {...node,generation:nodeSnapshot.generation};
     actions = managementActions(
-      maintenanceOperationButton('检查卷',node,name,command('inspect')),
-      guardedResourceRemoval('删除卷',node,name,command('delete'),'这会永久删除卷中的数据。Docker 会重新检查容器引用。',blocked)
+      manageable && maintenanceOperationButton('检查卷',node,name,command('inspect')),
+      platformAdmin && grantNode.generation > 0 && managementButton('部署环境授权',() => openVolumeGrants(grantNode,item.name)),
+      manageable && guardedResourceRemoval('删除卷',node,name,command('delete'),'这会永久删除卷中的数据。Docker 会重新检查容器引用。',blocked)
     );
   }
-  if (manageable && actions) {
+  if ((manageable || category === 'volumes') && actions?.childElementCount) {
     const panel = workspaceText('section','','maintenance-actions');
     for (const button of actions.querySelectorAll('button,a')) button.dataset.resourceFocus = category + ':' + key + ':' + button.textContent;
     panel.append(workspaceText('h3',catalog.title + '操作'),actions);
@@ -1787,6 +1791,6 @@ function buildResourceDetail(id,category,key,view) {
     : category === 'volumes' && item.ref_count == null ? '挂载状态未知，可通过「检查卷」核对。' : '';
   const relationships = maintenanceTable('关联容器',['名称','状态','Compose 服务','镜像'],rows,referenceNote || '当前快照中无关联容器。');
   page.append(summary,relationships);
-  if (hiddenReferences && rows.length) page.append(workspaceText('p',referenceNote,'work-note'));
+  if (hiddenReferences && rows.length) relationships.append(workspaceText('p',referenceNote,'work-note resource-detail-note'));
   return page;
 }

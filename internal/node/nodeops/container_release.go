@@ -41,7 +41,11 @@ func (r Runner) releaseContainer(ctx context.Context, req nodeops.Request) (node
 	if err := replacement.Validate(); err != nil {
 		return nodeops.Result{}, err
 	}
-	if _, _, _, err := prepareReplacement(old, *replacement.Edit); err != nil {
+	_, host, _, err := prepareReplacement(old, *replacement.Edit)
+	if err != nil {
+		return nodeops.Result{}, err
+	}
+	if err := r.checkStagedVolumes(ctx, old, host, volumePolicyFor(req)); err != nil {
 		return nodeops.Result{}, err
 	}
 	pinned, inspectErr := r.Docker.ImageInspect(pullCtx, req.Image)
@@ -89,6 +93,7 @@ func (r Runner) releaseContainer(ctx context.Context, req nodeops.Request) (node
 	cancel()
 	replacement.CIRuntime = req.CIRuntime
 	replacement.CIVolumeOwner = req.CIVolumeOwner
+	replacement.CIVolumeGrants = req.CIVolumeGrants
 	return r.replaceContainer(ctx, replacement, &old, expectedImageID, configuration)
 }
 

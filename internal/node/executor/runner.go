@@ -21,11 +21,14 @@ var ErrStoppedBeforeLaunch = errors.New("Docker process was not started")
 var ErrLaunchFailed = errors.New("Docker process failed to start")
 
 type Plan struct {
-	Project, Compose string
-	Timeout          time.Duration
-	Output           io.Writer
-	ImagesReady      bool
-	ForceRecreate    bool
+	ExistingVolumeKeys     []string
+	VolumeOwner            string
+	Project, Compose       string
+	Timeout                time.Duration
+	Output                 io.Writer
+	RequireExistingVolumes bool
+	ImagesReady            bool
+	ForceRecreate          bool
 }
 
 // Apply runs the deployment and health check. It returns ErrOutcomeUnknown if
@@ -64,7 +67,7 @@ func (r Runner) RunAccepted(ctx context.Context, id, document string) error {
 	var images []registry.Image
 	var credentials map[string]registry.Credential
 	prepare := r.PullImage != nil || r.FetchRegistry != nil
-	plan := Plan{Project: release.ComposeProjectName(input.Target), Compose: input.Compose, Timeout: input.HealthTimeout, ImagesReady: prepare, ForceRecreate: input.ForceRecreate}
+	plan := Plan{ExistingVolumeKeys: input.ExistingVolumeKeys, VolumeOwner: input.VolumeOwner, RequireExistingVolumes: input.RequireExistingVolumes, Project: release.ComposeProjectName(input.Target), Compose: input.Compose, Timeout: input.HealthTimeout, ImagesReady: prepare, ForceRecreate: input.ForceRecreate}
 	if r.Logs != nil && len(input.Secrets) == 0 {
 		var tail execlog.Tail
 		plan.Output = &tail

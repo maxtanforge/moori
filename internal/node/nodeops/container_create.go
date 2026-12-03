@@ -8,9 +8,7 @@ import (
 	"time"
 
 	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/api/types/volume"
 	"github.com/docker/docker/errdefs"
 	"github.com/docker/go-connections/nat"
 
@@ -48,16 +46,28 @@ func (r Runner) createContainer(ctx context.Context, req nodeops.Request) (nodeo
 	if err := prepareVolumeMounts(host, nil, edit.Volumes); err != nil {
 		return nodeops.Result{}, err
 	}
-	prepareBindMounts(host, edit.Binds)
 	if err := r.ensureContainerImage(ctx, edit.Image); err != nil {
 		return nodeops.Result{}, err
 	}
 	if req.CIDeclaration {
-		for _, item := range host.Mounts {
-			if err := r.checkCIVolume(ctx, item.Source, req.CIVolumeOwner, true); err != nil {
-				return nodeops.Result{}, err
+		var external container.HostConfig
+		if err := prepareVolumeMounts(&external, nil, edit.ExternalVolumes); err != nil {
+			return nodeops.Result{}, err
+		}
+		for name, mode := range edit.RequiredVolumeGrants() {
+			granted := req.CIVolumeGrants[name]
+			if granted != "rw" && !(mode == "ro" && granted == "ro") {
+				return nodeops.Result{}, errors.New("requested external volume access is not granted to this deployment environment")
 			}
 		}
+		if err := r.resolveCIPrivateVolumes(ctx, req, host.Mounts); err != nil {
+			return nodeops.Result{}, err
+		}
+		host.Mounts = append(host.Mounts, external.Mounts...)
+	}
+	policy := volumePolicyFor(req)
+	if err := r.prepareHostVolumes(ctx, host, policy); err != nil {
+		return nodeops.Result{}, err
 	}
 	endpoints, err := r.resolveCreateResources(ctx, host, edit.Networks)
 	if err != nil {
@@ -73,15 +83,9 @@ func (r Runner) createContainer(ctx context.Context, req nodeops.Request) (nodeo
 	if created.ID == "" {
 		return nodeops.Result{}, nodeops.ErrOutcomeUnknown
 	}
-	var configErr error
-	if req.CIDeclaration {
-		// ContainerCreate pins its volume references. Recheck them before any
-		// process can run, including a volume recreated between inspect and create.
-		for _, m := range host.Mounts {
-			if configErr = r.checkCIVolume(ctx, m.Source, req.CIVolumeOwner, false); configErr != nil {
-				break
-			}
-		}
+	staged, configErr := r.exactContainer(ctx, created.ID)
+	if configErr == nil {
+		configErr = r.checkStagedVolumes(ctx, staged, host, policy)
 	}
 	if edit.Resources != nil && len(created.Warnings) > 0 {
 		configErr = errors.New("Docker reported a warning while configuring resource limits")
@@ -133,24 +137,6 @@ func (r Runner) createContainer(ctx context.Context, req nodeops.Request) (nodeo
 	return result, nil
 }
 
-func (r Runner) checkCIVolume(ctx context.Context, name, owner string, create bool) error {
-	const label = "io.moori.ci.target"
-	if owner == "" {
-		return errors.New("missing CI volume owner")
-	}
-	row, err := r.Docker.VolumeInspect(ctx, name)
-	if create && errdefs.IsNotFound(err) {
-		row, err = r.Docker.VolumeCreate(ctx, volume.CreateOptions{Name: name, Driver: "local", Labels: map[string]string{label: owner}})
-	}
-	if err != nil {
-		return dockerError(err)
-	}
-	if row.Name != name || row.Driver != "local" || len(row.Options) > 0 || row.Labels[label] != owner {
-		return errors.New("volume is not owned by this deployment target")
-	}
-	return nil
-}
-
 func (r Runner) ensureContainerImage(ctx context.Context, value string) error {
 	if _, err := r.Docker.ImageInspect(ctx, value); !errdefs.IsNotFound(err) {
 		return dockerError(err)
@@ -174,15 +160,6 @@ func (r Runner) ensureContainerImage(ctx context.Context, value string) error {
 }
 
 func (r Runner) resolveCreateResources(ctx context.Context, host *container.HostConfig, networks *[]string) (*network.NetworkingConfig, error) {
-	for _, item := range host.Mounts {
-		if item.Type != mount.TypeVolume {
-			continue
-		}
-		row, err := r.Docker.VolumeInspect(ctx, item.Source)
-		if err != nil || row.Name != item.Source {
-			return nil, errors.New("a selected named volume is unavailable; refresh the node's volumes")
-		}
-	}
 	if networks == nil {
 		return nil, nil
 	}

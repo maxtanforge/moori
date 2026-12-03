@@ -12,6 +12,7 @@ import (
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/api/types/network"
+	"github.com/docker/docker/api/types/volume"
 	"github.com/docker/docker/client"
 	"github.com/docker/docker/errdefs"
 	"github.com/opencontainers/image-spec/specs-go/v1"
@@ -40,6 +41,9 @@ type replacingDocker struct {
 	oldMissing   bool
 }
 
+func (d *replacingDocker) VolumeInspect(_ context.Context, name string) (volume.Volume, error) {
+	return volume.Volume{Name: name, Driver: "local", Scope: "local", Labels: map[string]string{"io.moori.ci.target": strings.Repeat("e", 32)}}, nil
+}
 func (d *replacingDocker) ImageInspect(context.Context, string, ...client.ImageInspectOption) (image.InspectResponse, error) {
 	if d.imageMissing {
 		return image.InspectResponse{}, errdefs.NotFound(errors.New("image not found"))
@@ -68,6 +72,7 @@ func (d *replacingDocker) ContainerInspect(ctx context.Context, id string) (cont
 		return container.InspectResponse{
 			ContainerJSONBase: &container.ContainerJSONBase{ID: id, State: state, HostConfig: d.createHost},
 			Config:            d.createConfig,
+			Mounts:            testMountPoints(d.createHost),
 		}, nil
 	}
 	return container.InspectResponse{
@@ -221,9 +226,8 @@ func TestReplacementVolumeEditsPreserveUnchangedMountOptions(t *testing.T) {
 	}
 	old.Mounts = append(old.Mounts,
 		container.MountPoint{Type: mount.TypeVolume, Name: "legacy", Destination: "/legacy", RW: false},
-		container.MountPoint{Type: mount.TypeBind, Source: "/srv/app/config", Destination: "/etc/app", RW: false},
 	)
-	old.HostConfig.Binds = []string{"legacy:/legacy:ro,nocopy", "/srv/app/config:/etc/app:ro"}
+	old.HostConfig.Binds = []string{"legacy:/legacy:ro,nocopy"}
 	old.HostConfig.Mounts = []mount.Mount{{
 		Type: mount.TypeVolume, Target: "/data", Source: "app-data",
 		VolumeOptions: &mount.VolumeOptions{Subpath: "state", NoCopy: true},
@@ -339,7 +343,7 @@ func TestReleaseUsesRemainingParentDeadlineForReplacement(t *testing.T) {
 	r := Runner{Docker: d, PullImage: func(context.Context, string) error { d.steps = append(d.steps, "pull"); return nil }}
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
-	if _, err := r.Run(ctx, nodeops.Request{Action: nodeops.ContainerRelease, Name: "web", Image: ref}); err != nil {
+	if _, err := r.Run(ctx, nodeops.Request{Action: nodeops.ContainerRelease, CIVolumeOwner: strings.Repeat("e", 32), Name: "web", Image: ref}); err != nil {
 		t.Fatal(err)
 	}
 }

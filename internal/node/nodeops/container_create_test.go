@@ -55,12 +55,13 @@ func (d *createDocker) ContainerCreate(_ context.Context, config *container.Conf
 }
 
 func (d *createDocker) ContainerInspect(_ context.Context, id string) (container.InspectResponse, error) {
-	if id != d.started || d.startErr != nil {
+	if id != d.newID || d.config == nil {
 		return container.InspectResponse{}, errdefs.NotFound(errors.New("container unavailable"))
 	}
 	return container.InspectResponse{
 		ContainerJSONBase: &container.ContainerJSONBase{ID: id, Name: "/" + d.name, State: &container.State{Status: "running", Running: true}},
 		Config:            d.config,
+		Mounts:            testMountPoints(d.host),
 	}, nil
 }
 
@@ -153,30 +154,6 @@ func TestCreatePullsOnlyMissingNamedImages(t *testing.T) {
 	d.imageMissing = true
 	if _, err := r.Run(context.Background(), req); err == nil || len(pulls) != 1 {
 		t.Fatalf("missing local ID result = %v, pulls = %v", err, pulls)
-	}
-}
-
-func TestBindEditsPreserveUnchangedOptionsAndNamedVolumes(t *testing.T) {
-	host := &container.HostConfig{
-		Binds: []string{"data:/data", "/srv/legacy:/legacy:ro,z"},
-		Mounts: []mount.Mount{
-			{Type: mount.TypeBind, Source: "/srv/structured", Target: "/stored", BindOptions: &mount.BindOptions{Propagation: mount.PropagationRShared}},
-			{Type: mount.TypeVolume, Source: "cache", Target: "/cache"},
-		},
-	}
-	edits := []string{"/srv/legacy:/legacy:rw", "/srv/structured:/stored:ro", "/srv/new:/new:ro"}
-	prepareBindMounts(host, &edits)
-	if len(host.Binds) != 2 || host.Binds[0] != "data:/data" || host.Binds[1] != "/srv/legacy:/legacy:z" ||
-		len(host.Mounts) != 3 || host.Mounts[0].BindOptions.Propagation != mount.PropagationRShared || !host.Mounts[0].ReadOnly ||
-		host.Mounts[1].Type != mount.TypeVolume || host.Mounts[2].Type != mount.TypeBind ||
-		host.Mounts[2].Source != "/srv/new" || host.Mounts[2].Target != "/new" || !host.Mounts[2].ReadOnly ||
-		host.Mounts[2].BindOptions != nil || duplicateMountTargets(host) {
-		t.Fatalf("unexpected bind edit configuration: %+v %+v", host.Binds, host.Mounts)
-	}
-	edits = []string{"/srv/wrong:/data"}
-	prepareBindMounts(host, &edits)
-	if !duplicateMountTargets(host) {
-		t.Fatal("bind edit overlapped an unchanged named volume")
 	}
 }
 

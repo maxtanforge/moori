@@ -240,7 +240,12 @@ func (s *Store) snapshotPublishedRelease(ctx context.Context, a *Admission) (rel
 }
 
 func (s *Store) bindReleaseSnapshot(ctx context.Context, a *Admission, artifact release.Release) (release.Snapshot, error) {
-	version, bindings, err := targetSecrets(ctx, s.db, a.Project, a.Target)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return release.Snapshot{}, err
+	}
+	defer tx.Rollback()
+	version, bindings, err := targetSecrets(ctx, tx, a.Project, a.Target)
 	if err != nil {
 		return release.Snapshot{}, err
 	}
@@ -248,10 +253,10 @@ func (s *Store) bindReleaseSnapshot(ctx context.Context, a *Admission, artifact 
 		return release.Snapshot{}, err
 	}
 	a.targetConfigVersion = version
-	snapshot, err := artifact.Bind(release.Binding{Target: a.Target, ConfigVersion: version, HealthTimeout: 2 * time.Minute,
-		Secrets: bindings.Secrets, SecretServices: bindings.Services, ExternalNode: a.ExternalNode, ForceRecreate: a.forceRecreate})
+	snapshot, err := releaseVolumeBinding(ctx, tx, a.Project, release.Binding{Target: a.Target, ConfigVersion: version, HealthTimeout: 2 * time.Minute,
+		Secrets: bindings.Secrets, SecretServices: bindings.Services, ExternalNode: a.ExternalNode, ForceRecreate: a.forceRecreate}, artifact)
 	if err != nil {
-		return release.Snapshot{}, errors.Join(ErrInvalid, err)
+		return release.Snapshot{}, err
 	}
 	return snapshot, nil
 }

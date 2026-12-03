@@ -48,23 +48,24 @@ func (r Request) RegistryAccess() (RegistryScope, string, bool) {
 }
 
 type ContainerEdit struct {
-	PullScope   *RegistryScope      `json:"pull_scope,omitempty"`
-	Resources   *ContainerResources `json:"resources,omitempty"`
-	Image       string              `json:"image,omitempty"`
-	Restart     *string             `json:"restart,omitempty"`
-	Ports       *[]string           `json:"ports,omitempty"`
-	Volumes     *[]string           `json:"volumes,omitempty"`
-	Binds       *[]string           `json:"binds,omitempty"`
-	Networks    *[]string           `json:"networks,omitempty"`
-	Environment map[string]*string  `json:"environment,omitempty"`
-	Labels      map[string]*string  `json:"labels,omitempty"`
+	PullScope       *RegistryScope      `json:"pull_scope,omitempty"`
+	Resources       *ContainerResources `json:"resources,omitempty"`
+	Image           string              `json:"image,omitempty"`
+	Restart         *string             `json:"restart,omitempty"`
+	Ports           *[]string           `json:"ports,omitempty"`
+	ExternalVolumes *[]string           `json:"external_volumes,omitempty"`
+	Volumes         *[]string           `json:"volumes,omitempty"`
+	Binds           *[]string           `json:"binds,omitempty"`
+	Networks        *[]string           `json:"networks,omitempty"`
+	Environment     map[string]*string  `json:"environment,omitempty"`
+	Labels          map[string]*string  `json:"labels,omitempty"`
 }
 
 // Empty reports whether an edit changes any configuration field. An explicit
 // empty list clears that collection, whereas an empty map contains no edits.
 func (e *ContainerEdit) Empty() bool {
 	return e == nil || e.Image == "" && e.PullScope == nil && e.Resources == nil && e.Restart == nil &&
-		e.Ports == nil && e.Volumes == nil && e.Binds == nil && e.Networks == nil &&
+		e.Ports == nil && e.Volumes == nil && e.ExternalVolumes == nil && e.Binds == nil && e.Networks == nil &&
 		len(e.Environment) == 0 && len(e.Labels) == 0
 }
 
@@ -149,11 +150,14 @@ func (e ContainerEdit) valid() bool {
 		}
 	}
 	seenMounts := make(map[string]bool)
-	if e.Volumes != nil {
-		if len(*e.Volumes) > 64 {
+	for _, volumes := range []*[]string{e.Volumes, e.ExternalVolumes} {
+		if volumes == nil {
+			continue
+		}
+		if len(*volumes)+len(seenMounts) > 64 {
 			return false
 		}
-		for _, mount := range *e.Volumes {
+		for _, mount := range *volumes {
 			parts := strings.Split(mount, ":")
 			if len(parts) < 2 || len(parts) > 3 || !resourceName.MatchString(parts[0]) {
 				return false
@@ -166,19 +170,8 @@ func (e ContainerEdit) valid() bool {
 			seenMounts[dest] = true
 		}
 	}
-	if e.Binds != nil {
-		if len(*e.Binds) > 64 {
-			return false
-		}
-		for _, spec := range *e.Binds {
-			parts := strings.Split(spec, ":")
-			if len(parts) < 2 || len(parts) > 3 || !cleanBindPath(parts[0]) ||
-				!cleanBindPath(parts[1]) || parts[1] == "/" || seenMounts[parts[1]] ||
-				len(parts) == 3 && parts[2] != "ro" && parts[2] != "rw" {
-				return false
-			}
-			seenMounts[parts[1]] = true
-		}
+	if e.Binds != nil && len(*e.Binds) > 0 {
+		return false
 	}
 	if e.Networks != nil {
 		if len(*e.Networks) > 64 {
@@ -206,6 +199,22 @@ func (e ContainerEdit) valid() bool {
 	return true
 }
 
-func cleanBindPath(value string) bool {
-	return path.IsAbs(value) && path.Clean(value) == value && !strings.ContainsAny(value, "\x00\r\n\t\\,")
+// RequiredVolumeGrants returns the strongest mode per physical volume in a
+// validated CI declaration. An omitted mount mode is read-write.
+func (e *ContainerEdit) RequiredVolumeGrants() map[string]string {
+	if e == nil || e.ExternalVolumes == nil {
+		return nil
+	}
+	modes := map[string]string{}
+	for _, spec := range *e.ExternalVolumes {
+		parts := strings.Split(spec, ":")
+		mode := "rw"
+		if len(parts) == 3 && parts[2] == "ro" {
+			mode = "ro"
+		}
+		if modes[parts[0]] != "rw" {
+			modes[parts[0]] = mode
+		}
+	}
+	return modes
 }

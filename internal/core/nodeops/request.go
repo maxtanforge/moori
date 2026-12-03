@@ -71,6 +71,7 @@ type Request struct {
 	ProtectedAgentID string              `json:"protected_agent_id,omitempty"`
 	CIRuntime        map[string]string   `json:"ci_runtime,omitempty"`
 	CIDeclaration    bool                `json:"ci_declaration,omitempty"`
+	CIVolumeGrants   map[string]string   `json:"ci_volume_grants,omitempty"`
 	CIVolumeOwner    string              `json:"ci_volume_owner,omitempty"`
 	Resources        *ContainerResources `json:"resources,omitempty"`
 	TmpfsSizeMiB     int64               `json:"tmpfs_size_mib,omitempty"`
@@ -107,10 +108,13 @@ func (r Request) Validate() error {
 	if len(r.CIRuntime) > 0 && (!r.CIDeclaration || r.Action != ContainerRelease || r.Container == "" || r.CIVolumeOwner == "") {
 		return ErrInvalid
 	}
+	if r.Edit != nil && r.Edit.ExternalVolumes != nil && (!r.CIDeclaration || r.Action != ContainerCreate) {
+		return ErrInvalid
+	}
 	if r.CIDeclaration {
 		switch r.Action {
 		case ContainerCreate:
-			if r.Edit == nil || r.Edit.Binds != nil && len(*r.Edit.Binds) > 0 {
+			if r.Edit == nil {
 				return ErrInvalid
 			}
 			if _, err := ContainerReleaseImage(r.Edit.Image); err != nil {
@@ -123,7 +127,7 @@ func (r Request) Validate() error {
 		default:
 			return ErrInvalid
 		}
-	} else if r.CIVolumeOwner != "" && len(r.CIRuntime) == 0 {
+	} else if r.CIVolumeOwner != "" && r.Action != ContainerRelease {
 		return ErrInvalid
 	}
 	if r.CIVolumeOwner != "" && !ciTargetInstance.MatchString(r.CIVolumeOwner) {
@@ -139,7 +143,23 @@ func (r Request) Validate() error {
 	if r.ExpectedName != "" && r.Action != ContainerRename {
 		return ErrInvalid
 	}
-	if r.RemoveVolumes && r.Action != ContainerRemove && r.Action != ComposeRemove {
+	if len(r.CIVolumeGrants) > 0 {
+		switch r.Action {
+		case ComposeSourceCreate, ComposeSourcePreview, ComposeSourceSave, ComposeSourceDeploy:
+		case ContainerCreate, ContainerRelease:
+			if r.CIVolumeOwner == "" || (r.Action == ContainerCreate && !r.CIDeclaration) {
+				return ErrInvalid
+			}
+		default:
+			return ErrInvalid
+		}
+		for name, mode := range r.CIVolumeGrants {
+			if !ValidVolumeName(name) || (mode != "ro" && mode != "rw") {
+				return ErrInvalid
+			}
+		}
+	}
+	if r.RemoveVolumes {
 		return ErrInvalid
 	}
 	if r.Action == ContainerRelease {

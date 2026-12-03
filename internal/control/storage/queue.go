@@ -73,10 +73,31 @@ const externalAssignmentMatches = `EXISTS (SELECT 1 FROM target_assignments actu
 
 const invalidExternalAssignment = externalResourcesInSnapshot + " AND NOT " + externalAssignmentMatches
 
+// Apply the same checks to initial claims and redelivery after a reconnect.
+const invalidSnapshotVolumes = `(
+ EXISTS (SELECT 1 FROM json_each(p.document,'$.compose.volumes') v
+  WHERE json_extract(v.value,'$.external')=1 AND NOT EXISTS (
+   SELECT 1 FROM json_each(p.document,'$.volume_grants') required
+   WHERE required.key=json_extract(v.value,'$.name')))
+ OR EXISTS (SELECT 1 FROM json_each(p.document,'$.volume_grants') required WHERE NOT EXISTS (
+   SELECT 1 FROM volume_grants g JOIN volume_grant_placements placement
+    ON placement.target=g.target AND placement.agent=g.agent AND placement.generation=g.generation
+   WHERE placement.project=d.project AND g.target=d.target
+    AND g.agent=json_extract(p.document,'$.external_node.agent') AND g.generation=json_extract(p.document,'$.external_node.generation')
+    AND g.volume=required.key AND (g.mode='rw' OR g.mode=required.value)))
+ OR (EXISTS (SELECT 1 FROM json_each(p.document,'$.compose.volumes') v WHERE coalesce(json_extract(v.value,'$.external'),0)=0)
+   AND NOT EXISTS (SELECT 1 FROM targets t WHERE t.id=d.target AND t.project=d.project AND t.instance_id=json_extract(p.document,'$.volume_owner')))
+ OR (coalesce(json_extract(p.document,'$.require_existing_volumes'),0)=0
+   AND EXISTS (SELECT 1 FROM materialized_volume_keys k JOIN json_each(p.document,'$.compose.volumes') v ON v.key=k.volume_key
+    WHERE k.target=d.target AND coalesce(json_extract(v.value,'$.external'),0)=0
+    AND NOT EXISTS (SELECT 1 FROM json_each(p.document,'$.existing_volume_keys') known WHERE known.value=v.key)))
+)`
+
 // Both newly claimed and repeated offers must still match the node's negotiated versions.
 func deploymentCapabilitiesSQL(agent, generation string) string {
 	return `NOT EXISTS (SELECT 1 FROM agent_credentials ac WHERE ac.agent=` + agent + ` AND ac.generation=` + generation + `
  AND (NOT EXISTS (SELECT 1 FROM json_each(ac.reported_capabilities) WHERE value='deployment.compose/1')
+ OR NOT EXISTS (SELECT 1 FROM json_each(ac.reported_capabilities) WHERE value='deployment.named-volumes/1')
  OR (EXISTS (SELECT 1 FROM json_each(p.document,'$.secrets')) AND NOT EXISTS
  (SELECT 1 FROM json_each(ac.reported_capabilities) WHERE value='deployment.secrets/1'))))`
 }
@@ -119,6 +140,9 @@ func (s *Store) NextOffer(ctx context.Context, agent string, generation int64, n
 	if err := rejectStaleExternalQueued(ctx, tx, agent, generation); err != nil {
 		return Offer{}, err
 	}
+	if err := rejectUnsafeVolumes(ctx, tx, agent, generation); err != nil {
+		return Offer{}, err
+	}
 	if err := rejectIncompatibleQueued(ctx, tx, agent, generation); err != nil {
 		return Offer{}, err
 	}
@@ -126,7 +150,7 @@ func (s *Store) NextOffer(ctx context.Context, agent string, generation int64, n
  WHERE d.agent=? AND d.generation=? AND d.state=? AND d.agent_accepted=0
  AND `+deploymentCapabilitiesSQL("d.agent", "d.generation")+`
  AND NOT EXISTS (SELECT 1 FROM deployment_cancellations c WHERE c.deployment_id=d.id)
- AND NOT (`+invalidExternalAssignment+`)
+ AND NOT (`+invalidExternalAssignment+`) AND NOT `+invalidSnapshotVolumes+`
  AND `+canDispatchTarget+`
  AND d.dispatch_epoch=coalesce((SELECT epoch FROM recovery_state WHERE singleton=1),'')
  ORDER BY d.rowid LIMIT 1`,
@@ -151,7 +175,7 @@ func claimQueued(ctx context.Context, tx *sql.Tx, agent string, generation int64
  AND `+deploymentCapabilitiesSQL("a.agent", "a.generation")+`
  AND `+canDispatchTarget+`
  AND `+credentialActive+`
- AND NOT (`+invalidExternalAssignment+`)
+ AND NOT (`+invalidExternalAssignment+`) AND NOT `+invalidSnapshotVolumes+`
  AND NOT EXISTS (SELECT 1 FROM agent_upgrades u WHERE u.agent=a.agent AND u.generation=a.generation AND u.active=1)
  AND NOT EXISTS (SELECT 1 FROM target_slots slot WHERE slot.target=d.target)
  ORDER BY d.rowid LIMIT 1`, agent, generation, deployment.Queued, now.UnixMilli()).Scan(&id, &target)
@@ -193,6 +217,17 @@ func expireOffers(ctx context.Context, tx *sql.Tx, agent string, generation int6
 		return err
 	}
 	_, err := tx.ExecContext(ctx, "UPDATE deployments AS d SET state=?"+expired, args...)
+	return err
+}
+
+func rejectUnsafeVolumes(ctx context.Context, tx *sql.Tx, node string, generation int64) error {
+	const affected = ` FROM deployments d JOIN snapshots p ON p.deployment_id=d.id JOIN target_assignments a ON a.target=d.target
+ WHERE d.state='queued' AND a.agent=? AND a.generation=? AND ` + invalidSnapshotVolumes
+	const reason = "Volume authorization or deployment history changed. Check the environment and resubmit."
+	if _, err := tx.ExecContext(ctx, "INSERT INTO deployment_audit(deployment_id,state,reason) SELECT d.id,'failed',?"+affected, reason, node, generation); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "UPDATE deployments SET state='failed',last_reason=? WHERE id IN (SELECT d.id"+affected+")", reason, node, generation)
 	return err
 }
 
@@ -254,7 +289,7 @@ func rejectIncompatibleQueued(ctx context.Context, tx *sql.Tx, agent string, gen
 	if _, err := tx.ExecContext(ctx, `INSERT INTO deployment_audit(deployment_id,state,reason)
  SELECT d.id,'failed','Assigned Agent no longer supports ' || CASE
  WHEN NOT EXISTS(SELECT 1 FROM json_each(ac.reported_capabilities) WHERE value='deployment.compose/1')
- THEN 'deployment.compose/1' ELSE 'deployment.secrets/1' END`+filter, agent, generation); err != nil {
+ THEN 'deployment.compose/1' WHEN NOT EXISTS(SELECT 1 FROM json_each(ac.reported_capabilities) WHERE value='deployment.named-volumes/1') THEN 'deployment.named-volumes/1' ELSE 'deployment.secrets/1' END`+filter, agent, generation); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE deployments SET state='failed' WHERE id IN (SELECT d.id`+filter+")", agent, generation)

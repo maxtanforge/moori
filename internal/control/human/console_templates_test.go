@@ -88,7 +88,9 @@ func TestExternalTemplateAPIRequiresExactNodeAndSnapshot(t *testing.T) {
 	must(err)
 	must(db.BindAgent(ctx, "node-a", 1, [32]byte{1}))
 	must(db.BindAgent(ctx, "node-b", 1, [32]byte{2}))
-	must(db.RegisterAssignedTarget(ctx, "apps", "production", "node-a", 1))
+	env, err := db.CreateCIPipelineTarget(ctx, session, storage.CIPipelineTarget{Project: "apps", Target: "production", Node: "node-a", Generation: 1, Kind: "compose"})
+	must(err)
+	must(db.SetVolumeGrant(ctx, session, "node-a", 1, "chosen-data", storage.VolumeGrant{Project: "apps", Target: "production", InstanceID: env.InstanceID, Mode: "rw"}, false))
 	item, err := db.SaveConsoleTemplate(ctx, session, "", storage.ConsoleTemplateInput{
 		Name: "External",
 		Compose: `services:
@@ -174,6 +176,10 @@ networks:
 			t.Fatalf("rollback moved existing resource names to a different node: %v", err)
 		}
 		must(db.ReassignTarget(ctx, "apps", "production", "node-a", 1))
+		if _, err := db.RequestHumanRollback(ctx, session, "apps", rollback); !errors.Is(err, storage.ErrAccessDenied) {
+			t.Fatalf("previous access was restored after placement changed: %v", err)
+		}
+		must(db.SetVolumeGrant(ctx, session, "node-a", 1, "chosen-data", storage.VolumeGrant{Project: "apps", Target: "production", InstanceID: env.InstanceID, Mode: "rw"}, false))
 		_, err = db.RequestHumanRollback(ctx, session, "apps", rollback)
 		must(err)
 		view, err := db.Get(ctx, rollback.ID)

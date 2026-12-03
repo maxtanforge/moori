@@ -38,7 +38,7 @@ type service struct {
 	Command     *[]string        `yaml:"command,omitempty" json:"command,omitempty"`
 	Environment composeKeyValues `yaml:"environment,omitempty" json:"environment,omitempty"`
 	Ports       []string         `yaml:"ports,omitempty" json:"ports,omitempty"`
-	Volumes     []string         `yaml:"volumes,omitempty" json:"volumes,omitempty"`
+	Volumes     namedMounts      `yaml:"volumes,omitempty" json:"volumes,omitempty"`
 	Networks    []string         `yaml:"networks,omitempty" json:"networks,omitempty"`
 	Healthcheck *healthcheck     `yaml:"healthcheck,omitempty" json:"healthcheck,omitempty"`
 }

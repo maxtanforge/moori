@@ -45,7 +45,7 @@ networks:
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := bound.Bind(Binding{Target: "target", ConfigVersion: "cfg", HealthTimeout: time.Minute})
+	snapshot, err := bound.Bind(Binding{VolumeGrants: map[string]string{"node-data": "rw"}, Target: "target", ConfigVersion: "cfg", HealthTimeout: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}

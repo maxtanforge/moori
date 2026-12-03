@@ -11,7 +11,7 @@ func (e *ContainerEdit) DeclaredRuntimeFields() map[string]string {
 		name    string
 		managed bool
 	}{
-		{"restart", e.Restart != nil}, {"ports", e.Ports != nil}, {"volumes", e.Volumes != nil}, {"networks", e.Networks != nil},
+		{"restart", e.Restart != nil}, {"ports", e.Ports != nil}, {"volumes", e.Volumes != nil || e.ExternalVolumes != nil}, {"networks", e.Networks != nil},
 	} {
 		if item.managed {
 			keys[item.name] = ""

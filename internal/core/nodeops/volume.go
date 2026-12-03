@@ -20,3 +20,5 @@ func TmpfsCapacity(driver string, options map[string]string) (bool, int64) {
 	}
 	return true, 0
 }
+
+func ValidVolumeName(name string) bool { return resourceName.MatchString(name) }

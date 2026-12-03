@@ -84,6 +84,40 @@ func (s *Store) requestRollback(ctx context.Context, r RollbackRequest, hash *[3
 			return "", err
 		}
 	}
+	required, err := snapshot.RequiredVolumeGrants()
+	if err != nil {
+		return "", err
+	}
+	if snapshot.UsesPrivateVolumes() || len(required) > 0 {
+		tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return "", err
+		}
+		defer tx.Rollback()
+		if err = requireExternalSnapshotNode(ctx, tx, a.Project, snapshot); err != nil {
+			return "", err
+		}
+		node = snapshot.ExternalNode()
+		grants, err := effectiveVolumeGrants(ctx, tx, a.Project, a.Target, node.Agent, node.Generation)
+		if err != nil {
+			return "", err
+		}
+		if err = checkDeploymentVolumeGrants(required, grants); err != nil {
+			return "", err
+		}
+		var owner string
+		if err = tx.QueryRowContext(ctx, "SELECT instance_id FROM targets WHERE project=? AND id=?", a.Project, a.Target).Scan(&owner); err != nil {
+			return "", err
+		}
+		a.rollbackSourceDigest = digest
+		snapshot, err = snapshot.ForVolumeRollback(grants, owner)
+		if err != nil {
+			return "", err
+		}
+		if err = tx.Commit(); err != nil {
+			return "", err
+		}
+	}
 	return s.admitSnapshot(ctx, a, snapshot, hash, "")
 }
 

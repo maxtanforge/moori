@@ -51,3 +51,23 @@ func TestReleaseConfigApplyKeepsOriginalDeclarationMaps(t *testing.T) {
 		t.Fatalf("missing explicit null field: %+v", fields)
 	}
 }
+
+func TestCIExternalVolumeDeclaration(t *testing.T) {
+	external := []string{"shared:/a:ro", "shared:/b", "assets:/c:ro"}
+	edit := ContainerEdit{ExternalVolumes: &external}
+	req, err := CIDeclaredCreate("web", "reg.example/app@sha256:"+strings.Repeat("a", 64), "", &edit)
+	if err != nil || len(edit.DeclaredRuntimeFields()) != 1 {
+		t.Fatal("invalid CI mount definition", err)
+	}
+	if modes := edit.RequiredVolumeGrants(); len(modes) != 2 || modes["shared"] != "rw" || modes["assets"] != "ro" {
+		t.Fatal(modes)
+	}
+	req.CIDeclaration = false
+	if req.Validate() == nil {
+		t.Fatal("external contract leaked to interactive create")
+	}
+	edit.Volumes = &[]string{"private:/a"}
+	if edit.valid() {
+		t.Fatal("private and external mount targets overlap")
+	}
+}

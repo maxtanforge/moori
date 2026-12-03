@@ -1,10 +1,12 @@
 package composefiles
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -53,12 +55,58 @@ func TestManagedModelRejectsRelativeBindPaths(t *testing.T) {
 		typ, src string
 		valid    bool
 	}{
-		{"bind", "./data", false}, {"bind", "~/data", false}, {"bind", "data", false}, {"bind", "/srv/data", true}, {"volume", "data", true},
+		{"bind", "./data", false}, {"bind", "~/data", false}, {"bind", "data", false}, {"bind", "/srv/data", false}, {"volume", "data", true},
 	} {
-		data := fmt.Sprintf(`{"services":{"app":{"volumes":[{"type":%q,"source":%q}]}}}`, tc.typ, tc.src)
-		names, err := managedServices([]byte(data))
-		if (err == nil) != tc.valid || tc.valid && (len(names) != 1 || names[0] != "app") {
-			t.Fatalf("%s: %v %v", tc.src, names, err)
+		data := fmt.Sprintf(`{"volumes":{"data":{"name":"app_data"}},"services":{"app":{"volumes":[{"type":%q,"source":%q}]}}}`, tc.typ, tc.src)
+		model, err := validateProjectModel([]byte(data), "app", nil)
+		if (err == nil) != tc.valid || tc.valid && len(model.Services) != 1 {
+			t.Fatalf("%s: %v %v", tc.src, model, err)
 		}
+	}
+}
+
+func TestWholeProjectVolumeAuthorization(t *testing.T) {
+	const base = `{"services":{"a":{},"z":%s},"volumes":{"v":%s}}`
+	const external = `{"external":true,"name":"db"}`
+	for _, tc := range []struct {
+		service, volume, grant string
+		allow                  bool
+	}{
+		{`{"volumes":[{"type":"volume","source":"v","read_only":true}]}`, external, "ro", true},
+		{`{"volumes":[{"type":"volume","source":"v"}]}`, external, "ro", false},
+		{`{"volumes":[{"type":"volume","source":"v"}]}`, external, "rw", true},
+		{`{"volumes":[{"type":"volume","source":"v","read_only":true}]}`, external, "", false},
+		{`{}`, `{"name":"other_data"}`, "rw", false},
+		{`{}`, `{"name":"app_v","driver_opts":{"type":"none","o":"bind","device":"/"}}`, "rw", false},
+		{`{"volumes_from":["other"]}`, `{}`, "", false},
+		{`{"volumes":[{"type":"bind","source":"/private"}]}`, `{}`, "", false},
+		{`{"volumes":[{"type":"volume"}]}`, `{}`, "", false},
+		{`{"use_api_socket":true}`, `{}`, "", false},
+		{`{"privileged":true}`, `{}`, "", false},
+		{`{"post_start":[{"command":"true","privileged":true}]}`, `{}`, "", false},
+		{`{"pre_stop":[{"command":"true","privileged":true}]}`, `{}`, "", false},
+		{`{"cap_add":["CAP_SYS_ADMIN"]}`, `{}`, "", false},
+		{`{"cap_add":["ALL"]}`, `{}`, "", false},
+		{`{"devices":[{"source":"/dev/sda","target":"/dev/sda"}]}`, `{}`, "", false},
+		{`{"device_cgroup_rules":["a *:* rwm"]}`, `{}`, "", false},
+		{`{"deploy":{"resources":{"reservations":{"devices":[{"capabilities":["gpu"]}]}}}}`, `{}`, "", false},
+		{`{"gpus":"all"}`, `{}`, "", false},
+		{`{"cap_add":["NET_BIND_SERVICE"]}`, `{}`, "", true},
+	} {
+		_, err := validateProjectModel([]byte(fmt.Sprintf(base, tc.service, tc.volume)), "app", map[string]string{"db": tc.grant})
+		if (err == nil) != tc.allow {
+			t.Errorf("volume %#v: %v", tc, err)
+		}
+	}
+}
+
+func TestReadOnlyExternalOverlayRetainsSubpathAndDisablesCopy(t *testing.T) {
+	model, err := validateProjectModel([]byte(`{"services":{"app":{"volumes":[{"type":"volume","source":"data","target":"/db","read_only":true,"volume":{"subpath":"backup"}}]}},"volumes":{"data":{"name":"db","external":true}}}`), "app", map[string]string{"db": "ro"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(model.readOnlyOverrides)
+	if err != nil || !strings.Contains(string(data), `"nocopy":true`) || !strings.Contains(string(data), `"subpath":"backup"`) {
+		t.Fatalf("unsafe mount overlay: %s %v", data, err)
 	}
 }

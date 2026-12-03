@@ -53,6 +53,12 @@ func (r Runner) replaceContainer(ctx context.Context, req nodeops.Request, expec
 	if err != nil {
 		return nodeops.Result{}, err
 	}
+	policy := volumePolicyFor(req)
+	// A release must enforce its environment grants even for an unbound legacy request.
+	policy.scoped = policy.scoped || expected != nil
+	if err := r.prepareHostVolumes(ctx, host, policy); err != nil {
+		return nodeops.Result{}, err
+	}
 	name := strings.TrimPrefix(old.Name, "/")
 	if name == "" {
 		return nodeops.Result{}, errors.New("container has no stable name")
@@ -117,38 +123,39 @@ func (r Runner) replaceContainer(ctx context.Context, req nodeops.Request, expec
 	}
 	var expectsHealth bool
 	var configFingerprints map[string]string
-	if old.State.Running || expectedImageID != "" || configuration != nil {
-		// A different image can add a health check when Docker merges image defaults.
-		staged, err := r.exactContainer(ctx, stage.ID)
-		if errors.Is(err, errContainerGone) {
-			return discardStage(errors.New("Docker staged replacement disappeared before the original was stopped"))
+	// A different image can add a health check when Docker merges image defaults.
+	staged, err := r.exactContainer(ctx, stage.ID)
+	if errors.Is(err, errContainerGone) {
+		return discardStage(errors.New("Docker staged replacement disappeared before the original was stopped"))
+	}
+	if err != nil {
+		return discardStage(err)
+	}
+	if err := r.checkStagedVolumes(ctx, staged, host, policy); err != nil {
+		return discardStage(err)
+	}
+	if staged.Config == nil {
+		return discardStage(errors.New("Docker did not return the replacement container configuration"))
+	}
+	if expectedImageID != "" && staged.Image != expectedImageID {
+		return discardStage(errors.New("the release tag changed during container creation"))
+	}
+	if configuration != nil {
+		if !configuration.matches(staged.Config) {
+			return discardStage(errors.New("Docker did not apply the requested environment or labels"))
 		}
-		if err != nil {
-			return discardStage(err)
-		}
-		if staged.Config == nil {
-			return discardStage(errors.New("Docker did not return the replacement container configuration"))
-		}
-		if expectedImageID != "" && staged.Image != expectedImageID {
-			return discardStage(errors.New("the release tag changed during container creation"))
-		}
-		if configuration != nil {
-			if !configuration.matches(staged.Config) {
-				return discardStage(errors.New("Docker did not apply the requested environment or labels"))
-			}
-			if req.CIVolumeOwner != "" {
-				configFingerprints, err = runtimeFingerprints(staged, configuration.patch.Fields(), req.CIVolumeOwner)
-				if err != nil {
-					return discardStage(err)
-				}
-			}
-		}
-		if old.State.Running {
-			if err := checkReplacementBudget(old.Config.StopTimeout, staged.Config.Healthcheck, time.Until(workDeadline)); err != nil {
+		if req.CIVolumeOwner != "" {
+			configFingerprints, err = runtimeFingerprints(staged, configuration.patch.Fields(), req.CIVolumeOwner)
+			if err != nil {
 				return discardStage(err)
 			}
-			expectsHealth = hasReplacementHealthCheck(staged.Config.Healthcheck)
 		}
+	}
+	if old.State.Running {
+		if err := checkReplacementBudget(old.Config.StopTimeout, staged.Config.Healthcheck, time.Until(workDeadline)); err != nil {
+			return discardStage(err)
+		}
+		expectsHealth = hasReplacementHealthCheck(staged.Config.Healthcheck)
 	}
 	if renaming {
 		live, err := r.exactContainer(ctx, req.Target)
@@ -325,6 +332,15 @@ func prepareReplacement(old container.InspectResponse, edit nodeops.ContainerEdi
 		old.HostConfig.NetworkMode.IsContainer() || old.HostConfig.NetworkMode.IsHost() {
 		return nil, nil, nil, errors.New("this container uses a state or runtime mode that cannot be replaced safely")
 	}
+	if err := checkStoragePrivileges(old.HostConfig); err != nil {
+		return nil, nil, nil, err
+	}
+	if old.HostConfig.VolumeDriver != "" && old.HostConfig.VolumeDriver != "local" {
+		return nil, nil, nil, errors.New("existing container uses an unsupported default volume driver")
+	}
+	if err := checkMountKinds(old); err != nil {
+		return nil, nil, nil, err
+	}
 	config, host := *old.Config, *old.HostConfig
 	applyContainerResources(&host.Resources, edit.Resources)
 	config.Image = old.Image
@@ -369,7 +385,7 @@ func prepareReplacement(old container.InspectResponse, edit nodeops.ContainerEdi
 	if err := prepareVolumeMounts(&host, old.Mounts, edit.Volumes); err != nil {
 		return nil, nil, nil, err
 	}
-	prepareBindMounts(&host, edit.Binds)
+
 	if (edit.Volumes != nil || edit.Binds != nil) && duplicateMountTargets(&host) {
 		return nil, nil, nil, errors.New("multiple mounts use the same container path")
 	}

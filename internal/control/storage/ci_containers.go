@@ -219,10 +219,10 @@ func (s *Store) QueueCIContainerDeploymentWithConfig(ctx context.Context, token,
 	}
 	b := CIPipelineTarget{Project: project, Target: target}
 	var placementOK bool
-	err = tx.QueryRowContext(ctx, `SELECT b.agent,b.generation,b.name,b.repository,b.registry_id,b.migration_container_id,
+	err = tx.QueryRowContext(ctx, `SELECT b.agent,b.generation,b.name,b.repository,b.registry_id,b.migration_container_id,t.instance_id,
  EXISTS(SELECT 1 FROM target_assignments a WHERE a.target=b.target AND a.agent=b.agent AND a.generation=b.generation)
  FROM ci_container_targets b JOIN targets t ON t.id=b.target WHERE b.target=?`, target).
-		Scan(&b.Node, &b.Generation, &b.Container, &b.Repository, &b.RegistryID, &b.MigrationContainerID, &placementOK)
+		Scan(&b.Node, &b.Generation, &b.Container, &b.Repository, &b.RegistryID, &b.MigrationContainerID, &b.InstanceID, &placementOK)
 	if err != nil {
 		return op, err
 	}
@@ -264,6 +264,7 @@ func (s *Store) QueueCIContainerDeploymentWithConfig(ctx context.Context, token,
 		return op, err
 	}
 	command := binding.operation(image)
+	command.CIVolumeOwner = b.InstanceID
 	command.Container = b.MigrationContainerID
 	if command.Container != "" {
 		if err = requireNodeCapability(ctx, tx, b.Node, b.Generation, nodecaps.RepositoryMigration); err != nil {

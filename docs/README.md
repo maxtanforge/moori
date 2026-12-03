@@ -14,6 +14,7 @@
 | 任务 | 入口 |
 | --- | --- |
 | 维护容器、镜像、网络、卷和共享仓库 | [Docker 资源管理](docker-management.md) |
+| 为部署环境配置私有卷或授权已有卷 | [部署卷](deployment-volumes.md) |
 | 创建 Compose 项目，编辑或纳管外部项目 | [Compose 支持范围](compose-support.md) |
 | 从 CI 发布到本机或远程节点 | [流水线令牌、部署 API 和 Webhook](integrations.md) |
 | 查看执行记录，取消、回滚或处理失联任务 | [部署运维](deployment-maintenance.md) |

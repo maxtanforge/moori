@@ -106,8 +106,13 @@ func (s *Store) compilePublication(ctx context.Context, p Publication) (release.
 	if err != nil {
 		return release.Release{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	if err := requireUnrestrictedArtifact(compiled); err != nil {
+	// External networks still require an administrator-selected template binding.
+	_, networks, err := release.ExternalResources(compiled.Compose())
+	if err != nil {
 		return release.Release{}, err
+	}
+	if len(networks) > 0 {
+		return release.Release{}, fmt.Errorf("%w: external networks require a Compose template binding", ErrInvalid)
 	}
 	return compiled, nil
 }

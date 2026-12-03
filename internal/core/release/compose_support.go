@@ -6,6 +6,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"go.yaml.in/yaml/v3"
 )
 
 type healthcheck struct {
@@ -15,6 +17,50 @@ type healthcheck struct {
 	Retries       *int     `yaml:"retries,omitempty" json:"retries,omitempty"`
 	StartPeriod   *string  `yaml:"start_period,omitempty" json:"start_period,omitempty"`
 	StartInterval *string  `yaml:"start_interval,omitempty" json:"start_interval,omitempty"`
+}
+
+// Normalize the supported long form at compilation so short and long forms
+// use the same grant, digest, and container-target validation.
+type namedMounts []string
+
+func (m *namedMounts) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.SequenceNode {
+		return errors.New("service volumes require a list")
+	}
+	var mounts namedMounts
+	for _, item := range node.Content {
+		if item.Kind == yaml.ScalarNode && item.ShortTag() == "!!str" {
+			mounts = append(mounts, item.Value)
+			continue
+		}
+		if item.Kind != yaml.MappingNode {
+			return errors.New("invalid volume mount")
+		}
+		for i := 0; i < len(item.Content); i += 2 {
+			switch item.Content[i].Value {
+			case "type", "source", "target", "read_only":
+			default:
+				return errors.New("unsupported named-volume mount option")
+			}
+		}
+		var entry struct {
+			Type, Source, Target string
+			ReadOnly             bool `yaml:"read_only"`
+		}
+		if err := item.Decode(&entry); err != nil {
+			return err
+		}
+		if entry.Type != "volume" || !serviceName.MatchString(entry.Source) || strings.Contains(entry.Target, ":") {
+			return errors.New("expected a named volume with a container target")
+		}
+		mount := entry.Source + ":" + entry.Target
+		if entry.ReadOnly {
+			mount += ":ro"
+		}
+		mounts = append(mounts, mount)
+	}
+	*m = mounts
+	return nil
 }
 
 func validateVolumes(doc compose) error {

@@ -67,6 +67,7 @@ var controlMigrations = [...]string{schema + "\n" + indexes + "\n" + agentIdenti
 	`ALTER TABLE service_credentials ADD COLUMN deleted_ms INTEGER CHECK(deleted_ms IS NULL OR revoked=1)`,
 	`ALTER TABLE ci_container_deliveries ADD COLUMN config_hash TEXT NOT NULL DEFAULT ''`,
 	localExecutorSchema,
+	volumeGrantSchema,
 }
 
 // Earlier versions stored canonical full repositories. Preserve each binding
@@ -218,6 +219,18 @@ func admitSnapshotTx(ctx context.Context, tx *sql.Tx, a Admission, snapshot rele
 	if err := requireExternalSnapshotNode(ctx, tx, a.Project, snapshot); err != nil {
 		return "", err
 	}
+	if snapshot.UsesPrivateVolumes() {
+		var matches bool
+		if err := tx.QueryRowContext(ctx, "SELECT instance_id=coalesce(json_extract(?,'$.volume_owner'),'') FROM targets WHERE project=? AND id=?", snapshot.JSON(), a.Project, a.Target).Scan(&matches); err != nil {
+			return "", err
+		}
+		if !matches {
+			return "", ErrConflict
+		}
+	}
+	if err := requireSnapshotVolumeGrants(ctx, tx, a.Project, snapshot); err != nil {
+		return "", err
+	}
 	if a.targetConfigVersion != "" {
 		version, _, err := targetSecrets(ctx, tx, a.Project, a.Target)
 		if err != nil {
@@ -261,6 +274,9 @@ func admitSnapshotTx(ctx context.Context, tx *sql.Tx, a Admission, snapshot rele
 			return "", err
 		}
 		if err := requireNodeCapability(ctx, tx, assigned, generation, nodecaps.Deployment); err != nil {
+			return "", err
+		}
+		if err := requireNodeCapability(ctx, tx, assigned, generation, nodecaps.NamedVolumes); err != nil {
 			return "", err
 		}
 		if len(snapshot.SecretReferences()) > 0 {
@@ -372,6 +388,9 @@ func (s *Store) Claim(ctx context.Context, id, execution, agent string, generati
 	if !deployment.CanTransition(state, deployment.Dispatching) {
 		return ErrState
 	}
+	if err := requireNodeCapability(ctx, tx, agent, generation, nodecaps.NamedVolumes); err != nil {
+		return err
+	}
 	running, err := nodeMutationInProgress(ctx, tx, agent, time.Now())
 	if err != nil {
 		return err
@@ -380,9 +399,9 @@ func (s *Store) Claim(ctx context.Context, id, execution, agent string, generati
 		return ErrTargetBusy
 	}
 	var matches bool
-	if err := tx.QueryRowContext(ctx, `SELECT NOT `+externalResourcesInSnapshot+` OR (
+	if err := tx.QueryRowContext(ctx, `SELECT NOT `+invalidSnapshotVolumes+` AND (NOT `+externalResourcesInSnapshot+` OR (
  `+externalAssignmentMatches+` AND json_extract(p.document,'$.external_node.agent')=?
- AND json_extract(p.document,'$.external_node.generation')=?)
+ AND json_extract(p.document,'$.external_node.generation')=?))
  FROM deployments d JOIN snapshots p ON p.deployment_id=d.id WHERE d.id=?`, agent, generation, id).Scan(&matches); err != nil {
 		return err
 	}

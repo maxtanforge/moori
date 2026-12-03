@@ -54,6 +54,10 @@ func mountDeclarations(mux *http.ServeMux, s *storage.Store) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(409)
 			_ = json.NewEncoder(w).Encode(conflict)
+		case errors.Is(err, storage.ErrVolumeGrantRequired):
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]string{"code": "volume_grant_required", "message": err.Error(), "project": body.Project, "target": body.Target, "node": body.Node})
 		case errors.Is(err, storage.ErrForbidden), errors.Is(err, storage.ErrAccessDenied):
 			http.Error(w, "credential does not permit this deployment", 403)
 		case errors.Is(err, storage.ErrInvalid):

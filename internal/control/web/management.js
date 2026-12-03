@@ -1035,40 +1035,111 @@ function removalResourceList(title,items) {
   return section;
 }
 
-function resourceRemoveButton(label,node,name,command,selected,view = {},allowVolumeCleanup = true) {
+export async function openVolumeGrants(node, volume) {
+  const panel = workspaceText('section');
+  const status = workspaceText('p','正在读取卷授权…','work-note');
+  status.setAttribute('role','status');
+  const list = workspaceText('div');
+  const path = '/api/v1/nodes/' + enc(node.id) + '/volumes/' + enc(volume) + '/grants';
+  const generation = node.generation;
+  const dialog = element('management-dialog');
+  const visible = () => panel.isConnected && dialog.open;
+  const targets = new Map();
+  let grants = [];
+  let saving = false;
+  const environment = optionField('environment','部署环境',[['','请选择部署环境']]);
+  const mode = optionField('mode','访问权限',[['ro','只读'],['rw','读写']]);
+  const select = environment.lastElementChild;
+  const access = mode.lastElementChild;
+  const form = managedForm([environment,mode],'保存授权',() => {
+    const target = targets.get(select.value);
+    if (target) return save(target,'PUT');
+  },() => visible() && !saving && targets.size > 0,status);
+  select.addEventListener('change',() => {
+    access.value = grants.find(grant => grant.instance_id === select.value)?.mode || 'ro';
+  });
+  panel.append(managementText('节点 ' + node.label),list,form,status);
+  form.hidden = true;
+  managementDialog('部署环境授权 · ' + volume,panel);
+  try {
+    const [page] = await Promise.all([request(path + '?generation=' + generation),loadTargets()]);
+    if (!visible()) return;
+    grants = page.items;
+    render();
+    form.hidden = !targets.size;
+    status.textContent = targets.size ? '' : '当前节点没有可授权的部署环境。';
+  } catch (error) {
+    if (visible()) status.textContent = error.message;
+  }
+
+  async function loadTargets() {
+    let after = '';
+    do {
+      const page = await request('/api/v1/ci/targets' + (after ? '?after=' + enc(after) : ''));
+      if (!visible()) return;
+      for (const target of page.items || []) {
+        if (target.node !== node.id || target.generation !== generation || target.assignment_mismatch) continue;
+        targets.set(target.instance_id,target);
+        option(select,target.instance_id,target.project + ' / ' + target.target);
+      }
+      after = page.next;
+    } while (after);
+  }
+
+  function render() {
+    if (!grants.length) {
+      list.replaceChildren(managementText('此卷尚未授权给部署环境。'));
+      return;
+    }
+    const table = resourceTable(['部署环境','权限','操作'],grants.map(grant => {
+      const edit = managementButton('编辑',() => {
+        select.value = grant.instance_id;
+        access.value = grant.mode;
+        access.focus();
+      });
+      const revoke = managementButton('撤销',() => save(grant,'DELETE'),true,status);
+      return [grant.project + ' / ' + grant.target,grant.mode === 'rw' ? '读写' : '只读',managementActions(edit,revoke)];
+    }));
+    list.replaceChildren(table);
+  }
+
+  async function save(target,method) {
+    if (saving || !visible()) return;
+    saving = true;
+    const body = {generation,project:target.project,target:target.target,instance_id:target.instance_id};
+    if (method === 'PUT') body.mode = access.value;
+    for (const input of panel.querySelectorAll('button,select')) input.disabled = true;
+    try {
+      await request(path,body,undefined,undefined,method);
+      const page = await request(path + '?generation=' + generation);
+      if (!visible()) return;
+      grants = page.items;
+      render();
+      select.value = '';
+      access.value = 'ro';
+      status.textContent = method === 'PUT' ? '授权已保存。' : '授权已撤销。';
+    } finally {
+      saving = false;
+      if (visible()) for (const input of panel.querySelectorAll('button,select')) input.disabled = false;
+    }
+  }
+}
+
+function resourceRemoveButton(label,node,name,command,selected,view = {}) {
   return managementButton(label,() => {
     const compose = command.action === 'compose.remove';
     const mounts = selected.flatMap(item => item.mounts || []);
     const names = [...new Set(mounts.filter(mount => mount.type === 'volume').map(mount => mount.name).filter(Boolean))];
     const binds = [...new Set(mounts.filter(mount => mount.type === 'bind').map(mount => mount.source).filter(Boolean))];
-    const selectedIDs = new Set(selected.map(container => container.full_id || container.id).filter(Boolean));
-    const other = (view.containers || []).filter(container => compose ? container.compose_project !== command.target : !selectedIDs.has(container.full_id || container.id));
-    let removable = 0;
-    const volumes = names.map(volumeName => {
-      const item = view.volumes?.find(volume => volume.name === volumeName);
-      const attached = container => container.mounts?.some(mount => mount.type === 'volume' && mount.name === volumeName);
-      const shared = other.some(attached) || item?.ref_count > selected.filter(attached).length;
-      const ownershipKnown = typeof item?.compose_project === 'string';
-      const outside = ownershipKnown && (compose ? item.compose_project !== command.target : !!item.compose_project);
-      const protectedVolume = item?.scope && item.scope !== 'local';
-      if (!shared && !outside && !protectedVolume) removable++;
-      const note = !allowVolumeCleanup ? '保留' : shared ? '仍有其他容器引用，保留' : protectedVolume ? '非本机卷，保留' :
-        outside ? '不属于此次清理范围，保留' : !ownershipKnown ? '归属将在执行时核对' : '默认保留，可选择一并清理';
-      return [item ? resourceLink(node.id,'volumes',item) : volumeName,note];
+    const volumes = names.map(name => {
+      const item = view.volumes?.find(record => record.name === name);
+      return [item ? resourceLink(node.id,'volumes',item) : name,'保留'];
     });
     const impact = managementText(compose ?
       '停止并删除项目容器。镜像、网络及 Compose 源文件保留；需要清理网络时，请单独到网络页面操作。' :
       '删除容器及其可写层。镜像和网络保留。');
     impact.className = 'maintenance-impact destructive';
-    const volumeOption = allowVolumeCleanup && removable ? workspaceText('label','','check removal-volume-option') : null;
-    const volumeCheckbox = volumeOption && document.createElement('input');
-    if (volumeOption) {
-      volumeCheckbox.name = 'remove_volumes';
-      volumeCheckbox.type = 'checkbox';
-      volumeOption.append(volumeCheckbox,workspaceText('span','同时清理符合条件的挂载卷（卷中数据将丢失）'));
-    }
-    const hint = managementText((names.length ? '默认保留卷。' : '当前快照未列出挂载卷，本次将保留卷。') +
-      '宿主机绑定目录保留。Docker 执行时会核对当前资源与引用；清单可能与快照不同。');
+    const hint = managementText('挂载卷及宿主机绑定目录保留。');
     const dependencies = [
       compose && removalResourceList('项目容器（快照）',selected.map(item => [item.name || item.id || item.compose_service || '项目容器',item.state])),
       removalResourceList('挂载卷（快照）',volumes),
@@ -1078,19 +1149,16 @@ function resourceRemoveButton(label,node,name,command,selected,view = {},allowVo
       link.addEventListener('click',() => element('management-dialog').close());
     }
     const confirm = managementButton('确认' + label,async () => {
-      const removeVolumes = !!volumeCheckbox?.checked;
-      if (volumeCheckbox) volumeCheckbox.disabled = true;
       confirm.hidden = true;
       try {
-        await performOperation(node,{...command,remove_volumes:removeVolumes});
+        await performOperation(node,command);
       } catch (error) {
-        if (volumeCheckbox) volumeCheckbox.disabled = false;
         confirm.hidden = false;
         throw error;
       }
     },true);
     managementDialog(label + ' · ' + name,managementText('节点 ' + node.label),impact,...dependencies,hint,
-      ...[volumeOption].filter(Boolean),managementActions(confirm));
+      managementActions(confirm));
   },true);
 }
 
@@ -1103,9 +1171,9 @@ export function containerRemoveButton(node,item,view) {
   return button;
 }
 
-export function composeRemoveButton(node,name,containers,view,allowVolumeCleanup = true) {
+export function composeRemoveButton(node,name,containers,view) {
   const button = resourceRemoveButton('删除项目',node,name,{action:'compose.remove',target:name},
-    containers.filter(item => item.compose_project === name),view,allowVolumeCleanup);
+    containers.filter(item => item.compose_project === name),view);
   button.disabled = /^moori-[a-f0-9]{32}$/.test(name);
   if (button.disabled) button.title = '此项目由 Moori 部署管理，请通过对应部署处理';
   return button;

@@ -20,11 +20,11 @@ func TestComposeServicesUsesTheCompleteOrderedStagedGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	var staged []string
-	services, err := sources.services(t.Context(), "test-docker-executable", snapshot, func(cmd *exec.Cmd) error {
+	services, err := sources.services(t.Context(), "test-docker-executable", snapshot, nil, func(cmd *exec.Cmd) error {
 		want := []string{"--host", "unix:///var/run/docker.sock", "compose", "--env-file", os.DevNull,
 			"--project-directory", filepath.Join(root, "project"), "-p", "app"}
-		if len(cmd.Args) != 16 || !slices.Equal(cmd.Args[1:10], want) ||
-			cmd.Args[10] != "-f" || cmd.Args[12] != "-f" || !slices.Equal(cmd.Args[14:], []string{"config", "--services"}) {
+		if len(cmd.Args) != 20 || !slices.Equal(cmd.Args[1:10], want) ||
+			cmd.Args[10] != "-f" || cmd.Args[12] != "-f" || !slices.Equal(cmd.Args[14:], []string{"--profile", "*", "config", "--format", "json", "--no-path-resolution"}) {
 			t.Fatalf("unexpected Compose arguments: %v", cmd.Args)
 		}
 		staged = []string{cmd.Args[11], cmd.Args[13]}
@@ -34,7 +34,7 @@ func TestComposeServicesUsesTheCompleteOrderedStagedGroup(t *testing.T) {
 				t.Fatalf("staged file %d has wrong contents: %v", i, err)
 			}
 		}
-		_, err := io.WriteString(cmd.Stdout, "web\nworker\n")
+		_, err := io.WriteString(cmd.Stdout, `{"services":{"worker":{},"web":{}}}`)
 		return err
 	})
 	if err != nil || !slices.Equal(services, []string{"web", "worker"}) {
@@ -43,7 +43,7 @@ func TestComposeServicesUsesTheCompleteOrderedStagedGroup(t *testing.T) {
 	if _, err := os.Stat(staged[0]); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("temporary source persisted after Compose finished")
 	}
-	_, err = sources.services(t.Context(), "test-docker-executable", snapshot, func(cmd *exec.Cmd) error {
+	_, err = sources.services(t.Context(), "test-docker-executable", snapshot, nil, func(cmd *exec.Cmd) error {
 		io.WriteString(cmd.Stderr, "credential text from Docker")
 		return errors.New("credential text from failure")
 	})
@@ -60,6 +60,11 @@ func TestComposePreviewRejectsIndirectSourcesAndAmbientEnvironmentBeforeCallingD
 	}
 	for _, content := range []string{
 		"include: [not-approved.yaml]\n",
+		"services: {web: {volumes: ['/srv/private:/data']}}\n",
+		"services: {web: {volumes: [{type: bind, source: ./secrets, target: /data}]}}\n",
+		"x-m: &m {type: bind, source: ./secrets, target: /data}\nservices: {web: {volumes: [*m]}}\n",
+		"services: {web: {volumes_from: [other]}}\n",
+		"volumes: {data: {driver_opts: {o: bind, device: /srv/private}}}\n",
 		"x-key: &key include\n*key: [not-approved.yaml]\n",
 		"services:\n  web:\n    extends: {file: not-approved.yaml, service: web}\n",
 		"services:\n  web:\n    env_file: not-approved.env\n",
@@ -88,7 +93,7 @@ func TestComposeApplyUsesExistingProjectAndReportsUncertainProcessFailure(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = sources.apply(t.Context(), "test-docker-executable", snapshot, true, func(cmd *exec.Cmd) (bool, error) {
+	err = sources.apply(t.Context(), "test-docker-executable", snapshot, true, volumeOverlay{}, func(cmd *exec.Cmd) (bool, error) {
 		want := []string{"up", "--detach", "--no-build", "--pull", "missing", "--wait", "--wait-timeout", "120", "--force-recreate"}
 		if !slices.Equal(cmd.Args[14:], want) {
 			t.Fatalf("unexpected apply arguments: %v", cmd.Args)

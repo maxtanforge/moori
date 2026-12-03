@@ -147,7 +147,7 @@ func testBrowserSession(t *testing.T, viaProxy bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	human.Mount(mux, store, human.ViewOptions{AgentInvitation: authority.Invitation})
+	human.Mount(mux, store, human.ViewOptions{AgentInvitation: authority.Invitation, LocalExecution: true})
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	address, mode := server.URL, "direct-http"

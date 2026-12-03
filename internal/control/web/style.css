@@ -466,12 +466,6 @@ form > label { margin-bottom: 12px; }
 
 .check { flex-direction: row; align-items: center; min-height: 40px; }
 .check input, label input[type="checkbox"] { min-height: 0; accent-color: var(--accent); }
-.removal-volume-option {
-  display: grid; grid-template-columns: auto minmax(0,1fr); align-items: start;
-  gap: 9px; padding: 10px 12px; border-radius: 8px; background: var(--well);
-}
-.removal-volume-option input { margin: .2em 0 0; }
-
 .card {
   min-width: 0;
   margin-top: 13px;
@@ -1445,10 +1439,15 @@ tbody tr:has(.workspace-link[data-list-key]:focus-visible) { background: var(--a
 .deployment-runs table :is(th,td) { padding: var(--table-cell-padding); }
 .deployment-runs .work-note { margin: 0; }
 .deployment-runs > div > p { padding: 0 var(--panel-padding); }
-.operation-history-detail:not(:empty) {
+.resource-detail-body, .operation-history-detail:not(:empty) {
   display: grid; gap: 8px; padding: var(--panel-padding) max(14px,var(--panel-padding));
   overflow-wrap: anywhere;
 }
+.resource-detail-body, .upgrade-content { grid-template-columns: minmax(0,1fr); }
+.upgrade-content { display: grid; gap: var(--work-space); }
+.resource-detail-body > .work-note, .upgrade-content > :is(h3,.snapshot-facts,.work-note) { margin: 0; }
+.resource-detail-body > :is(a,button), .upgrade-content > :is(a,button) { justify-self: start; }
+.upgrade-content:empty, .resource-detail-body > .work-note:empty { display: none; }
 .operation-history-detail > h3, .operation-history-detail > .work-empty { margin: 0; padding: 0; }
 .operation-history-detail > .resource-actions:empty { display: none; }
 .resource-section + .resource-section { border-top: 1px solid var(--line); }
@@ -1859,7 +1858,7 @@ tbody tr:has(.workspace-link[data-list-key]:focus-visible) { background: var(--a
   padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--well);
 }
 [data-edit-group=ports] .editor-row { grid-template-columns: minmax(0,1.25fr) repeat(3,minmax(0,1fr)) auto; }
-[data-edit-group=volumes] .editor-row:has(> label > [data-field=type]) { grid-template-columns: repeat(4,minmax(0,1fr)) auto; }
+.standalone-editor [data-edit-group=volumes] .editor-row { grid-template-columns: repeat(2,minmax(0,1.5fr)) minmax(0,1fr) auto; }
 [data-edit-group=networks] .editor-row { grid-template-columns: minmax(0,1fr) auto; }
 #maintenance-page .editor-card[data-edit-group] h3 { margin-top: 14px; }
 [data-edit-group=environment]:not(:has([data-field=mode])) .editor-row,
@@ -1894,7 +1893,7 @@ button.editor-remove-row:enabled:hover { border-color: #e6a9b5; background: var(
 .editor-output { max-height: 45vh; }
 @media (max-width: 690px) {
   .editor-inline-fields, .editor-row, [data-edit-group=ports] .editor-row,
-  [data-edit-group=volumes] .editor-row:has(> label > [data-field=type]) {
+  .standalone-editor [data-edit-group=volumes] .editor-row {
     grid-template-columns: repeat(2,minmax(0,1fr));
   }
   [data-edit-group=environment]:not(:has([data-field=mode])) .editor-row,
@@ -1906,7 +1905,7 @@ button.editor-remove-row:enabled:hover { border-color: #e6a9b5; background: var(
   .standalone-editor .editor-submit-bar { width: 100%; position: sticky; bottom: max(6px,env(safe-area-inset-bottom)); }
   .standalone-editor .editor-submit-bar button { width: 100%; min-height: 44px; }
   .editor-inline-fields, .editor-row, [data-edit-group=ports] .editor-row,
-  [data-edit-group=volumes] .editor-row:has(> label > [data-field=type]),
+  .standalone-editor [data-edit-group=volumes] .editor-row,
   [data-edit-group=environment]:not(:has([data-field=mode])) .editor-row,
   [data-edit-group=labels]:not(:has([data-field=mode])) .editor-row {
     grid-template-columns: minmax(0,1fr);

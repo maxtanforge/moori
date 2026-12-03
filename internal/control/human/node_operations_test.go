@@ -340,7 +340,7 @@ func TestCreateContainerOperationRequiresPlatformAdminAndCurrentNode(t *testing.
 		server.Config.Handler.ServeHTTP(w, r)
 		return w
 	}
-	payload := `{"action":"container.create","name":"web","generation":1,"edit":{"image":"nginx:alpine","binds":["/srv/media:/media:ro"]}}`
+	payload := `{"action":"container.create","name":"web","generation":1,"edit":{"image":"nginx:alpine","volumes":["media:/media:ro"]}}`
 	if w := create(reader, payload); w.Code != http.StatusForbidden {
 		t.Fatalf("non-admin create status = %d", w.Code)
 	}
@@ -361,7 +361,7 @@ func TestCreateContainerOperationRequiresPlatformAdminAndCurrentNode(t *testing.
 	}
 	req, _, err := store.NextNodeOperation(ctx, storage.LocalExecutorID, 1, time.Now())
 	if err != nil || req.Name != "web" || req.Edit == nil || req.Edit.Image != "nginx:alpine" ||
-		req.Edit.Binds == nil || len(*req.Edit.Binds) != 1 || (*req.Edit.Binds)[0] != "/srv/media:/media:ro" {
+		req.Edit.Volumes == nil || len(*req.Edit.Volumes) != 1 || (*req.Edit.Volumes)[0] != "media:/media:ro" {
 		t.Fatalf("unexpected queued create request: %+v, %v", req, err)
 	}
 }

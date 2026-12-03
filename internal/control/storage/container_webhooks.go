@@ -23,6 +23,7 @@ type ContainerWebhookBinding struct {
 	Repository string `json:"repository"`
 	Project    string `json:"project,omitempty"`
 	Target     string `json:"target,omitempty"`
+	InstanceID string `json:"instance_id,omitempty"`
 	RegistryID string `json:"registry_id,omitempty"`
 }
 
@@ -32,10 +33,13 @@ type ContainerWebhookAccess struct {
 }
 
 type ContainerWebhook struct {
-	ID           string `json:"id"`
-	RegistryName string `json:"registry_name,omitempty"`
+	ID                 string `json:"id"`
+	EnvironmentCurrent bool   `json:"environment_current,omitempty"`
+	RegistryName       string `json:"registry_name,omitempty"`
 	ContainerWebhookBinding
 }
+
+const webhookEnvironments = ` FROM volume_grant_placements p JOIN ci_container_targets c ON c.target=p.target `
 
 func (s *Store) ListContainerWebhooks(ctx context.Context, session, after string) (CatalogPage[ContainerWebhook], error) {
 	page := CatalogPage[ContainerWebhook]{Items: []ContainerWebhook{}}
@@ -55,7 +59,9 @@ func (s *Store) ListContainerWebhooks(ctx context.Context, session, after string
 	if err != nil {
 		return page, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT h.id,h.agent,h.generation,h.name,h.repository,h.project,h.target,h.registry_id,COALESCE(r.name,'')
+	rows, err := tx.QueryContext(ctx, `SELECT h.id,h.agent,h.generation,h.name,h.repository,h.project,h.target,h.registry_id,COALESCE(r.name,''), h.volume_instance_id,
+ EXISTS(SELECT 1`+webhookEnvironments+`WHERE p.project=h.project AND p.target=h.target AND p.instance_id=h.volume_instance_id
+ AND p.agent=h.agent AND p.generation=h.generation AND c.name=h.name)
  FROM container_webhooks h LEFT JOIN registries r ON r.id=h.registry_id
  WHERE h.revoked=0 AND h.id>? ORDER BY h.id LIMIT ?`, after, limit+1)
 	if err != nil {
@@ -68,7 +74,7 @@ func (s *Store) ListContainerWebhooks(ctx context.Context, session, after string
 			break
 		}
 		var item ContainerWebhook
-		if err := rows.Scan(&item.ID, &item.Node, &item.Generation, &item.Container, &item.Repository, &item.Project, &item.Target, &item.RegistryID, &item.RegistryName); err != nil {
+		if err := rows.Scan(&item.ID, &item.Node, &item.Generation, &item.Container, &item.Repository, &item.Project, &item.Target, &item.RegistryID, &item.RegistryName, &item.InstanceID, &item.EnvironmentCurrent); err != nil {
 			return page, err
 		}
 		page.Items = append(page.Items, item)
@@ -114,7 +120,7 @@ func validateBindingRegistry(ctx context.Context, tx *sql.Tx, b ContainerWebhook
 
 func (b ContainerWebhookBinding) operation(image string) nodeops.Request {
 	return nodeops.Request{Action: nodeops.ContainerRelease, Name: b.Container, Image: image,
-		RegistryID: b.RegistryID}
+		RegistryID: b.RegistryID, CIVolumeOwner: b.InstanceID}
 }
 
 func (s *Store) CreateContainerWebhook(ctx context.Context, session string, binding ContainerWebhookBinding) (ContainerWebhookAccess, error) {
@@ -157,11 +163,22 @@ func (s *Store) CreateContainerWebhook(ctx context.Context, session string, bind
 	if err := validateBindingRegistry(ctx, tx, binding); err != nil {
 		return access, err
 	}
+	if binding.InstanceID != "" {
+		var matches bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1`+webhookEnvironments+`WHERE p.project=? AND p.target=? AND p.instance_id=?
+         AND p.agent=? AND p.generation=? AND c.name=?)`, binding.Project, binding.Target, binding.InstanceID, binding.Node, binding.Generation, binding.Container).Scan(&matches)
+		if err != nil {
+			return access, err
+		}
+		if !matches {
+			return access, ErrConflict
+		}
+	}
 	access = ContainerWebhookAccess{ID: "hook-" + rand.Text(), Token: rand.Text()}
 	hash := sha256.Sum256([]byte(access.Token))
-	res, err := tx.ExecContext(ctx, `INSERT INTO container_webhooks(id,token_hash,actor,agent,generation,name,repository,project,target,registry_id)
- VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`, access.ID, hash[:], actor, binding.Node, binding.Generation, binding.Container,
-		binding.Repository, binding.Project, binding.Target, binding.RegistryID)
+	res, err := tx.ExecContext(ctx, `INSERT INTO container_webhooks(id,token_hash,actor,agent,generation,name,repository,project,target,registry_id,volume_instance_id)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`, access.ID, hash[:], actor, binding.Node, binding.Generation, binding.Container,
+		binding.Repository, binding.Project, binding.Target, binding.RegistryID, binding.InstanceID)
 	if err := expectOne(res, err, ErrConflict); err != nil {
 		return ContainerWebhookAccess{}, err
 	}
@@ -285,10 +302,10 @@ func findContainerWebhook(ctx context.Context, q queryRower, id, token string) (
 	var binding ContainerWebhookBinding
 	var actor string
 	hash := sha256.Sum256([]byte(token))
-	err := q.QueryRowContext(ctx, `SELECT actor,agent,generation,name,repository,project,target,registry_id
+	err := q.QueryRowContext(ctx, `SELECT actor,agent,generation,name,repository,project,target,registry_id,volume_instance_id
  FROM container_webhooks WHERE id=? AND token_hash=? AND revoked=0
  AND EXISTS(SELECT 1 FROM platform_admins WHERE user_id=actor)`, id, hash[:]).
-		Scan(&actor, &binding.Node, &binding.Generation, &binding.Container, &binding.Repository, &binding.Project, &binding.Target, &binding.RegistryID)
+		Scan(&actor, &binding.Node, &binding.Generation, &binding.Container, &binding.Repository, &binding.Project, &binding.Target, &binding.RegistryID, &binding.InstanceID)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrForbidden
 	}

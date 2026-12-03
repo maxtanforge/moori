@@ -50,9 +50,9 @@ func (o *Operations) runComposeSource(ctx context.Context, req nodeops.Request) 
 		var err error
 		if req.Action == nodeops.ComposeSourcePreview {
 			// A broken version must still be repairable from the editor.
-			result.Before, _ = sources.Services(ctx, o.sourceDocker, before)
+			result.Before, _ = sources.ServicesWithGrants(ctx, o.sourceDocker, before, req.CIVolumeGrants)
 		}
-		result.After, err = sources.Services(ctx, o.sourceDocker, after)
+		result.After, err = sources.ServicesWithGrants(ctx, o.sourceDocker, after, req.CIVolumeGrants)
 		return err
 	}
 	if req.Action == nodeops.ComposeSourcePreview {
@@ -67,7 +67,7 @@ func (o *Operations) runComposeSource(ctx context.Context, req nodeops.Request) 
 	}
 	result.Revision = saved.Revision
 	if req.Action == nodeops.ComposeSourceDeploy {
-		if err := sources.Apply(ctx, o.sourceDocker, saved.Revision, req.ForceRecreate); err != nil {
+		if err := sources.ApplyWithGrants(ctx, o.sourceDocker, saved.Revision, req.ForceRecreate, req.CIVolumeGrants, true); err != nil {
 			return nodeops.Result{}, errors.Join(errors.New("Compose file saved; deployment did not complete"), err)
 		}
 	}
@@ -144,7 +144,7 @@ func (o *Operations) createCompose(ctx context.Context, manifest string, req nod
 	var services []string
 	sources, snapshot, err := composefiles.CreateManaged(o.managedRoot, req.Target, req.ComposeSource.Content, func(s *composefiles.Sources, snap composefiles.Snapshot) error {
 		var err error
-		services, err = s.Services(ctx, o.sourceDocker, snap)
+		services, err = s.ServicesWithGrants(ctx, o.sourceDocker, snap, req.CIVolumeGrants)
 		if err != nil {
 			return err
 		}
@@ -156,7 +156,7 @@ func (o *Operations) createCompose(ctx context.Context, manifest string, req nod
 	if err != nil {
 		return nodeops.Result{}, err
 	}
-	if err := sources.Apply(ctx, o.sourceDocker, snapshot.Revision, false); err != nil {
+	if err := sources.ApplyWithGrants(ctx, o.sourceDocker, snapshot.Revision, false, req.CIVolumeGrants, false); err != nil {
 		if errors.Is(err, executor.ErrOutcomeUnknown) {
 			return nodeops.Result{}, errors.Join(errors.New("Compose 源文件已保存，请刷新项目列表核查启动结果"), nodeops.ErrOutcomeUnknown)
 		}

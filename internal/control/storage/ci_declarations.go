@@ -184,12 +184,25 @@ func (s *Store) DeclareCI(ctx context.Context, token, key string, d CIDeclaratio
 	if (d.Runtime != nil || ownerID == "") && declarationHash(d.Runtime) != runtimeHash {
 		return out, &CIDeclarationConflict{Code: "runtime_changed", Message: "Declared runtime differs from the registered runtime for " + d.Target}
 	}
+	// Preserve only the source-bound environment when its first valid declaration
+	// awaits a volume grant. Jobs, release artifacts and delivery keys are atomic.
+	if _, err = tx.ExecContext(ctx, "SAVEPOINT declaration_submission"); err != nil {
+		return out, err
+	}
 	if d.Kind == "compose" {
 		out.ID, err = s.submitDeclaredCompose(ctx, tx, token, key, d)
 	} else {
 		out.ID, err = s.submitDeclaredContainer(ctx, tx, credential, key, d, b, ownerID, revision, lastID)
 	}
 	if err != nil {
+		if revision == 0 && d.RebindFrom == nil && errors.Is(err, ErrVolumeGrantRequired) {
+			if _, rollbackErr := tx.ExecContext(ctx, "ROLLBACK TO declaration_submission"); rollbackErr != nil {
+				return out, rollbackErr
+			}
+			if commitErr := tx.Commit(); commitErr != nil {
+				return out, commitErr
+			}
+		}
 		return out, err
 	}
 	out.State = "queued"
@@ -285,9 +298,9 @@ func (s *Store) submitDeclaredCompose(ctx context.Context, tx *sql.Tx, token, ke
 	if err != nil {
 		return "", err
 	}
-	snapshot, err := artifact.Bind(release.Binding{Target: d.Target, ConfigVersion: version, HealthTimeout: 2 * time.Minute, Secrets: bindings.Secrets, SecretServices: bindings.Services})
+	snapshot, err := releaseVolumeBinding(ctx, tx, d.Project, release.Binding{Target: d.Target, ConfigVersion: version, HealthTimeout: 2 * time.Minute, Secrets: bindings.Secrets, SecretServices: bindings.Services}, artifact)
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrInvalid, err)
+		return "", err
 	}
 	var id string
 	if err = tx.QueryRowContext(ctx, "SELECT lower(hex(randomblob(16)))").Scan(&id); err != nil {
@@ -357,15 +370,31 @@ func (s *Store) submitDeclaredContainer(ctx context.Context, tx *sql.Tx, actor, 
 		for field := range d.ContainerReleaseConfig.Fields() {
 			delete(req.CIRuntime, field)
 		}
-		if len(req.CIRuntime) > 0 || !d.ContainerReleaseConfig.Empty() {
-			req.CIVolumeOwner = b.InstanceID
-		}
+		req.CIVolumeOwner = b.InstanceID
 	} else {
+		// A previous successful container with persistent storage cannot silently
+		// bootstrap fresh empty volumes after a node rebind or container reset.
+		var hadManagedVolumes bool
+		if err := tx.QueryRowContext(ctx, "SELECT json_type(runtime_state,'$.volumes') IS NOT NULL FROM ci_declarations WHERE target=?", d.Target).Scan(&hadManagedVolumes); err != nil {
+			return "", err
+		}
+		if hadManagedVolumes && d.Runtime != nil && d.Runtime.Volumes != nil && len(*d.Runtime.Volumes) > 0 {
+			return "", &CIDeclarationConflict{Code: "volume_placement_changed", Message: "请先将原卷数据迁移至目标节点，再绑定已挂载该卷的容器。"}
+		}
 		req, err = nodeops.CIDeclaredCreate(b.Container, d.Image, b.RegistryID, d.Runtime)
 		if err != nil {
 			return "", fmt.Errorf("%w: %v", ErrInvalid, err)
 		}
 		req.CIVolumeOwner = b.InstanceID
+	}
+	if d.Runtime != nil && ownerID != "" {
+		grants, err := effectiveVolumeGrants(ctx, tx, d.Project, d.Target, b.Node, b.Generation)
+		if err != nil {
+			return "", err
+		}
+		if err := checkDeploymentVolumeGrants(d.Runtime.RequiredVolumeGrants(), grants); err != nil {
+			return "", err
+		}
 	}
 	var expires int64
 	if err := tx.QueryRowContext(ctx, "SELECT expires_ms FROM service_credentials WHERE id=?", actor).Scan(&expires); err != nil {

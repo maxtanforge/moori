@@ -80,7 +80,7 @@ func TestContainerReleaseAcceptsAnyCurrentImageAndChecksExplicitContainerID(t *t
 				}
 				return nil
 			}}
-			result, err := r.Run(t.Context(), nodeops.Request{Action: nodeops.ContainerRelease, Name: "web", Container: tc.approvedID, ProtectedAgentID: tc.protectedAgentID, Image: ref})
+			result, err := r.Run(t.Context(), nodeops.Request{Action: nodeops.ContainerRelease, CIVolumeOwner: strings.Repeat("e", 32), Name: "web", Container: tc.approvedID, ProtectedAgentID: tc.protectedAgentID, Image: ref})
 			switch tc.name {
 			case "success", "confirmed rename", "different repository", "different registry", "local image ID", "unparseable current reference":
 				if err != nil || result.Container.FullID != d.newID || d.createConfig.Image != ref ||
@@ -131,7 +131,7 @@ func TestReleaseUsesVersionTagForThePinnedImage(t *testing.T) {
 				releaseDocker: releaseDocker{replacingDocker: old, source: repo + ":old"},
 				digest:        digest, tag: repo + ":0.1.1", imageID: imageID, tagID: tc.tagID, stagedID: tc.stagedID,
 			}
-			_, err := (Runner{Docker: d}).Run(t.Context(), nodeops.Request{Action: nodeops.ContainerRelease, Name: "web", Image: digest})
+			_, err := (Runner{Docker: d}).Run(t.Context(), nodeops.Request{Action: nodeops.ContainerRelease, CIVolumeOwner: strings.Repeat("e", 32), Name: "web", Image: digest})
 			if (err != nil) != tc.wantFail || slices.Contains(d.steps, "stop-old") != tc.wantStop {
 				t.Fatalf("steps %v, error %v", d.steps, err)
 			}

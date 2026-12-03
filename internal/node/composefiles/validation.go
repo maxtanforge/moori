@@ -58,8 +58,12 @@ func checkReferences(node *yaml.Node) error {
 				return ErrInvalidSource
 			}
 			switch key.Value {
-			case "include", "extends", "env_file", "label_file", "credential_spec", "provider", "develop", "file", "build":
+			case "volumes_from", "volume_driver", "include", "extends", "env_file", "label_file", "credential_spec", "provider", "develop", "file", "build":
 				return fmt.Errorf("Compose 源文件使用了不支持的 %s 引用，请改用直接登记的源文件", key.Value)
+			case "volumes":
+				if err := checkVolumeSources(node.Content[i+1]); err != nil {
+					return err
+				}
 			case "environment":
 				if usesAmbientEnvironment(node.Content[i+1]) {
 					return errors.New("Compose 环境变量必须填写明确值")
@@ -140,4 +144,40 @@ func hasConfigEnvironment(node *yaml.Node) bool {
 		}
 	}
 	return false
+}
+
+// Reject host paths before Docker Compose processes a source, including mounts
+// hidden behind aliases. The normalized whole-project check also handles merges.
+func checkVolumeSources(node *yaml.Node) error {
+	node = concrete(node)
+	switch node.Kind {
+	case yaml.MappingNode:
+		var defs map[string]map[string]any
+		if err := node.Decode(&defs); err != nil {
+			return ErrInvalidSource
+		}
+		for _, def := range defs {
+			for field := range def {
+				if field != "name" && field != "external" {
+					return errors.New("unsupported Compose volume definition")
+				}
+			}
+		}
+	case yaml.SequenceNode:
+		for _, item := range node.Content {
+			item = concrete(item)
+			if item.Kind == yaml.ScalarNode {
+				parts := strings.Split(item.Value, ":")
+				if len(parts) < 2 || len(parts) > 3 || !serviceName.MatchString(parts[0]) || !strings.HasPrefix(parts[1], "/") {
+					return errors.New("Compose host and anonymous mounts are unsupported")
+				}
+				continue
+			}
+			var m struct{ Type, Source string }
+			if err := item.Decode(&m); err != nil || m.Type != "tmpfs" && (m.Type != "volume" || !serviceName.MatchString(m.Source)) {
+				return errors.New("unsupported Compose mount source")
+			}
+		}
+	}
+	return nil
 }

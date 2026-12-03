@@ -88,11 +88,6 @@ func (r Runner) container(ctx context.Context, req nodeops.Request) (nodeops.Res
 			return nodeops.Result{}, errors.New("stop the container before removing it")
 		}
 		err = r.Docker.ContainerRemove(ctx, c.ID, container.RemoveOptions{})
-		if err == nil && req.RemoveVolumes {
-			if err := r.removeMountedVolumes(ctx, c.Mounts, ""); err != nil {
-				return nodeops.Result{}, errors.Join(errors.New("容器已删除，但部分挂载卷未能删除；请刷新列表核查"), err)
-			}
-		}
 		return observedRemoval(err)
 	}
 	if err == nil && (req.Action == nodeops.ContainerStart || req.Action == nodeops.ContainerStop ||
