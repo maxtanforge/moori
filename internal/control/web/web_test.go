@@ -21,7 +21,7 @@ import (
 
 func TestEmbeddedConsoleRoutesAndContentPolicy(t *testing.T) {
 	mux := http.NewServeMux()
-	Mount(mux)
+	mountLegacyFixture(mux)
 	for _, path := range []string{"/", "/app.js", "/api.js", "/ui-components.js", "/management.js", "/terminal.js", "/user-management.js", "/webhook-management.js", "/platform-audit.js", "/image-management.js", "/node-workspace.js", "/maintenance-page.js", "/compose-maintenance.js", "/container-maintenance.js", "/style.css", "/vendor/xterm.js", "/vendor/xterm.css", "/vendor/addon-fit.js", "/vendor/uplot.js", "/vendor/uplot.css"} {
 		r := httptest.NewRequest("GET", "https://control"+path, nil)
 		w := httptest.NewRecorder()
@@ -46,7 +46,7 @@ func TestEmbeddedConsoleRoutesAndContentPolicy(t *testing.T) {
 
 func TestConsoleHistoryRoutesServeDeepLinks(t *testing.T) {
 	mux := http.NewServeMux()
-	Mount(mux)
+	mountLegacyFixture(mux)
 	serve := func(path string) *httptest.ResponseRecorder {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -71,7 +71,7 @@ func TestConsoleHistoryRoutesServeDeepLinks(t *testing.T) {
 
 func TestConsoleFavicon(t *testing.T) {
 	mux := http.NewServeMux()
-	Mount(mux)
+	mountLegacyFixture(mux)
 
 	page := httptest.NewRecorder()
 	mux.ServeHTTP(page, httptest.NewRequest("GET", "https://control/", nil))
@@ -101,7 +101,7 @@ func TestConsoleModulesResolveImports(t *testing.T) {
 		}{}
 	)
 	read := func(name string) string {
-		data, err := assets.ReadFile(name)
+		data, err := fs.ReadFile(assets, name)
 		if err != nil {
 			t.Fatalf("embedded asset %s: %v", name, err)
 		}
@@ -243,7 +243,7 @@ func TestConsoleSessionOverHTTPS(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	Mount(mux)
+	mountLegacyFixture(mux)
 	human.Mount(mux, s, human.ViewOptions{})
 	server := httptest.NewTLSServer(mux)
 	defer server.Close()

@@ -1,0 +1,4 @@
+.table { margin: 8px 0; overflow: auto; }
+.table table { width: 100%; min-width: 565px; border-collapse: collapse; text-align: left; }
+.table th, .table td { padding: 8px 10px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.table th { background: #f5f7fa; }

@@ -1,0 +1,7 @@
+.heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr)); gap: 10px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.form { display: grid; gap: 10px; max-width: 640px; margin-top: 12px; }
+.form button { justify-self: start; }
+.task { padding-top: 10px; margin: 12px 0; border-top: 1px solid var(--line); }

@@ -1,0 +1,11 @@
+.heading, .actions { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: center; }
+.heading { justify-content: space-between; margin-bottom: 10px; }
+.form { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; margin-top: 12px; }
+.form input { width: min(150px, 100%); }
+.targets { margin-top: 12px; }
+.targets ul { list-style: none; padding: 0; margin: 0; }
+.targets li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.targets small { display: block; }
+.dialog { width: min(500px, 100% - 32px); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; overflow-wrap: anywhere; }
+.dialog::backdrop { background: #142136a0; }
+.dialog label, .dialog .actions { margin-block: 10px; }

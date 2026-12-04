@@ -1,4 +1,11 @@
 # Current control plane, including its Go-embedded browser UI.
+FROM --platform=$BUILDPLATFORM node:24-alpine AS frontend
+WORKDIR /src/frontend
+COPY frontend/package*.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 WORKDIR /src
 ARG TARGETOS=linux
@@ -10,6 +17,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
+COPY --from=frontend /src/internal/control/web/dist/bundle ./internal/control/web/dist/bundle
 RUN go build -trimpath \
     -ldflags "-s -w -X github.com/maxtanforge/moori/internal/version.Version=${VERSION} -X github.com/maxtanforge/moori/internal/version.GitCommit=${GITCOMMIT}" \
     -o /out/moori ./cmd/moori

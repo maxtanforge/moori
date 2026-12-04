@@ -10,7 +10,7 @@ import {chromiumExit, removeChromiumProfile} from './chromium-cleanup.mjs';
 const [browser] = process.argv.slice(2);
 assert.ok(browser, 'Pass the path to the Chromium executable');
 const profile = await mkdtemp(join(tmpdir(), 'moori-monitor-test-'));
-const page = new URL('../', import.meta.url);
+const page = new URL('./legacy/', import.meta.url);
 const fixture = new URL('./monitoring-browser-fixture.js', import.meta.url);
 let finish;
 const completion = new Promise(resolve => { finish = resolve; });

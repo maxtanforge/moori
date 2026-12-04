@@ -1,0 +1,16 @@
+.heading, .tools, .readout { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: center; }
+.heading { justify-content: space-between; margin-bottom: 12px; }
+.tools { margin-bottom: 12px; align-items: end; }
+.check { display: flex; align-items: baseline; gap: 6px; }
+.check input { min-height: auto; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr)); gap: 12px; }
+.chart { padding: 12px; min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: var(--radius); }
+.chart figcaption { font-weight: 600; margin-bottom: 8px; }
+.plot { min-width: 0; }
+.readout { font-size: 12px; margin-top: 8px; overflow-wrap: anywhere; }
+.readout time { color: var(--muted); }
+.readout [data-series]::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 1px; background: #06795c; margin-right: 5px; }
+.readout [data-series='1']::before { background: #7653a3; }
+.timeline { margin-top: 12px; }
+.timeline li { padding-block: 4px; }
+.timeline time { color: var(--muted); margin-inline-start: 8px; }

@@ -1,0 +1,14 @@
+.heading, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.heading { justify-content: space-between; margin-bottom: 12px; }
+.notice { color: #8a5308; background: #fff2dc; padding: 8px 12px; border-radius: 7px; margin-bottom: 8px; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(215px, 100%), 1fr)); gap: 14px; margin: 0; }
+.facts div { overflow-wrap: anywhere; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 2px 0 0; font-weight: 600; }
+.search { width: min(280px, 100%); margin-bottom: 12px; }
+.table { overflow: auto; }
+.table table { border-collapse: collapse; width: 100%; text-align: left; min-width: 500px; }
+.table th { background: #f5f7fa; white-space: nowrap; }
+.table th, .table td { padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.table td { overflow-wrap: anywhere; }
+.table td:nth-child(2) { width: 115px; }

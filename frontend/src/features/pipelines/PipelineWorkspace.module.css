@@ -1,0 +1,25 @@
+.heading, .toolbar, .fields { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }
+.heading, .toolbar { justify-content: space-between; }
+.fields, .secret { margin: 12px 0; }
+.fields label { min-width: min(180px, 100%); max-width: 100%; }
+.fields select { max-width: 100%; }
+.feedback { color: var(--muted); margin: 8px 0; min-height: 1.55em; }
+.tableRegion { overflow: auto; }
+.tableRegion table { width: 100%; border-collapse: collapse; min-width: 540px; text-align: left; }
+.tableRegion th, .tableRegion td { border-bottom: 1px solid var(--line); padding: 10px 12px; vertical-align: middle; }
+.tableRegion th { background: #f5f7fa; font-size: 13px; }
+.tableRegion td { overflow-wrap: anywhere; }
+.tableRegion small { display: block; }
+.actions { white-space: nowrap; }
+.actions button + button { margin-inline-start: 8px; }
+.secret { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
+.secret label { flex: 1; min-width: min(240px, 100%); }
+.active, .inactive { border-radius: 6px; padding: 2px 6px; white-space: nowrap; }
+.active { background: #e8f5ee; color: #146b4b; }
+.inactive { background: #edf1f6; color: #586779; }
+.danger { background: var(--danger); color: white; }
+:global(.panel) + :global(.panel) { margin-top: 12px; }
+@media (max-width: 640px) {
+  .tableRegion th, .tableRegion td { padding: 8px; }
+  .fields label { width: 100%; }
+}

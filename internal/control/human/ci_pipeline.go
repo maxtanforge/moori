@@ -4,7 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"strconv"
+	"sync"
+
+	"github.com/maxtanforge/go-frame/validation"
+	"github.com/maxtanforge/go-frame/validation/tags"
 
 	"github.com/maxtanforge/moori/internal/control/storage"
 )
@@ -210,16 +215,40 @@ func (h *handler) ciNodeGrant(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+type pipelineGrantRequest struct {
+	InstanceID   string `json:"instance_id" v:"required"`
+	Project      string `json:"project" v:"required"`
+	Target       string `json:"target" v:"required"`
+	AllowPublish bool   `json:"allow_publish,omitempty"`
+}
+
+var pipelineGrantRules = sync.OnceValues(func() (*tags.Prepared, error) {
+	return tags.Prepare(reflect.TypeFor[pipelineGrantRequest]())
+})
+
 func (h *handler) ciGrant(w http.ResponseWriter, r *http.Request) {
-	var grant storage.CIPipelineGrant
-	if !decodeTemplate(w, r, &grant) {
+	var input pipelineGrantRequest
+	if !decodeTemplate(w, r, &input) {
 		return
 	}
-	if grant.Target != r.PathValue("target") || grant.Project == "" || grant.InstanceID == "" {
+	rules, err := pipelineGrantRules()
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if input.Target != r.PathValue("target") {
 		writeError(w, storage.ErrInvalid)
 		return
 	}
-	err := h.store.SetCIGrant(r.Context(), h.getSession(r), r.PathValue("id"), grant, r.Method == http.MethodDelete)
+	if err = rules.Validate(&input, nil); err != nil {
+		if errors.Is(err, validation.ErrInvalid) {
+			err = storage.ErrInvalid
+		}
+		writeError(w, err)
+		return
+	}
+	grant := storage.CIPipelineGrant(input)
+	err = h.store.SetCIGrant(r.Context(), h.getSession(r), r.PathValue("id"), grant, r.Method == http.MethodDelete)
 	writeBindingResult(w, nil, err)
 }
 

@@ -215,7 +215,7 @@ element('sidebar-toggle').addEventListener('click', () => {
 document.addEventListener('click', event => {
   const link = event.target.closest('a[href^="/"]');
   if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-  if (link.target && link.target !== '_self') return;
+  if (link.hasAttribute('data-full-navigation') || (link.target && link.target !== '_self')) return;
   if (element('console').hidden) return;
   event.preventDefault();
   goToConsoleView(link.getAttribute('href').slice(1));

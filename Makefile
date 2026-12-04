@@ -1,19 +1,24 @@
 GO ?= go
+NPM ?= npm
 BIN := bin
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GITCOMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 LDFLAGS := -s -w \
 	-X github.com/maxtanforge/moori/internal/version.Version=$(VERSION) \
 	-X github.com/maxtanforge/moori/internal/version.GitCommit=$(GITCOMMIT)
-# Both current binaries use pure Go; the control UI is embedded from source.
+# Both current binaries use pure Go; the control UI is embedded from the Vite build.
 PLATFORMS := linux/amd64,linux/arm64
 IMG_SERVER ?= moori
 IMG_AGENT ?= moori-agent
 PREFIX ?= /usr/local
 
-.PHONY: build test test-browser vet fmt clean install image-server image-control image-agent release-images release-agent
+.PHONY: frontend build test test-browser vet fmt clean install image-server image-control image-agent release-images release-agent
 
-build:
+frontend:
+	$(NPM) ci --prefix frontend --no-audit --no-fund
+	$(NPM) run --prefix frontend build
+
+build: frontend
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN)/moori ./cmd/moori
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN)/moori-agent ./cmd/moori-agent
 

@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/maxtanforge/go-frame/http/server"
+
 	"github.com/maxtanforge/moori/internal/control/ci"
 	"github.com/maxtanforge/moori/internal/control/dispatch"
 	"github.com/maxtanforge/moori/internal/control/human"
@@ -242,19 +244,22 @@ func serve(ctx context.Context, args []string) error {
 	human.Mount(mux, store, human.ViewOptions{Logs: logs, Health: health, NodeState: nodeState, LocalExecution: local.enabled, LocalMessage: local.message, RunLocalOperation: local.runOperation, AgentInvitation: authority.Invitation})
 	human.MountLiveLogs(mux, store, liveLogs, local.followLogs)
 	human.MountContainerTerminal(mux, store, execBroker, local.startTerminal)
-	srv := &http.Server{
-		Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, MaxHeaderBytes: 16 << 10,
-		TLSConfig:   tlsConfig,
-		BaseContext: func(net.Listener) context.Context { return ctx },
+	const readHeaderTimeout = 5 * time.Second
+	const readTimeout = 15 * time.Second
+	srv, err := server.NewWithOptions(*addr, mux, server.Options{
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		IdleTimeout:       readTimeout,
+		WriteTimeout:      server.NoWriteTimeout,
+		MaxHeaderBytes:    16 << 10,
+		TLSConfig:         tlsConfig,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+	})
+	if err != nil {
+		return fmt.Errorf("configure control HTTP server: %w", err)
 	}
 	ended := make(chan error, 1)
-	go func() {
-		if tlsConfig != nil {
-			ended <- srv.ServeTLS(listener, "", "")
-		} else {
-			ended <- srv.Serve(listener)
-		}
-	}()
+	go func() { ended <- srv.Serve(listener) }()
 	select {
 	case err := <-local.done:
 		_ = srv.Close()
@@ -263,14 +268,11 @@ func serve(ctx context.Context, args []string) error {
 		}
 		return fmt.Errorf("built-in executor stopped: %w", err)
 	case err := <-ended:
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
 		return err
 	case <-ctx.Done():
 		// Allow a newly accepted connection to reach its header deadline before
 		// net/http finishes draining idle connections.
-		shutdown, cancel := context.WithTimeout(context.Background(), srv.ReadHeaderTimeout+3*time.Second)
+		shutdown, cancel := context.WithTimeout(context.Background(), readHeaderTimeout+3*time.Second)
 		defer cancel()
 		if err := srv.Shutdown(shutdown); err != nil {
 			return errors.Join(err, srv.Close())

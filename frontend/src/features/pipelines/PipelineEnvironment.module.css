@@ -1,0 +1,24 @@
+.heading, .actions { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: center; }
+.heading { justify-content: space-between; margin-bottom: 12px; }
+.form { max-width: 720px; display: grid; gap: 10px; }
+.form fieldset { display: grid; gap: 10px; min-width: 0; margin: 0; border: 0; padding: 0; }
+.form button { justify-self: start; }
+.form textarea { font: inherit; min-height: 92px; border: 1px solid var(--line); border-radius: 7px; padding: 8px; }
+.review { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 10px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.check { display: flex; align-items: center; gap: 6px; }
+.check input { min-height: auto; }
+
+.history { margin-top: 14px; }
+.run { padding: 8px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.run summary { cursor: pointer; }
+.dialog { width: min(560px, 100% - 32px); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; overflow-wrap: anywhere; }
+.dialog::backdrop { background: #142136a0; }
+.dialog button { margin: 10px 8px 0 0; }
+.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+
+.code { display: block; overflow: auto; max-height: 38vh; padding: 12px; background: #142136; color: #f0f4f9; border-radius: 7px; white-space: pre; }
+.workflow { margin-top: 12px; }
+.workflow p { margin-block: 8px; }

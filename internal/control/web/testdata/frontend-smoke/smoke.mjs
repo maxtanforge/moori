@@ -8,7 +8,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
 
-const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const ROOT = fileURLToPath(new URL('../legacy/', import.meta.url));
 const BUNDLE = new URL('.bundle/console-bundle.js', import.meta.url);
 
 await build({

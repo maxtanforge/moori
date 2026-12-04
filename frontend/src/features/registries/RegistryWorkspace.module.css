@@ -1,0 +1,12 @@
+.heading, .toolbar { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: end; }
+.heading { justify-content: space-between; margin-bottom: 12px; }
+.records { margin: 0; list-style: none; padding: 0; }
+.records li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding-block: 10px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.records li > div:first-child { flex: 1 1 230px; min-width: 0; }
+.records small { display: block; }
+.records li:last-child { border-bottom: 0; }
+.discovery { margin-top: 12px; }
+.discovery > p { margin-top: 8px; }
+.dialog { width: min(520px, 100% - 30px); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; overflow-wrap: anywhere; }
+.dialog::backdrop { background: #142136a0; }
+.dialog label, .dialog .toolbar { margin-block: 10px; }
