@@ -1,3 +1,4 @@
+import { iMap } from '../../i18n/locales/generated/iMap';
 import { createFeedback } from '../../i18n/feedback';
 import { dateFormatter, t, translateCode } from '../../i18n/locales';
 import { Notice } from '../../ui/components/Notice';
@@ -9,7 +10,7 @@ import styles from './Projects.module.css';
 
 type Run = { id: string; state: string; source: string; kind: string; created_at: string; image: string; release?: string; error?: string };
 type Page = { items: Run[]; next?: string; project?: string };
-const sourceLabels = { ci: 'deploy.pipeline', webhook: 'nav.webhooks', manual: 'deploy.manual' } as const;
+const sourceLabels = { ci: iMap.deploy.pipeline, webhook: iMap.nav.webhooks, manual: iMap.deploy.manual } as const;
 const time = dateFormatter({ dateStyle: 'medium', timeStyle: 'medium' });
 
 export function NodeDeploymentHistory(props: {
@@ -55,12 +56,12 @@ export function NodeDeploymentHistory(props: {
   });
 
   return <section class="panel">
-    <a href={props.back} onClick={event => props.navigate(event, props.back)}>{t('deploy.backDetails')}</a>
-    <h2>{props.title} · {t('deploy.history')}</h2>
-    <button type="button" disabled={busy()} onClick={() => void load(props.endpoint)}>{t('pipeline.refreshHistory')}</button>
+    <a href={props.back} onClick={event => props.navigate(event, props.back)}>{t(iMap.deploy.backDetails)}</a>
+    <h2>{props.title} · {t(iMap.deploy.history)}</h2>
+    <button type="button" disabled={busy()} onClick={() => void load(props.endpoint)}>{t(iMap.pipeline.refreshHistory)}</button>
     <Show when={error()}><Notice>{error()}</Notice></Show>
     <ul class={styles.entries}>
-      <For each={items()} fallback={<li>{busy() ? t('deploy.loadingHistory') : t('deploy.noHistory')}</li>}>{run => {
+      <For each={items()} fallback={<li>{busy() ? t(iMap.deploy.loadingHistory) : t(iMap.deploy.noHistory)}</li>}>{run => {
         const link = () => run.kind === 'compose' && project() ? projectLink(project(), run.id) : props.root + '/operations/' + encodeURIComponent(run.id);
         return <li>
           <a href={link()} onClick={event => props.navigate(event, link())}><code>{run.id}</code></a>
@@ -70,6 +71,6 @@ export function NodeDeploymentHistory(props: {
         </li>;
       }}</For>
     </ul>
-    <Show when={cursor()}><button type="button" disabled={busy()} onClick={() => void load(props.endpoint, cursor())}>{t('common.more')}</button></Show>
+    <Show when={cursor()}><button type="button" disabled={busy()} onClick={() => void load(props.endpoint, cursor())}>{t(iMap.common.more)}</button></Show>
   </section>;
 }

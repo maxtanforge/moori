@@ -1,9 +1,9 @@
+import { iMap, type MessageKey } from '../i18n/locales/generated/iMap';
 import { useBeforeLeave, useLocation, useNavigate, useRouteMatches } from '@solidjs/router';
 import { LeaveConfirmations } from './leaveConfirmation';
 import { ConsoleNavigation } from './ConsoleNavigation';
 import { paths, nodeRoute, pipelineRoute, projectRoute, templateRoute } from './routes';
 import { LanguageSelect } from '../i18n/LanguageSelect';
-import type { MessageKey } from '../i18n/messages/zh-CN';
 import { t } from '../i18n/locales';
 import { Match, Show, Switch, createEffect, createMemo, createSignal, onSettled } from 'solid-js';
 import { APIError, describeError, request } from '../api/client';
@@ -133,19 +133,19 @@ export function App() {
   const confirmSession = () => session().catch(error => { setProblem(describeError(error)); });
   onSettled(() => { void session().catch(error => setProblem(describeError(error))); });
   return <LeaveConfirmations value={leaveConfirmations}>
-    <a class="skip" href="#content">{t('nav.skip')}</a>
+    <a class="skip" href="#content">{t(iMap.nav.skip)}</a>
     <header class="top">
       <div class="identity">
         <Show when={account()}>
           <button ref={menuToggle} class="menu-toggle" type="button" aria-expanded={menuOpen() ? "true" : "false"}
-            aria-controls="console-nav" onClick={() => setMenuOpen(open => !open)}>{t('nav.menu')}</button>
+            aria-controls="console-nav" onClick={() => setMenuOpen(open => !open)}>{t(iMap.nav.menu)}</button>
         </Show>
-        <a class="brand" href={home()} onClick={event => navigate(event, home())}>Moori <Show when={account()?.server_version}><small>{t('nav.server')} {account()?.server_version}</small></Show></a>
+        <a class="brand" href={home()} onClick={event => navigate(event, home())}>Moori <Show when={account()?.server_version}><small>{t(iMap.nav.server)} {account()?.server_version}</small></Show></a>
       </div>
       <div class="account"><LanguageSelect />
       <Show when={account()}>
-          <a href={paths.account} aria-label={t('account.settings')} onClick={event => navigate(event, paths.account)}>{account()?.username}</a>
-          <button type="button" onClick={signOut}>{t('nav.logout')}</button>
+          <a href={paths.account} aria-label={t(iMap.account.settings)} onClick={event => navigate(event, paths.account)}>{account()?.username}</a>
+          <button type="button" onClick={signOut}>{t(iMap.nav.logout)}</button>
       </Show>
       </div>
     </header>
@@ -160,17 +160,17 @@ export function App() {
           <SignIn username={loginUsername()} notice={loginNotice() ? t(loginNotice()!) : ''} signedIn={session} />
         </Show>
         <Show when={authView() === 'setup'}>
-          <InitialSetup signedIn={session} alreadyInitialized={() => signedOut('', 'account.initialized')} />
+          <InitialSetup signedIn={session} alreadyInitialized={() => signedOut('', iMap.account.initialized)} />
         </Show>
         <Show when={!account() && !authView()}>
-          <Show when={busy()} fallback={<button type="button" onClick={() => void confirmSession()}>{t('pipeline.retry')}</button>}>
-            <p role="status">{t('account.sessionLoading')}</p>
+          <Show when={busy()} fallback={<button type="button" onClick={() => void confirmSession()}>{t(iMap.pipeline.retry)}</button>}>
+            <p role="status">{t(iMap.account.sessionLoading)}</p>
           </Show>
         </Show>
         <Show when={account()}>
           <Show when={workspace() === 'account'} fallback={
             <>
-              <Switch fallback={<><h1>{t('nav.pageMissing')}</h1><a href={home()} onClick={event => navigate(event, home())}>{t('account.consoleBack')}</a></>}>
+              <Switch fallback={<><h1>{t(iMap.nav.pageMissing)}</h1><a href={home()} onClick={event => navigate(event, home())}>{t(iMap.account.consoleBack)}</a></>}>
                 <Match when={tab() === 'projects' || !account()?.platform_admin}>
                   <ProjectWorkspace route={currentProject()} platformAdmin={!!account()?.platform_admin}
                     localExecution={!!account()?.local_execution} go={go} navigate={navigate} confirmSession={confirmSession} />
@@ -191,8 +191,8 @@ export function App() {
                   <AlertSettings confirmSession={confirmSession} />
                 </Match>
                 <Match when={tab() === 'audit'}>
-                  <h1>{t('nav.audit')}</h1>
-                  <section class="panel"><AuditTable endpoint="/api/v1/audit" title={t('nav.audit')} confirmSession={confirmSession} /></section>
+                  <h1>{t(iMap.nav.audit)}</h1>
+                  <section class="panel"><AuditTable endpoint="/api/v1/audit" title={t(iMap.nav.audit)} confirmSession={confirmSession} /></section>
                 </Match>
                 <Match when={tab() === 'registries'}>
                   <RegistryWorkspace confirmSession={confirmSession} navigate={navigate} />
@@ -206,7 +206,7 @@ export function App() {
                     upgradeTask={currentNode()?.upgradeTask} confirmSession={confirmSession} navigate={navigate} />}</Show>
                 </Match>
                 <Match when={workspace() === 'workflow'}>
-                  <a href={paths.targets} onClick={event => navigate(event, paths.targets)}>{t('pipeline.back')}</a>
+                  <a href={paths.targets} onClick={event => navigate(event, paths.targets)}>{t(iMap.pipeline.back)}</a>
                   <section class="panel"><WorkflowGuide /></section>
                 </Match>
                 <Match when={tab() === 'targets' || tab() === 'tokens'}>
@@ -215,9 +215,9 @@ export function App() {
               </Switch>
             </>
           }>
-            <a href={accountBack() || home()} onClick={event => navigate(event, accountBack() || home())}>{t('account.consoleBack')}</a>
+            <a href={accountBack() || home()} onClick={event => navigate(event, accountBack() || home())}>{t(iMap.account.consoleBack)}</a>
             <AccountSettings username={account()!.username} confirmSession={confirmSession}
-              saved={username => signedOut(username, 'account.updated')} />
+              saved={username => signedOut(username, iMap.account.updated)} />
           </Show>
         </Show>
       </main>

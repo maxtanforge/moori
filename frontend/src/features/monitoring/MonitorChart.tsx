@@ -1,4 +1,4 @@
-import type { MessageKey } from '../../i18n/messages/zh-CN';
+import { iMap, type MessageKey } from '../../i18n/locales/generated/iMap';
 import { dateFormatter, formatMessage, locale, t } from '../../i18n/locales';
 import { For, Show, createEffect, createMemo, createSignal, onSettled, untrack } from 'solid-js';
 import uPlot from 'uplot';
@@ -16,11 +16,11 @@ const clock = dateFormatter({ dateStyle: 'short', timeStyle: 'medium' });
 const axis = dateFormatter({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const rate = (value: number) => formatBytes(value) + '/s';
 export const metrics: Metric[] = [
-  { title: 'monitor.cpu', keys: [['cpu_percent', 'monitor.cpuSeries']], format: value => value.toLocaleString(locale(), { maximumFractionDigits: 1 }) + '%' },
-  { title: 'monitor.memory', keys: [['memory_bytes', 'monitor.used'], ['memory_limit_bytes', 'monitor.limit']], format: formatBytes },
-  { title: 'monitor.disk', keys: [['disk_used_bytes', 'monitor.used'], ['disk_total_bytes', 'monitor.total']], format: formatBytes },
-  { title: 'monitor.networkRate', keys: [['rx_bytes_sec', 'monitor.received'], ['tx_bytes_sec', 'monitor.sent']], format: rate },
-  { title: 'monitor.diskIO', keys: [['read_bytes_sec', 'monitor.read'], ['write_bytes_sec', 'monitor.write']], format: rate },
+  { title: iMap.monitor.cpu, keys: [['cpu_percent', iMap.monitor.cpuSeries]], format: value => value.toLocaleString(locale(), { maximumFractionDigits: 1 }) + '%' },
+  { title: iMap.monitor.memory, keys: [['memory_bytes', iMap.monitor.used], ['memory_limit_bytes', iMap.monitor.limit]], format: formatBytes },
+  { title: iMap.monitor.disk, keys: [['disk_used_bytes', iMap.monitor.used], ['disk_total_bytes', iMap.monitor.total]], format: formatBytes },
+  { title: iMap.monitor.networkRate, keys: [['rx_bytes_sec', iMap.monitor.received], ['tx_bytes_sec', iMap.monitor.sent]], format: rate },
+  { title: iMap.monitor.diskIO, keys: [['read_bytes_sec', iMap.monitor.read], ['write_bytes_sec', iMap.monitor.write]], format: rate },
 ];
 
 export function MonitorChart(props: { metric: Metric; history: ChartData }) {
@@ -158,16 +158,16 @@ export function MonitorChart(props: { metric: Metric; history: ChartData }) {
   return <figure class={styles.chart}>
     <figcaption>{t(props.metric.title)}</figcaption>
     <div class={styles.plot} ref={surface} tabindex="0" role="group"
-      aria-label={formatMessage('monitor.chartHint', { metric: t(props.metric.title) })} onKeyDown={readSample} onDblClick={resetZoom} />
+      aria-label={formatMessage(iMap.monitor.chartHint, { metric: t(props.metric.title) })} onKeyDown={readSample} onDblClick={resetZoom} />
     <div class={styles.readout} aria-live="polite">
-      <Show when={sample() >= 0} fallback={<span>{t('monitor.noSamples')}</span>}>
+      <Show when={sample() >= 0} fallback={<span>{t(iMap.monitor.noSamples)}</span>}>
         <time>{clock.format(values()[0][sample()] * 1000)}</time>
         <For each={props.metric.keys}>{([, label], index) => {
           const value = () => values()[index() + 1]?.[sample()];
           return <span data-series={index()}>{t(label)} {typeof value() === 'number' ? props.metric.format(value() as number) : '—'}</span>;
         }}</For>
       </Show>
-      <Show when={zoomed()}><button type="button" onClick={resetZoom}>{t('monitor.resetRange')}</button></Show>
+      <Show when={zoomed()}><button type="button" onClick={resetZoom}>{t(iMap.monitor.resetRange)}</button></Show>
     </div>
   </figure>;
 }

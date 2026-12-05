@@ -12,7 +12,7 @@ Moori 将控制台、公开 API 和 Agent 隧道部署在同一个 Go 主服务�
 | `frontend/src/app` | 会话、Solid Router 路由表、离开编辑器的确认、外壳和菜单 |
 | `frontend/src/features`、`frontend/src/api` | 项目、节点、流水线等业务页面拥有自己的表单、任务状态和读回逻辑。接口层维护同源请求、分页和错误映射 |
 | `frontend/src/ui` | 颜色、尺寸、间距、焦点与表面样式。公共组件包括 PageHeader、TableRegion、Notice 和 Modal |
-| `frontend/src/i18n` | 语言偏好、日期格式、词条类型、插值与操作反馈。词典位于 `messages/<locale>/<domain>.ts` |
+| `frontend/src/i18n` | 语言偏好、日期格式、词条类型、插值与操作反馈。翻译资源集中在 `locales/json/` |
 
 ## 部署与路由
 
@@ -20,9 +20,9 @@ Moori 将控制台、公开 API 和 Agent 隧道部署在同一个 Go 主服务�
 | --- | --- |
 | `/`、`/nodes`、`/projects`、`/pipelines` 等 | Go 为已注册的根级深链接提供 Solid 入口，浏览器刷新时保留当前资源 |
 | `/api/v1/` | 浏览器、流水线及 Webhook API。未知路径保留 HTTP 错误语义 |
-| `/api/agent/v1/tunnel` | 公开的 Agent WebSocket 入口，隧道内使用节点证书认证。已有 Agent 可以继续连接 `/agent/v1/tunnel` |
-| `/api/livez`、`/api/readyz`、`/api/healthz` | 进程存活、数据库就绪、容器的简明 HTTP 探针。已有部署也可使用 `/healthz` |
-| `/console-assets/assets/`、`/moori-declare.sh` | 嵌入的前端资源与流水线脚本。既有 `/ui/…` 业务书签重定向并保留查询参数 |
+| `/api/agent/v1/tunnel` | 公开的 Agent WebSocket 入口，隧道内使用节点证书认证 |
+| `/api/livez`、`/api/readyz`、`/api/healthz` | 进程存活、数据库就绪、容器的简明 HTTP 探针 |
+| `/console-assets/assets/`、`/moori-declare.sh` | 嵌入的前端资源与流水线脚本 |
 
 开发时 Vite 将 API 和 WebSocket 代理到 Go。生产由 Go 直接提供前端，无需独立的 Node.js 进程。Traefik 或 Nginx 将整个域名转发到主服务，保留 Host、外部协议和 WebSocket Upgrade。[部署说明](deployment.md)
 
@@ -47,7 +47,7 @@ Moori 将控制台、公开 API 和 Agent 隧道部署在同一个 Go 主服务�
 
 - **站内导航。** Solid Router 负责页面匹配、查询参数及浏览器前进和后退。编辑器通过离开守卫保护草稿和一次性凭证。刷新和关闭标签页仍使用浏览器原生确认。Go 为已注册的深链接提供页面入口。
 - **语言选择。** 登录、首次初始化和已登录页面均可切换简体中文和英文。优先使用已保存的选择，再匹配浏览器语言，默认回退简体中文。切换成功后同步页面语言、标题和格式器，保留 URL 和表单草稿。词典加载失败时保留当前语言并提示重试。
-- **翻译维护。** 每种语言有 17 个领域文件，涵盖节点、监控、仓库、流水线、部署、Compose、日志和终端等。使用 `t` 读取标签，使用 `formatMessage` 插入动态值。新增语言时扩展语言列表、加载器、选择器和两类校验。英文与中文逐键核对占位参数。外部进程输出、资源名、用户填写的文本和原始故障诊断保留来源语言。
+- **翻译维护。** 每种语言使用一份 JSON。修改文案时编辑 `frontend/src/i18n/locales/json/`，新增词条后运行 `npm --prefix frontend run generate:i18n`。页面通过 `iMap` 引用生成的类型化键，插值通过 `formatMessage` 传入。构建会校验各语言的词条、占位参数和生成文件。增加语言时注册词典加载器和显示名。外部进程输出、资源名、用户填写的文本和原始故障诊断保留来源语言。
 - **样式与操作。** CSS 层次为 tokens、foundation、components、features。新颜色和尺寸放入 `ui/tokens.css`。菜单、标题、可横向滚动的具名表格区、键盘焦点和错误提示有明确归属。镜像删除和令牌撤销共用原生对话框的焦点与取消逻辑。业务页面负责说明影响、检查资源占用和提交操作。
 - **操作闭环。** 用户填写并提交、查看任务受理或可读错误，再从资源列表读回变更。CI 授权保存后核对同一会话是否能查到授权并提交部署。容器、镜像及 Compose 的长操作由服务端保存进度，前端按任务号查询。浏览器页面区分业务权限不足与会话失效。
 

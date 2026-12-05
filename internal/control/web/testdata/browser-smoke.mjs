@@ -872,13 +872,13 @@ try {
     await evaluate(`const language = document.querySelector('header select');
       document.querySelector('input[name=username]').value='draft-admin';
       language.value='en'; language.dispatchEvent(new Event('change',{bubbles:true}));`);
-    await until("document.documentElement.lang==='en' && document.querySelector('main h1')?.textContent==='Create administrator'");
+    await until("document.documentElement.lang==='en' && document.title==='Moori Console' && document.querySelector('header select')?.getAttribute('aria-label')==='Language' && document.querySelector('main h1')?.textContent==='Create administrator'");
     assert.equal(await evaluate("document.querySelector('input[name=username]').value"),'draft-admin');
     await send('Page.reload',{},sessionId);
-    await until("document.documentElement.lang==='en' && document.querySelector('main h1')?.textContent==='Create administrator'");
+    await until("document.documentElement.lang==='en' && document.title==='Moori Console' && document.querySelector('header select')?.getAttribute('aria-label')==='Language' && document.querySelector('main h1')?.textContent==='Create administrator'");
     await evaluate(`const restoredLanguage = document.querySelector('header select');
       restoredLanguage.value='zh-CN'; restoredLanguage.dispatchEvent(new Event('change',{bubbles:true}));`);
-    await until("document.documentElement.lang==='zh-CN' && document.querySelector('main h1')?.textContent==='创建管理员'");
+    await until("document.documentElement.lang==='zh-CN' && document.title==='Moori 控制台' && document.querySelector('header select')?.getAttribute('aria-label')==='语言' && document.querySelector('main h1')?.textContent==='创建管理员'");
     await evaluate(`const setup=document.querySelector('main form');
       setup.elements.username.value='first-admin';
       setup.elements.password.value='fixture passphrase 1';

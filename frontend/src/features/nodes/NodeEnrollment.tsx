@@ -1,3 +1,4 @@
+import { iMap } from '../../i18n/locales/generated/iMap';
 import { useLeaveConfirmation } from '../../app/leaveConfirmation';
 import { createFeedback } from '../../i18n/feedback';
 import { t } from '../../i18n/locales';
@@ -23,7 +24,7 @@ function download(name: string, content: string) {
 }
 
 function composeConfig(serverVersion?: string) {
-  const version = /^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(serverVersion || '') ? serverVersion : '0.5.0';
+  const version = /^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(serverVersion || '') ? serverVersion : '0.6.0';
   return [
     'services:',
     '  moori-agent:',
@@ -59,7 +60,7 @@ export function NodeEnrollment(props: { serverVersion?: string; refresh: () => v
   let form: HTMLFormElement | undefined;
   let token: HTMLInputElement | undefined;
 
-  useLeaveConfirmation(() => !!issued(), () => t('nodes.leaveSecret'));
+  useLeaveConfirmation(() => !!issued(), () => t(iMap.nodes.leaveSecret));
 
   const submit: JSX.EventHandler<HTMLFormElement, SubmitEvent> = async event => {
     event.preventDefault();
@@ -67,7 +68,7 @@ export function NodeEnrollment(props: { serverVersion?: string; refresh: () => v
     const id = String(new FormData(event.currentTarget).get('id') || '').trim();
     setError('');
     if (id.toLowerCase() === 'local') {
-      setError(() => t('nodes.reservedId'));
+      setError(() => t(iMap.nodes.reservedId));
       return;
     }
     if (attempt?.id !== id) {
@@ -98,39 +99,39 @@ export function NodeEnrollment(props: { serverVersion?: string; refresh: () => v
     if (!value) return;
     try {
       await navigator.clipboard.writeText(value);
-      setNotice(() => t('nodes.copied'));
+      setNotice(() => t(iMap.nodes.copied));
     } catch {
       token?.focus();
       token?.select();
-      setNotice(() => t('nodes.selectedToken'));
+      setNotice(() => t(iMap.nodes.selectedToken));
     }
   }
 
   return <>
-    <button ref={opener} class="primary" type="button" onClick={() => dialog?.showModal()}>{t('nodes.enroll')}</button>
+    <button ref={opener} class="primary" type="button" onClick={() => dialog?.showModal()}>{t(iMap.nodes.enroll)}</button>
     <dialog ref={dialog} class={styles.dialog} aria-labelledby="agent-enrollment"
       onCancel={event => {
-        if (busy() || issued() && !window.confirm(t('nodes.closeSecret'))) event.preventDefault();
+        if (busy() || issued() && !window.confirm(t(iMap.nodes.closeSecret))) event.preventDefault();
       }}
       onClose={() => { setIssued(undefined); setError(''); setNotice(''); form?.reset(); opener?.focus(); }}>
-      <h2 id="agent-enrollment">{t('nodes.remoteAgent')}</h2>
+      <h2 id="agent-enrollment">{t(iMap.nodes.remoteAgent)}</h2>
       <Show when={issued()} fallback={<form ref={form} method="post" onSubmit={submit}>
-        <label>{t('nodes.agentId')}<input name="id" required maxlength="128" pattern={nodeIDPattern} autocomplete="off" placeholder="server-2" autofocus /></label>
+        <label>{t(iMap.nodes.agentId)}<input name="id" required maxlength="128" pattern={nodeIDPattern} autocomplete="off" placeholder="server-2" autofocus /></label>
         <Show when={error()}><Notice>{error()}</Notice></Show>
         <div class={styles.actions}>
-          <button type="button" disabled={busy()} onClick={() => dialog?.close()}>{t('common.cancel')}</button>
-          <button class="primary" type="submit" disabled={busy()}>{t('nodes.createToken')}</button>
+          <button type="button" disabled={busy()} onClick={() => dialog?.close()}>{t(iMap.common.cancel)}</button>
+          <button class="primary" type="submit" disabled={busy()}>{t(iMap.nodes.createToken)}</button>
         </div>
       </form>}>{current => <>
-        <p>{t('nodes.enrollHelp')}</p>
+        <p>{t(iMap.nodes.enrollHelp)}</p>
         <label>MOORI_ENDPOINT<input value={tokenEndpoint()} readonly spellcheck={false} /></label>
         <label>MOORI_AGENT_TOKEN<input ref={token} value={current().token} readonly autocomplete="off" spellcheck={false} /></label>
-        <p class="muted">{t('nodes.addressHelp')}</p>
+        <p class="muted">{t(iMap.nodes.addressHelp)}</p>
         <div class={styles.actions}>
-          <button type="button" onClick={() => void copy()}>{t('nodes.copyToken')}</button>
-          <button type="button" onClick={() => download(current().id + '.credential', current().token + '\n')}>{t('nodes.downloadToken')}</button>
-          <button type="button" onClick={() => download('compose.' + current().id + '.yml', composeConfig(props.serverVersion))}>{t('nodes.downloadCompose')}</button>
-          <button type="button" class="primary" onClick={() => dialog?.close()}>{t('common.saved')}</button>
+          <button type="button" onClick={() => void copy()}>{t(iMap.nodes.copyToken)}</button>
+          <button type="button" onClick={() => download(current().id + '.credential', current().token + '\n')}>{t(iMap.nodes.downloadToken)}</button>
+          <button type="button" onClick={() => download('compose.' + current().id + '.yml', composeConfig(props.serverVersion))}>{t(iMap.nodes.downloadCompose)}</button>
+          <button type="button" class="primary" onClick={() => dialog?.close()}>{t(iMap.common.saved)}</button>
         </div>
         <Show when={notice()}><p role="status">{notice()}</p></Show>
       </>}</Show>

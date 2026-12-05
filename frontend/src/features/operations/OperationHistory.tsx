@@ -1,6 +1,6 @@
+import { iMap, type MessageKey } from '../../i18n/locales/generated/iMap';
 import { createFeedback } from '../../i18n/feedback';
 import { TableRegion } from '../../ui/components/TableRegion';
-import type { MessageKey } from '../../i18n/messages/zh-CN';
 import { dateFormatter, formatMessage, t, translateCode } from '../../i18n/locales';
 import { Notice } from '../../ui/components/Notice';
 import { For, Show, createEffect, createSignal, onSettled, untrack } from 'solid-js';
@@ -15,15 +15,15 @@ type Page = { items: Entry[]; next?: string; total_pages: number };
 
 const date = dateFormatter({ dateStyle: 'medium', timeStyle: 'short' });
 const labels: Record<string, MessageKey> = {
-  'container.create': 'inventory.createContainer', 'container.start': 'operation.start', 'container.stop': 'operation.stop',
-  'container.restart': 'operation.restart', 'container.pause': 'operation.pause', 'container.resume': 'operation.resume',
-  'container.remove': 'inventory.deleteContainer', 'container.rename': 'operation.rename', 'container.replace': 'operation.rebuild',
-  'container.release': 'operation.release', 'container.resources': 'operation.updateLimits', 'compose.remove': 'operation.deleteCompose',
-  'compose.source-create': 'compose.newProject', 'compose.source-save': 'operation.saveSource',
-  'compose.source-deploy': 'operation.deploySource', 'image.pull': 'inventory.pullImage', 'image.tag': 'operation.tag',
-  'image.untag': 'inventory.untagImage', 'image.delete': 'operation.deleteImage', 'image.push': 'inventory.pushImage',
-  'image.import': 'inventory.importImage', 'network.create': 'inventory.createNetwork', 'network.delete': 'operation.deleteNetwork',
-  'network.connect': 'operation.connect', 'network.disconnect': 'operation.disconnect', 'volume.create': 'inventory.createVolume', 'volume.delete': 'operation.deleteVolume',
+  'container.create': iMap.inventory.createContainer, 'container.start': iMap.operation.start, 'container.stop': iMap.operation.stop,
+  'container.restart': iMap.operation.restart, 'container.pause': iMap.operation.pause, 'container.resume': iMap.operation.resume,
+  'container.remove': iMap.inventory.deleteContainer, 'container.rename': iMap.operation.rename, 'container.replace': iMap.operation.rebuild,
+  'container.release': iMap.operation.release, 'container.resources': iMap.operation.updateLimits, 'compose.remove': iMap.operation.deleteCompose,
+  'compose.source-create': iMap.compose.newProject, 'compose.source-save': iMap.operation.saveSource,
+  'compose.source-deploy': iMap.operation.deploySource, 'image.pull': iMap.inventory.pullImage, 'image.tag': iMap.operation.tag,
+  'image.untag': iMap.inventory.untagImage, 'image.delete': iMap.operation.deleteImage, 'image.push': iMap.inventory.pushImage,
+  'image.import': iMap.inventory.importImage, 'network.create': iMap.inventory.createNetwork, 'network.delete': iMap.operation.deleteNetwork,
+  'network.connect': iMap.operation.connect, 'network.disconnect': iMap.operation.disconnect, 'volume.create': iMap.inventory.createVolume, 'volume.delete': iMap.operation.deleteVolume,
 };
 
 export function OperationHistory(props: {
@@ -86,16 +86,16 @@ export function OperationHistory(props: {
   });
 
   const status = (item: Entry) => operationLabel(item.state);
-  return <section class="panel" aria-label={t('operation.nodeHistory')}>
+  return <section class="panel" aria-label={t(iMap.operation.nodeHistory)}>
     <div class={styles.heading}>
-      <h2>{t('inventory.history')}</h2>
-      <button type="button" disabled={loading()} onClick={() => void load(props.operation, cursors())}>{t('pipeline.refreshHistory')}</button>
+      <h2>{t(iMap.inventory.history)}</h2>
+      <button type="button" disabled={loading()} onClick={() => void load(props.operation, cursors())}>{t(iMap.pipeline.refreshHistory)}</button>
     </div>
     <Show when={failure()}><Notice>{failure()}</Notice></Show>
     <Show when={props.operation} fallback={<>
-      <TableRegion class={styles.table} label={t('operation.list')}>
-        <table><thead><tr><th>{t('pipeline.actions')}</th><th>{t('pipeline.status')}</th><th>{t('deploy.target')}</th><th>{t('operation.submitted')}</th></tr></thead>
-          <tbody><For each={entries()} fallback={<tr><td colspan="4">{loading() ? t('operation.loading') : t('operation.empty')}</td></tr>}>
+      <TableRegion class={styles.table} label={t(iMap.operation.list)}>
+        <table><thead><tr><th>{t(iMap.pipeline.actions)}</th><th>{t(iMap.pipeline.status)}</th><th>{t(iMap.deploy.target)}</th><th>{t(iMap.operation.submitted)}</th></tr></thead>
+          <tbody><For each={entries()} fallback={<tr><td colspan="4">{loading() ? t(iMap.operation.loading) : t(iMap.operation.empty)}</td></tr>}>
             {item => <tr>
               <td><a href={link + '/' + item.id} onClick={event => props.navigate(event, link + '/' + item.id)}>{translateCode(labels, item.action)}</a></td>
               <td data-state={item.state}>{status(item)}</td>
@@ -106,19 +106,19 @@ export function OperationHistory(props: {
         </table>
       </TableRegion>
       <div class={styles.pagination}>
-        <button type="button" disabled={loading() || cursors().length <= 1} onClick={() => void load(undefined, cursors().slice(0, -1))}>{t('operation.previous')}</button>
-        <span>{pages() ? formatMessage('operation.pageTotal', { page: cursors().length, total: pages() }) : formatMessage('operation.page', { page: cursors().length })}</span>
-        <button type="button" disabled={loading() || !next()} onClick={() => void load(undefined, [...cursors(), next()])}>{t('operation.next')}</button>
+        <button type="button" disabled={loading() || cursors().length <= 1} onClick={() => void load(undefined, cursors().slice(0, -1))}>{t(iMap.operation.previous)}</button>
+        <span>{pages() ? formatMessage(iMap.operation.pageTotal, { page: cursors().length, total: pages() }) : formatMessage(iMap.operation.page, { page: cursors().length })}</span>
+        <button type="button" disabled={loading() || !next()} onClick={() => void load(undefined, [...cursors(), next()])}>{t(iMap.operation.next)}</button>
       </div>
     </>}>
-      <a href={link} onClick={event => props.navigate(event, link)}>{t('operation.back')}</a>
-      <Show when={entry()} fallback={<p role="status">{loading() ? t('pipeline.loadingHistory') : t('operation.notFound')}</p>}>
+      <a href={link} onClick={event => props.navigate(event, link)}>{t(iMap.operation.back)}</a>
+      <Show when={entry()} fallback={<p role="status">{loading() ? t(iMap.pipeline.loadingHistory) : t(iMap.operation.notFound)}</p>}>
         {item => <div class={styles.detail}>
           <h3>{translateCode(labels, item().action)}</h3>
           <p role="status" data-state={item().state}>{status(item())}</p>
-          <p>{t('operation.number')} <code>{item().id}</code></p>
-          <p>{t('deploy.target')} <code>{item().target || '—'}</code></p>
-          <p>{t('operation.submittedAt')} {date.format(new Date(item().created_at))}</p>
+          <p>{t(iMap.operation.number)} <code>{item().id}</code></p>
+          <p>{t(iMap.deploy.target)} <code>{item().target || '—'}</code></p>
+          <p>{t(iMap.operation.submittedAt)} {date.format(new Date(item().created_at))}</p>
           <Show when={item().error}><Notice>{item().error}</Notice></Show>
         </div>}
       </Show>

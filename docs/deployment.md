@@ -4,28 +4,6 @@
 
 全新安装时，使用同版本的主服务和 Agent 镜像，分别挂载空的 Moori 数据卷。主服务首次启动创建主库和服务签名密钥，独占数据库所在的本地目录。远程节点完成配对后持久化节点密钥和证书。备份和恢复按[备份恢复](backup-recovery.md)执行。
 
-## 从旧主库迁移
-
-升级已有实例时，**替换主服务镜像，继续挂载原来的 `/data`**。默认的 `moori serve` 会识别主库格式，支持 v0.2.0 和 v0.3.2 使用的两种旧格式（各自的 schema 1–4）。从 v0.4.2 升级时，主库自动登记容器改名所需的操作状态，并将独立容器流水线和 Webhook 的发布范围调整到原镜像源域名。节点沿用原账本和身份。本机执行节点统一为 `local`，升级时会迁移已有绑定和授权。应用流水线中本机的 `node` 也要填写 `local`。如存在同标识的远程 Agent，请在旧版本中将其重新接入为其他标识并调整部署目标，再升级主服务。
-
-1. 暂停新部署，等部署和节点操作结束，停止旧主服务及对应 Agent。保留原有卷、外部密钥、镜像版本和启动参数。
-2. 用新版主服务挂载原卷启动。需要升级时，服务先在主库旁保存并校验 `moori.db.pre-upgrade-<摘要>.sqlite`，日志会输出完整路径。快照包含 WAL 中已提交的数据。服务随后在同一个 SQLite 写事务内升级并检查完整性和外键，通过后提交，再启动 HTTP 和执行器。预留快照和事务日志所需的磁盘空间。已是当前版本时，直接启动。
-3. 跨旧主库格式升级后，用原账号重新登录。远程节点按原标识执行 `moori issue-agent-credential -agent <原节点标识>` 签发配对邀请，用新版 Agent 挂回各自原有的 `/data` 完成配对。迁移时仍有效的节点首次重签保留原代次和部署绑定。确认节点在线、仓库和项目可用后恢复部署。
-
-遇到未完成任务、未知格式、空间不足或校验失败时，服务会停止启动并记录原因。事务失败保留旧格式，可处理问题后重启。相同数据重试复用相同的快照。若在升级前先执行用户、目标或凭证管理命令，遇到待升级的主库时命令会退出。启动一次新版主服务完成升级后再执行即可。
-
-**回退**：停止新版主服务和 Agent。在独立目录准备好原密钥、账本等配套数据，把升级日志指明的快照复制为该目录的 `moori.db`，以旧镜像启动。该文件是独立的旧运行主库，须与原卷的 `-wal`、`-shm`、`-journal` 文件隔离。快照只覆盖主库。若升级后已派发任务，先核对 Docker 资源、节点账本和部署记录，再决定回退。
-
-### 迁移到另一个卷
-
-希望预演升级或完整保留原卷时，仍可使用离线工具。在旧实例已停止的 Docker 宿主机执行，参数依次是原卷、空的目标卷、包含迁移命令的新镜像。
-
-```sh
-sh scripts/migrate-volume.sh moori-old-data moori-new-data ghcr.io/maxtanforge/moori:0.5.0
-```
-
-脚本保留主库及其目录的属主、属组和权限位，只读挂载旧卷，同时复制主库、密钥、本机账本、指标、日志和受管 Compose 文件。完成后把新主服务的 `/data` 指向新卷。自定义数据库路径可用 `moori migrate-db -from /old/moori.db -out /new/moori.db` 生成新主库，并另行复制上述配套文件。
-
 ## 数据目录
 
 | 程序 | 直接运行时的工作目录示例 | 容器内默认数据目录 | 默认数据库 |
@@ -126,13 +104,13 @@ moori revoke-agent-credential -agent node-1
 
 ## 容器部署
 
-Compose 示例默认拉取 0.5.0 发布镜像。如需从源码部署，可在仓库根目录构建，并通过环境变量选择本地镜像。
+Compose 示例默认拉取初始化版本 0.6.0 的镜像。如需从源码部署，可在仓库根目录构建，并通过环境变量选择本地镜像。
 
 ```bash
-export MOORI_SERVER_IMAGE=moori:0.5.0
-export MOORI_AGENT_IMAGE=moori-agent:0.5.0
-docker build --build-arg VERSION=0.5.0 -f deploy/Dockerfile -t "$MOORI_SERVER_IMAGE" .
-docker build --build-arg VERSION=0.5.0 -f deploy/Dockerfile.agent -t "$MOORI_AGENT_IMAGE" .
+export MOORI_SERVER_IMAGE=moori:0.6.0
+export MOORI_AGENT_IMAGE=moori-agent:0.6.0
+docker build --build-arg VERSION=0.6.0 -f deploy/Dockerfile -t "$MOORI_SERVER_IMAGE" .
+docker build --build-arg VERSION=0.6.0 -f deploy/Dockerfile.agent -t "$MOORI_AGENT_IMAGE" .
 ```
 
 主服务使用 `deploy/compose.example.yml`，只需这一个服务即可部署本机应用。主服务镜像包含 Docker CLI 和 Compose 插件。服务在容器内监听 `0.0.0.0:8080`。宿主端口默认发布到 `0.0.0.0:8080`，浏览器和 Agent 可使用可达的宿主地址直连。通过 `MOORI_BIND_IP` 可限定为私网地址或回环地址。首次初始化前限制端口访问范围。

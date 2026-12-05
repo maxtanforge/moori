@@ -1,3 +1,4 @@
+import { iMap } from '../../i18n/locales/generated/iMap';
 import { createFeedback } from '../../i18n/feedback';
 import { TableRegion } from '../../ui/components/TableRegion';
 import { PageHeader } from '../../ui/components/PageHeader';
@@ -32,7 +33,7 @@ export function ProjectWorkspace(props: Shared & {
   const lifetime = new AbortController();
   onCleanup(() => lifetime.abort());
   const selected = () => props.route ? projects().find(item => item.id === props.route?.project) : projects()[0];
-  const nodes = () => props.localExecution ? [{ id: 'local', generation: 1, display_name: t('pipeline.localDocker') }, ...agents()] : agents();
+  const nodes = () => props.localExecution ? [{ id: 'local', generation: 1, display_name: t(iMap.pipeline.localDocker) }, ...agents()] : agents();
 
   async function refresh() {
     if (loading()) return;
@@ -93,41 +94,41 @@ export function ProjectWorkspace(props: Shared & {
   };
 
   return <>
-    <PageHeader class={styles.heading} title={t('nav.projects')}>
+    <PageHeader class={styles.heading} title={t(iMap.nav.projects)}>
       <div class={styles.actions}>
-        <button type="button" onClick={() => void refresh()} disabled={loading()}>{t('deploy.refreshProjects')}</button>
+        <button type="button" onClick={() => void refresh()} disabled={loading()}>{t(iMap.deploy.refreshProjects)}</button>
         <Show when={props.platformAdmin}><button type="button" class="primary" aria-expanded={create() ? "true" : "false"}
-          onClick={() => void openCreate()}>{t('deploy.createTarget')}</button></Show>
+          onClick={() => void openCreate()}>{t(iMap.deploy.createTarget)}</button></Show>
       </div>
     </PageHeader>
     <Show when={issue()}><Notice>{issue()}</Notice></Show>
     <Show when={create()}>
       <section class="panel">
-        <h2>{t('deploy.createTarget')}</h2>
+        <h2>{t(iMap.deploy.createTarget)}</h2>
         <form class={styles.form} method="post" onSubmit={addTarget}>
-          <label>{t('deploy.projectId')}<input name="project" required defaultValue={selected()?.id || ''} maxlength="128" pattern={identifier} /></label>
-          <label>{t('deploy.targetId')}<input name="target" required maxlength="128" pattern={identifier} /></label>
-          <label>{t('pipeline.executor')}<select name="node" required>
-            <option value="">{t('deploy.chooseNode')}</option><For each={nodes()}>{item => <option value={item.id}>{item.display_name || item.id}</option>}</For>
+          <label>{t(iMap.deploy.projectId)}<input name="project" required defaultValue={selected()?.id || ''} maxlength="128" pattern={identifier} /></label>
+          <label>{t(iMap.deploy.targetId)}<input name="target" required maxlength="128" pattern={identifier} /></label>
+          <label>{t(iMap.pipeline.executor)}<select name="node" required>
+            <option value="">{t(iMap.deploy.chooseNode)}</option><For each={nodes()}>{item => <option value={item.id}>{item.display_name || item.id}</option>}</For>
           </select></label>
-          <Show when={!nodes().length}><p>{t('pipeline.noNodes')}<a href="/nodes">{t('pipeline.openNodes')}</a></p></Show>
+          <Show when={!nodes().length}><p>{t(iMap.pipeline.noNodes)}<a href="/nodes">{t(iMap.pipeline.openNodes)}</a></p></Show>
           <Show when={createError()}><Notice>{createError()}</Notice></Show>
-          <button class="primary" type="submit" disabled={saving() || !nodes().length}>{t('deploy.create')}</button>
+          <button class="primary" type="submit" disabled={saving() || !nodes().length}>{t(iMap.deploy.create)}</button>
         </form>
       </section>
     </Show>
-    <Show when={projects().length} fallback={<p role="status">{loading() ? t('deploy.loadingProjects') : props.platformAdmin ?
-      t('deploy.getStarted') : t('deploy.noAccess')}</p>}>
+    <Show when={projects().length} fallback={<p role="status">{loading() ? t(iMap.deploy.loadingProjects) : props.platformAdmin ?
+      t(iMap.deploy.getStarted) : t(iMap.deploy.noAccess)}</p>}>
       <section class={'panel ' + styles.group}>
         <div class={styles.actions}>
-          <label>{t('deploy.project')}<select value={selected()?.id || ''} onChange={event => props.go(projectLink(event.currentTarget.value))}>
-            <Show when={!selected()}><option value="">{t('deploy.chooseProject')}</option></Show>
+          <label>{t(iMap.deploy.project)}<select value={selected()?.id || ''} onChange={event => props.go(projectLink(event.currentTarget.value))}>
+            <Show when={!selected()}><option value="">{t(iMap.deploy.chooseProject)}</option></Show>
             <For each={projects()}>{item => <option value={item.id}>{item.id}</option>}</For>
           </select></label>
           <Show when={selected()}>{item => <p>{roleLabel(item().role)}</p>}</Show>
         </div>
       </section>
-      <Show when={selected()} fallback={<p>{t('deploy.inaccessible')}</p>}>{item =>
+      <Show when={selected()} fallback={<p>{t(iMap.deploy.inaccessible)}</p>}>{item =>
         <Show when={item().id} keyed>{id => <ProjectRecords project={{ ...item(), id }} deployment={props.route?.deployment} logs={props.route?.logs} maintenance={props.route?.maintenance}
           go={props.go} navigate={props.navigate} confirmSession={props.confirmSession} />}</Show>
       }</Show>
@@ -236,42 +237,42 @@ function ProjectRecords(props: Shared & { project: Project; deployment?: string;
   return <Show when={props.deployment} keyed fallback={<>
     <Show when={canOperate(props.project)}>
       <section class={'panel ' + styles.group}>
-        <h2>{t('deploy.deployRelease')}</h2>
+        <h2>{t(iMap.deploy.deployRelease)}</h2>
         <form class={styles.form} onSubmit={deploy} method="post">
           <div class={styles.actions}>
-            <label>{t('deploy.deploymentTarget')}<select name="target" value={target()} disabled={submitting()} onChange={event => setTarget(event.currentTarget.value)}>
-              <Show when={!targets().length}><option value="">{t('deploy.noTargets')}</option></Show>
+            <label>{t(iMap.deploy.deploymentTarget)}<select name="target" value={target()} disabled={submitting()} onChange={event => setTarget(event.currentTarget.value)}>
+              <Show when={!targets().length}><option value="">{t(iMap.deploy.noTargets)}</option></Show>
               <For each={targets()}>{item => <option value={item.id}>{item.id}</option>}</For>
             </select></label>
-            <label>{t('deploy.version')}<select name="release" value={release()} disabled={submitting() || readingRelease()}
+            <label>{t(iMap.deploy.version)}<select name="release" value={release()} disabled={submitting() || readingRelease()}
               onChange={event => setRelease(event.currentTarget.value)}>
-              <Show when={!releases().length}><option value="">{readingRelease() ? t('deploy.loadingReleases') : t('deploy.noReleases')}</option></Show>
+              <Show when={!releases().length}><option value="">{readingRelease() ? t(iMap.deploy.loadingReleases) : t(iMap.deploy.noReleases)}</option></Show>
               <For each={releases()}>{item => <option value={item.id}>{item.id}</option>}</For>
             </select></label>
-            <button class="primary" type="submit" disabled={submitting() || !release()}>{t('deploy.submit')}</button>
+            <button class="primary" type="submit" disabled={submitting() || !release()}>{t(iMap.deploy.submit)}</button>
           </div>
           <Show when={deployError()}><Notice>{deployError()}</Notice></Show>
         </form>
       </section>
     </Show>
     <section class={'panel ' + styles.group}>
-      <div class={styles.heading}><h2>{t('deploy.history')}</h2><button type="button" disabled={loading()} onClick={() => void load()}>{t('pipeline.refreshHistory')}</button></div>
+      <div class={styles.heading}><h2>{t(iMap.deploy.history)}</h2><button type="button" disabled={loading()} onClick={() => void load()}>{t(iMap.pipeline.refreshHistory)}</button></div>
       <Show when={issue()}><Notice>{issue()}</Notice></Show>
-      <Show when={deployments().length} fallback={<p role="status">{loading() ? t('deploy.loadingHistory') : t('deploy.empty')}</p>}>
-        <TableRegion class={styles.table} label={t('deploy.history')}>
-          <table><thead><tr><th>{t('deploy.record')}</th><th>{t('deploy.target')}</th><th>{t('deploy.version')}</th><th>{t('pipeline.status')}</th></tr></thead>
+      <Show when={deployments().length} fallback={<p role="status">{loading() ? t(iMap.deploy.loadingHistory) : t(iMap.deploy.empty)}</p>}>
+        <TableRegion class={styles.table} label={t(iMap.deploy.history)}>
+          <table><thead><tr><th>{t(iMap.deploy.record)}</th><th>{t(iMap.deploy.target)}</th><th>{t(iMap.deploy.version)}</th><th>{t(iMap.pipeline.status)}</th></tr></thead>
             <tbody><For each={deployments()}>{item =>
               <tr><td><a href={projectLink(props.project.id, item.id)} onClick={event => props.navigate(event, projectLink(props.project.id, item.id))}>{item.id}</a></td>
                 <td>{item.target}</td><td>{item.release}</td><td>{deploymentLabel(item.state)}
                   <Show when={item.state === 'failed' || item.state === 'needs_attention'}>
-                    {' · '}<a href={projectLink(props.project.id, item.id) + '/logs'} onClick={event => props.navigate(event, projectLink(props.project.id, item.id) + '/logs')}>{t('deploy.viewLogs')}</a>
+                    {' · '}<a href={projectLink(props.project.id, item.id) + '/logs'} onClick={event => props.navigate(event, projectLink(props.project.id, item.id) + '/logs')}>{t(iMap.deploy.viewLogs)}</a>
                   </Show></td>
               </tr>
             }</For></tbody>
           </table>
         </TableRegion>
       </Show>
-      <Show when={next()}><button type="button" disabled={loading()} onClick={() => void load(next())}>{t('pipeline.moreHistory')}</button></Show>
+      <Show when={next()}><button type="button" disabled={loading()} onClick={() => void load(next())}>{t(iMap.pipeline.moreHistory)}</button></Show>
     </section>
     <Show when={canAdminister(props.project)}><ProjectAccess project={props.project} confirmSession={props.confirmSession} /></Show>
   </>}>{id => <Show when={props.project.role === 'platform_admin' && props.maintenance} keyed fallback={

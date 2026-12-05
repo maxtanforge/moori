@@ -1,3 +1,4 @@
+import { iMap } from '../../i18n/locales/generated/iMap';
 import { createFeedback } from '../../i18n/feedback';
 import { formatMessage, t } from '../../i18n/locales';
 import { Notice } from '../../ui/components/Notice';
@@ -95,14 +96,14 @@ export function TemplateDeploy(props: {
         if (signal.aborted) return;
         setNode(identity);
         if (!adoptedNodeAvailable()) {
-          setBindingIssue(() => t('compose.chooseOriginalNode'));
+          setBindingIssue(() => t(iMap.compose.chooseOriginalNode));
           return;
         }
         if (!resources()) return;
         const inventory = await request<Inventory>('/api/v1/nodes/' + encodeURIComponent(identity.agent) + '/resources', { signal });
         if (signal.aborted) return;
         if (inventory.generation !== identity.generation || !inventory.overview?.available) {
-          setBindingIssue(() => t('compose.noInventory'));
+          setBindingIssue(() => t(iMap.compose.noInventory));
           return;
         }
         setCatalog({
@@ -125,7 +126,7 @@ export function TemplateDeploy(props: {
     const field = (name: string) => String(form.get(name) || '');
     for (const kind of ['volumes', 'networks'] as const) {
       if ((params[kind] || []).some((item, index) => (item.required || props.adoption?.[kind]?.[item.key]) && !field(kind + index))) {
-        setIssue(() => t('compose.checkResources'));
+        setIssue(() => t(iMap.compose.checkResources));
         return;
       }
     }
@@ -152,7 +153,7 @@ export function TemplateDeploy(props: {
     try {
       const result = await request<Preview>(endpoint + '/preview', { method: 'POST', body, signal: lifecycle.signal });
       if (lifecycle.signal.aborted || editing !== revision) return;
-      if (!result.snapshot_digest) throw new Error(t('compose.noDigest'));
+      if (!result.snapshot_digest) throw new Error(t(iMap.compose.noDigest));
       setPreview({ body, result, key: requestKey() });
     } catch (cause) {
       await report(cause);
@@ -175,28 +176,28 @@ export function TemplateDeploy(props: {
     } catch (cause) {
       if (cause instanceof APIError && cause.status === 409) {
         setPreview(undefined);
-        setIssue(() => t('compose.targetChanged'));
+        setIssue(() => t(iMap.compose.targetChanged));
       } else await report(cause);
     } finally {
       if (!lifecycle.signal.aborted) setBusy(false);
     }
   }
 
-  return <section class="panel" aria-label={t('compose.deployTemplate')}>
-    <h2>{props.item.name} {t('compose.deployVersionSuffix')} {props.version.version}</h2>
+  return <section class="panel" aria-label={t(iMap.compose.deployTemplate)}>
+    <h2>{props.item.name} {t(iMap.compose.deployVersionSuffix)} {props.version.version}</h2>
     <form class={styles.form} method="post" onSubmit={validate} onInput={invalidate} onChange={invalidate}>
       <div class={styles.toolbar}>
-        <label>{t('deploy.project')}<select name="project" required value={project()} disabled={busy()} onChange={event => setProject(event.currentTarget.value)}>
-          <option value="">{t('compose.chooseProject')}</option><For each={projects()}>{item => <option value={item.id}>{item.id}</option>}</For>
+        <label>{t(iMap.deploy.project)}<select name="project" required value={project()} disabled={busy()} onChange={event => setProject(event.currentTarget.value)}>
+          <option value="">{t(iMap.compose.chooseProject)}</option><For each={projects()}>{item => <option value={item.id}>{item.id}</option>}</For>
         </select></label>
-        <label>{t('deploy.deploymentTarget')}<select name="target" required value={target()} disabled={busy()} onChange={event => setTarget(event.currentTarget.value)}>
-          <option value="">{t('compose.chooseTarget')}</option><For each={targets()}>{item => <option value={item.id}>{item.id}</option>}</For>
+        <label>{t(iMap.deploy.deploymentTarget)}<select name="target" required value={target()} disabled={busy()} onChange={event => setTarget(event.currentTarget.value)}>
+          <option value="">{t(iMap.compose.chooseTarget)}</option><For each={targets()}>{item => <option value={item.id}>{item.id}</option>}</For>
         </select></label>
       </div>
-      <Show when={node()}>{bound => <p>{t('pipeline.executor')} {bound().agent} · {formatMessage('pipeline.nodeGeneration', { generation: bound().generation })}</p>}</Show>
+      <Show when={node()}>{bound => <p>{t(iMap.pipeline.executor)} {bound().agent} · {formatMessage(iMap.pipeline.nodeGeneration, { generation: bound().generation })}</p>}</Show>
       <Show when={bindingIssue()}><Notice>{bindingIssue()}</Notice></Show>
       <For each={params.ports}>{(item, index) =>
-        <label>{item.service} {t('compose.portMapping')}<input name={'port' + index()} defaultValue={item.value || ''} maxlength="128" disabled={busy()} /></label>
+        <label>{item.service} {t(iMap.compose.portMapping)}<input name={'port' + index()} defaultValue={item.value || ''} maxlength="128" disabled={busy()} /></label>
       }</For>
       <For each={params.environment}>{(item, index) =>
         <label>{item.service} · {item.key}<input name={'env' + index()} maxlength="4096" autocomplete="off" disabled={busy()} /></label>
@@ -205,24 +206,24 @@ export function TemplateDeploy(props: {
         const names = () => catalog()?.[kind] || [];
         const expected = props.adoption?.[kind]?.[item.key] || '';
         const required = item.required || !!expected;
-        return <label>{kind === 'volumes' ? t('compose.existingVolume') : t('compose.existingNetwork')} · {item.key}
+        return <label>{kind === 'volumes' ? t(iMap.compose.existingVolume) : t(iMap.compose.existingNetwork)} · {item.key}
           <select name={kind + index()} required={required} disabled={busy() || !catalog()}
             value={names().includes(expected) ? expected : ''}>
-            <option value="">{required ? t('compose.chooseResource') : t('compose.declaredResource')}</option>
+            <option value="">{required ? t(iMap.compose.chooseResource) : t(iMap.compose.declaredResource)}</option>
             <For each={names()}>{name => <option value={name}>{name}</option>}</For>
           </select>
         </label>;
       }}</For>}</For>
       <Show when={props.version.secretServices && Object.keys(props.version.secretServices).length}>
-        <p class="muted">{t('compose.secretsRequired')}</p>
+        <p class="muted">{t(iMap.compose.secretsRequired)}</p>
       </Show>
-      <button class="primary" type="submit" disabled={busy() || !project() || !target() || !adoptedNodeAvailable() || loadingResources()}>{t('compose.validate')}</button>
+      <button class="primary" type="submit" disabled={busy() || !project() || !target() || !adoptedNodeAvailable() || loadingResources()}>{t(iMap.compose.validate)}</button>
     </form>
     <Show when={issue()}><Notice>{issue()}</Notice></Show>
     <Show when={preview()}>{draft => <div class={styles.preview}>
-      <h3>{t('compose.deploymentPreview')}</h3><p>{t('deploy.digest')} <code>{draft().result.snapshot_digest}</code></p>
+      <h3>{t(iMap.compose.deploymentPreview)}</h3><p>{t(iMap.deploy.digest)} <code>{draft().result.snapshot_digest}</code></p>
       <pre class={styles.code} tabindex="0">{draft().result.compose}</pre>
-      <button class="primary" type="button" disabled={busy()} onClick={() => void deploy()}>{t('compose.confirmDeploy')}</button>
+      <button class="primary" type="button" disabled={busy()} onClick={() => void deploy()}>{t(iMap.compose.confirmDeploy)}</button>
     </div>}</Show>
   </section>;
 }

@@ -1,3 +1,4 @@
+import { iMap } from '../../i18n/locales/generated/iMap';
 import { t, translateCode } from '../../i18n/locales';
 
 export type ContainerMount = {
@@ -23,9 +24,9 @@ export type EditConfig = {
 };
 
 const states = {
-  running: 'inventory.running', exited: 'inventory.exited', created: 'inventory.created', restarting: 'inventory.restarting', paused: 'inventory.paused', dead: 'inventory.dead',
+  running: iMap.inventory.running, exited: iMap.inventory.exited, created: iMap.inventory.created, restarting: iMap.inventory.restarting, paused: iMap.inventory.paused, dead: iMap.inventory.dead,
 } as const;
-const checks = { healthy: 'inventory.healthy', unhealthy: 'inventory.unhealthy', starting: 'inventory.starting' } as const;
+const checks = { healthy: iMap.inventory.healthy, unhealthy: iMap.inventory.unhealthy, starting: iMap.inventory.starting } as const;
 
-export const containerState = (item: Container) => translateCode(states, item.state, item.state || t('common.unknown'));
+export const containerState = (item: Container) => translateCode(states, item.state, item.state || t(iMap.common.unknown));
 export const containerHealth = (item: Container) => item.state === 'running' ? translateCode(checks, item.health || '', '—') : '—';

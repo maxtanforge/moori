@@ -1,3 +1,4 @@
+import { iMap } from '../../i18n/locales/generated/iMap';
 import { t, translateCode } from '../../i18n/locales';
 
 export type Project = { id: string; role: 'platform_admin' | 'project_admin' | 'operator' | 'viewer' };
@@ -19,15 +20,15 @@ export const canOperate = (project: Project) => ['platform_admin', 'project_admi
 export const canAdminister = (project: Project) => project.role === 'platform_admin' || project.role === 'project_admin';
 
 const roles = {
-  platform_admin: 'account.platformAdmin', project_admin: 'deploy.projectAdmin', operator: 'deploy.operator', viewer: 'deploy.viewer',
+  platform_admin: iMap.account.platformAdmin, project_admin: iMap.deploy.projectAdmin, operator: iMap.deploy.operator, viewer: iMap.deploy.viewer,
 } as const;
 const deploymentStates = {
-  queued: 'deploy.queued', dispatching: 'deploy.dispatching', executing: 'deploy.executing', verifying: 'deploy.verifying',
-  reconciling: 'deploy.reconciling', needs_attention: 'deploy.needsAttention', succeeded: 'monitor.deploySuccess',
-  failed: 'monitor.deployFailure', canceled: 'deploy.canceled', abandoned: 'deploy.abandoned',
+  queued: iMap.deploy.queued, dispatching: iMap.deploy.dispatching, executing: iMap.deploy.executing, verifying: iMap.deploy.verifying,
+  reconciling: iMap.deploy.reconciling, needs_attention: iMap.deploy.needsAttention, succeeded: iMap.monitor.deploySuccess,
+  failed: iMap.monitor.deployFailure, canceled: iMap.deploy.canceled, abandoned: iMap.deploy.abandoned,
 } as const;
 export const roleLabel = (role: Project['role']) => t(roles[role]);
-export const deploymentLabel = (state?: string) => state ? translateCode(deploymentStates, state) : t('common.unknown');
+export const deploymentLabel = (state?: string) => state ? translateCode(deploymentStates, state) : t(iMap.common.unknown);
 export const cancelable = (state?: string) => ['queued', 'dispatching', 'executing', 'verifying', 'reconciling', 'needs_attention'].includes(state || '');
 
 export function requestKey() {

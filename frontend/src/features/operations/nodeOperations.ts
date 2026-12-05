@@ -1,3 +1,4 @@
+import { iMap } from '../../i18n/locales/generated/iMap';
 import { translateCode } from '../../i18n/locales';
 import { request } from '../../api/client';
 
@@ -11,7 +12,7 @@ export type Operation<R> = {
 };
 
 const operationStates = {
-  queued: 'operation.queued', running: 'operation.running', succeeded: 'operation.success', failed: 'operation.failure', uncertain: 'operation.uncertain',
+  queued: iMap.operation.queued, running: iMap.operation.running, succeeded: iMap.operation.success, failed: iMap.operation.failure, uncertain: iMap.operation.uncertain,
 } as const;
 
 export const operationLabel = (state: string) => translateCode(operationStates, state);

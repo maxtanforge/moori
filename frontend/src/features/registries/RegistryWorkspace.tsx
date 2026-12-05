@@ -1,3 +1,4 @@
+import { iMap } from '../../i18n/locales/generated/iMap';
 import { createFeedback } from '../../i18n/feedback';
 import { PageHeader } from '../../ui/components/PageHeader';
 import { t } from '../../i18n/locales';
@@ -154,13 +155,13 @@ export function RegistryWorkspace(props: {
       if (!item || !canProbe() || job.blocked()) return;
       const image = field('image');
       if (!matchingRegistries([item], image).length) {
-        setFormError(() => t('registry.invalidImage'));
+        setFormError(() => t(iMap.registry.invalidImage));
         return;
       }
       const command: NodeCommand = { action: probeAction(), image, registry_id: item.id };
       dialog?.close();
       void job.execute(command, () => {
-        setNotice(command.action === 'image.pull' ? t('registry.pulled') : t('registry.verified'));
+        setNotice(command.action === 'image.pull' ? t(iMap.registry.pulled) : t(iMap.registry.verified));
         if (command.action === 'image.pull') void discover(source());
       }, command.action === 'image.pull' ? 21600000 : 90000);
       return;
@@ -182,7 +183,7 @@ export function RegistryWorkspace(props: {
           { ...record, enabled: !item.enabled },
       ));
       dialog?.close();
-      setNotice(current.mode === 'create' ? t('registry.added') : t('registry.saved'));
+      setNotice(current.mode === 'create' ? t(iMap.registry.added) : t(iMap.registry.saved));
       await refresh();
     } catch (cause) {
       await handleError(cause, setFormError);
@@ -191,16 +192,16 @@ export function RegistryWorkspace(props: {
     }
   };
 
-  const selectNode = () => <label>{t('pipeline.node')}<select value={source()} disabled={job.blocked()}
+  const selectNode = () => <label>{t(iMap.pipeline.node)}<select value={source()} disabled={job.blocked()}
     onChange={event => void discover(event.currentTarget.value)}>
-    <For each={nodes()}>{item => <option value={item.id}>{item.display_name || (item.id === 'local' ? t('pipeline.localDocker') : item.id)}</option>}</For>
+    <For each={nodes()}>{item => <option value={item.id}>{item.display_name || (item.id === 'local' ? t(iMap.pipeline.localDocker) : item.id)}</option>}</For>
   </select></label>;
 
   return <>
-    <PageHeader class={styles.heading} title={t('nav.registries')} description={t('registry.shared')}>
+    <PageHeader class={styles.heading} title={t(iMap.nav.registries)} description={t(iMap.registry.shared)}>
       <div class={styles.toolbar}>
-        <button type="button" onClick={() => void refresh()} disabled={loading()}>{t('pipeline.refresh')}</button>
-        <button type="button" class="primary" disabled={!ready()} onClick={event => open({ mode: 'create' }, event.currentTarget)}>{t('registry.add')}</button>
+        <button type="button" onClick={() => void refresh()} disabled={loading()}>{t(iMap.pipeline.refresh)}</button>
+        <button type="button" class="primary" disabled={!ready()} onClick={event => open({ mode: 'create' }, event.currentTarget)}>{t(iMap.registry.add)}</button>
       </div>
     </PageHeader>
     <Show when={issue()}><Notice>{issue()}</Notice></Show>
@@ -208,32 +209,32 @@ export function RegistryWorkspace(props: {
     <Show when={job.operation()}>{operation => <div class={styles.toolbar} role="status">
       {operationLabel(operation().state)}
       <a href={operationURL(operation().id)} onClick={event => props.navigate(event, operationURL(operation().id))}>{operation().id}</a>
-      <Show when={!job.busy() && pending(operation())}><button type="button" onClick={job.resume}>{t('compose.resume')}</button></Show>
+      <Show when={!job.busy() && pending(operation())}><button type="button" onClick={job.resume}>{t(iMap.compose.resume)}</button></Show>
     </div>}</Show>
     <Show when={job.error()}><Notice>{job.error()}</Notice></Show>
-    <section class="panel" aria-label={t('registry.list')}>
-      <label>{t('registry.search')}<input type="search" value={query()} onInput={event => setQuery(event.currentTarget.value)} /></label>
-      <Show when={filtered().length} fallback={<p role="status">{loading() ? t('registry.loading') : items().length ? t('registry.noMatch') : ready() ? t('registry.empty') : ''}</p>}>
+    <section class="panel" aria-label={t(iMap.registry.list)}>
+      <label>{t(iMap.registry.search)}<input type="search" value={query()} onInput={event => setQuery(event.currentTarget.value)} /></label>
+      <Show when={filtered().length} fallback={<p role="status">{loading() ? t(iMap.registry.loading) : items().length ? t(iMap.registry.noMatch) : ready() ? t(iMap.registry.empty) : ''}</p>}>
         <ul class={styles.records}><For each={filtered()}>{item => <li>
           <div><strong>{item.name}</strong><small><code>{item.host}{item.repository_prefix ? '/' + item.repository_prefix : ''}</code></small></div>
-          <div>{item.enabled ? t('registry.enabled') : t('registry.disabled')}<small>{item.has_credential ? t('registry.configured') : t('registry.anonymous')}</small></div>
+          <div>{item.enabled ? t(iMap.registry.enabled) : t(iMap.registry.disabled)}<small>{item.has_credential ? t(iMap.registry.configured) : t(iMap.registry.anonymous)}</small></div>
           <div class={styles.toolbar}>
-            <Show when={item.enabled}><button type="button" disabled={job.blocked()} onClick={event => open({ mode: 'probe', registry: item }, event.currentTarget)}>{t('registry.probe')}</button></Show>
-            <button type="button" onClick={event => open({ mode: 'details', registry: item }, event.currentTarget)}>{t('registry.edit')}</button>
-            <button type="button" onClick={event => open({ mode: 'credential', registry: item }, event.currentTarget)}>{t('registry.rotate')}</button>
-            <button type="button" onClick={event => open({ mode: 'enabled', registry: item }, event.currentTarget)}>{item.enabled ? t('registry.disable') : t('registry.enable')}</button>
+            <Show when={item.enabled}><button type="button" disabled={job.blocked()} onClick={event => open({ mode: 'probe', registry: item }, event.currentTarget)}>{t(iMap.registry.probe)}</button></Show>
+            <button type="button" onClick={event => open({ mode: 'details', registry: item }, event.currentTarget)}>{t(iMap.registry.edit)}</button>
+            <button type="button" onClick={event => open({ mode: 'credential', registry: item }, event.currentTarget)}>{t(iMap.registry.rotate)}</button>
+            <button type="button" onClick={event => open({ mode: 'enabled', registry: item }, event.currentTarget)}>{item.enabled ? t(iMap.registry.disable) : t(iMap.registry.enable)}</button>
           </div>
         </li>}</For></ul>
       </Show>
     </section>
-    <section class={'panel ' + styles.discovery} aria-label={t('registry.discovered')}>
-      <h2>{t('registry.discovered')}</h2>
-      <div class={styles.toolbar}>{selectNode()}<button type="button" disabled={discovering()} onClick={() => void discover(source())}>{t('registry.refreshDiscovery')}</button></div>
+    <section class={'panel ' + styles.discovery} aria-label={t(iMap.registry.discovered)}>
+      <h2>{t(iMap.registry.discovered)}</h2>
+      <div class={styles.toolbar}>{selectNode()}<button type="button" disabled={discovering()} onClick={() => void discover(source())}>{t(iMap.registry.refreshDiscovery)}</button></div>
       <Show when={discoveryError()}><Notice>{discoveryError()}</Notice></Show>
-      <Show when={inventory()?.stale}><p class="muted">{t('registry.lastSnapshot')}</p></Show>
-      <Show when={discovered().length} fallback={<p role="status">{discovering() ? t('registry.loadingInventory') : inventory()?.overview?.available ? t('registry.noneToAdd') : t('registry.awaitInventory')}</p>}>
+      <Show when={inventory()?.stale}><p class="muted">{t(iMap.registry.lastSnapshot)}</p></Show>
+      <Show when={discovered().length} fallback={<p role="status">{discovering() ? t(iMap.registry.loadingInventory) : inventory()?.overview?.available ? t(iMap.registry.noneToAdd) : t(iMap.registry.awaitInventory)}</p>}>
         <ul class={styles.records}><For each={discovered()}>{host => <li>
-          <code>{host}</code><button type="button" disabled={!ready()} onClick={event => open({ mode: 'create', host }, event.currentTarget)}>{t('registry.add')}</button>
+          <code>{host}</code><button type="button" disabled={!ready()} onClick={event => open({ mode: 'create', host }, event.currentTarget)}>{t(iMap.registry.add)}</button>
         </li>}</For></ul>
       </Show>
     </section>
@@ -242,43 +243,43 @@ export function RegistryWorkspace(props: {
       onClose={() => { setDraft(undefined); opener?.focus(); }}>
       <Show when={draft()} keyed>{current => <form method="post" onSubmit={submit}>
         <h2 id="registry-operation"><Switch>
-          <Match when={current.mode === 'create'}>{t('audit.event.registry.created')}</Match>
-          <Match when={current.mode === 'details'}>{t('registry.edit')}</Match>
-          <Match when={current.mode === 'credential'}>{t('registry.rotate')}</Match>
-          <Match when={current.mode === 'probe'}>{t('registry.probe')}</Match>
-          <Match when={current.mode === 'enabled'}>{current.registry?.enabled ? t('registry.disableRegistry') : t('registry.enableRegistry')}</Match>
+          <Match when={current.mode === 'create'}>{t(iMap.audit.event_registry_created)}</Match>
+          <Match when={current.mode === 'details'}>{t(iMap.registry.edit)}</Match>
+          <Match when={current.mode === 'credential'}>{t(iMap.registry.rotate)}</Match>
+          <Match when={current.mode === 'probe'}>{t(iMap.registry.probe)}</Match>
+          <Match when={current.mode === 'enabled'}>{current.registry?.enabled ? t(iMap.registry.disableRegistry) : t(iMap.registry.enableRegistry)}</Match>
         </Switch>{current.registry ? ' · ' + current.registry.name : ''}</h2>
         <Show when={current.mode === 'create' || current.mode === 'details'}>
-          <label>{t('inventory.name')}<input name="name" required maxlength="128" defaultValue={current.registry?.name || current.host || ''} /></label>
-          <label>{t('registry.address')}<input name="host" required maxlength="255" defaultValue={current.registry?.host || current.host || ''}
+          <label>{t(iMap.inventory.name)}<input name="name" required maxlength="128" defaultValue={current.registry?.name || current.host || ''} /></label>
+          <label>{t(iMap.registry.address)}<input name="host" required maxlength="255" defaultValue={current.registry?.host || current.host || ''}
             readonly={current.registry?.has_credential} placeholder="registry.example.com:5000" /></label>
-          <Show when={current.registry?.has_credential}><p class="muted">{t('registry.credentialScope')}</p></Show>
-          <label>{t('registry.prefix')}<input name="repository_prefix" maxlength="255"
+          <Show when={current.registry?.has_credential}><p class="muted">{t(iMap.registry.credentialScope)}</p></Show>
+          <label>{t(iMap.registry.prefix)}<input name="repository_prefix" maxlength="255"
             defaultValue={current.registry?.repository_prefix || ''} placeholder="team/app" /></label>
         </Show>
         <Show when={current.mode === 'create' || current.mode === 'credential'}>
-          <Show when={!credentialKey()}><p class="muted">{t('registry.vaultUnavailable')}</p></Show>
-          <label>{t('account.user')}<input name="username" maxlength="256" autocomplete="off" disabled={!credentialKey()} /></label>
-          <label>{t('registry.password')}<input name="password" type="password" maxlength="4096" autocomplete="new-password" disabled={!credentialKey()} /></label>
+          <Show when={!credentialKey()}><p class="muted">{t(iMap.registry.vaultUnavailable)}</p></Show>
+          <label>{t(iMap.account.user)}<input name="username" maxlength="256" autocomplete="off" disabled={!credentialKey()} /></label>
+          <label>{t(iMap.registry.password)}<input name="password" type="password" maxlength="4096" autocomplete="new-password" disabled={!credentialKey()} /></label>
         </Show>
         <Show when={current.mode === 'enabled'}>
-          <p>{current.registry?.enabled ? t('registry.disableEffect') : t('registry.enableEffect')}</p>
+          <p>{current.registry?.enabled ? t(iMap.registry.disableEffect) : t(iMap.registry.enableEffect)}</p>
         </Show>
         <Show when={current.mode === 'probe' && current.registry}>{item => <>
           {selectNode()}
-          <label>{t('registry.image')}<input name="image" required maxlength="512" placeholder={item().host + '/' + (item().repository_prefix || 'team/app') + ':tag'} /></label>
-          <label>{t('pipeline.actions')}<select value={probeAction()} onChange={event => setProbeAction(event.currentTarget.value)}>
-            <option value="registry.verify">{t('registry.verify')}</option><option value="image.pull">{t('inventory.pullImage')}</option>
+          <label>{t(iMap.registry.image)}<input name="image" required maxlength="512" placeholder={item().host + '/' + (item().repository_prefix || 'team/app') + ':tag'} /></label>
+          <label>{t(iMap.pipeline.actions)}<select value={probeAction()} onChange={event => setProbeAction(event.currentTarget.value)}>
+            <option value="registry.verify">{t(iMap.registry.verify)}</option><option value="image.pull">{t(iMap.inventory.pullImage)}</option>
           </select></label>
           <Show when={discoveryError()}><Notice>{discoveryError()}</Notice></Show>
-          <Show when={!canProbe() && !discovering()}><p class="muted">{t('registry.unsupported')}</p></Show>
+          <Show when={!canProbe() && !discovering()}><p class="muted">{t(iMap.registry.unsupported)}</p></Show>
         </>}</Show>
         <Show when={formError()}><Notice>{formError()}</Notice></Show>
         <div class={styles.toolbar}>
-          <button type="button" autofocus disabled={saving()} onClick={() => dialog?.close()}>{t('common.cancel')}</button>
+          <button type="button" autofocus disabled={saving()} onClick={() => dialog?.close()}>{t(iMap.common.cancel)}</button>
           <button class="primary" type="submit" disabled={saving() || current.mode === 'credential' && !credentialKey() ||
             current.mode === 'probe' && (!canProbe() || discovering() || job.blocked())}>
-            {current.mode === 'enabled' ? t('inventory.confirm') : current.mode === 'probe' ? t('registry.execute') : t('common.save')}
+            {current.mode === 'enabled' ? t(iMap.inventory.confirm) : current.mode === 'probe' ? t(iMap.registry.execute) : t(iMap.common.save)}
           </button>
         </div>
       </form>}</Show>

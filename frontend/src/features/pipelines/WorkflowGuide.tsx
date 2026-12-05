@@ -1,3 +1,4 @@
+import { iMap } from '../../i18n/locales/generated/iMap';
 import { createFeedback } from '../../i18n/feedback';
 import { t } from '../../i18n/locales';
 import { Show, createMemo, createSignal } from 'solid-js';
@@ -21,7 +22,7 @@ function CopyBlock(props: { title: string; code: string }) {
   async function copy() {
     try {
       await navigator.clipboard.writeText(props.code);
-      setNotice(() => t('pipeline.copied'));
+      setNotice(() => t(iMap.pipeline.copied));
     } catch {
       if (!code?.isConnected) return;
       code.focus();
@@ -30,11 +31,11 @@ function CopyBlock(props: { title: string; code: string }) {
       const selection = window.getSelection();
       selection?.removeAllRanges();
       selection?.addRange(range);
-      setNotice(() => t('pipeline.copySelected'));
+      setNotice(() => t(iMap.pipeline.copySelected));
     }
   }
   return <div class={styles.workflow}>
-    <div class={styles.actions}><strong>{props.title}</strong><button type="button" onClick={() => void copy()}>{t('pipeline.copy')}</button></div>
+    <div class={styles.actions}><strong>{props.title}</strong><button type="button" onClick={() => void copy()}>{t(iMap.pipeline.copy)}</button></div>
     <pre class={styles.code} ref={code} tabindex="0">{props.code}</pre>
     <Show when={notice()}><p role="status">{notice()}</p></Show>
   </div>;
@@ -59,33 +60,33 @@ export function WorkflowGuide(props: { target?: Environment }) {
     const actions = actionsDeployStep(props.target);
     if (provider() !== 'shell') return actions;
     const body = actions.split('  run: |\n')[1];
-    return '# ' + t('pipeline.shellComment') + '\n' +
+    return '# ' + t(iMap.pipeline.shellComment) + '\n' +
       body.split('\n').map(line => line.slice(4)).join('\n');
   };
 
   return <div class={styles.workflow}>
-    <h2>{t('pipeline.deployPipeline')}</h2>
-    <p>{t('pipeline.ciVariables')}</p>
+    <h2>{t(iMap.pipeline.deployPipeline)}</h2>
+    <p>{t(iMap.pipeline.ciVariables)}</p>
     <Show when={isDeclaration()} fallback={<>
       <p>{props.target?.kind === 'compose' ?
-        t('pipeline.composeSecrets') :
-        t('pipeline.containerSecrets')}</p>
-      <label>{t('pipeline.provider')}<select value={provider()} onChange={event => setProvider(event.currentTarget.value)}>
-        <option value="actions">{t('pipeline.actionsProvider')}</option><option value="shell">{t('pipeline.shellProvider')}</option>
+        t(iMap.pipeline.composeSecrets) :
+        t(iMap.pipeline.containerSecrets)}</p>
+      <label>{t(iMap.pipeline.provider)}<select value={provider()} onChange={event => setProvider(event.currentTarget.value)}>
+        <option value="actions">{t(iMap.pipeline.actionsProvider)}</option><option value="shell">{t(iMap.pipeline.shellProvider)}</option>
       </select></label>
-      <p>{t('pipeline.deliveryKeyHint')}</p>
-      <CopyBlock title={t('pipeline.steps')} code={snippet()} />
+      <p>{t(iMap.pipeline.deliveryKeyHint)}</p>
+      <CopyBlock title={t(iMap.pipeline.steps)} code={snippet()} />
     </>}>
-      <p>{t('pipeline.declarationHelp')}</p>
+      <p>{t(iMap.pipeline.declarationHelp)}</p>
       <Show when={!props.target}>
-        <label>{t('pipeline.deploymentKind')}<select value={kind()} onChange={event => setKind(event.currentTarget.value as Environment['kind'])}>
-          <option value="container">{t('pipeline.standalone')}</option><option value="compose">Compose</option>
+        <label>{t(iMap.pipeline.deploymentKind)}<select value={kind()} onChange={event => setKind(event.currentTarget.value as Environment['kind'])}>
+          <option value="container">{t(iMap.pipeline.standalone)}</option><option value="compose">Compose</option>
         </select></label>
       </Show>
       <CopyBlock title="deploy/moori.json" code={declaration()} />
-      <a href="/moori-declare.sh" download="moori-declare.sh">{t('pipeline.downloadScript')}</a>
-      <CopyBlock title={t('pipeline.actionsSteps')} code={declarationStep} />
-      <p>{t('pipeline.composeFilesHint')}</p>
+      <a href="/moori-declare.sh" download="moori-declare.sh">{t(iMap.pipeline.downloadScript)}</a>
+      <CopyBlock title={t(iMap.pipeline.actionsSteps)} code={declarationStep} />
+      <p>{t(iMap.pipeline.composeFilesHint)}</p>
     </Show>
   </div>;
 }

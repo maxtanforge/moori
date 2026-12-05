@@ -1,3 +1,4 @@
+import { iMap } from '../../i18n/locales/generated/iMap';
 import { t } from '../../i18n/locales';
 import { createSignal, onCleanup } from 'solid-js';
 import type { ContainerEdit, ContainerResources } from '../inventory/container';
@@ -43,14 +44,14 @@ export function createNodeJob<R>(node: () => NodeIdentity, confirmSession: () =>
       lifetime.signal.throwIfAborted();
       setOperation(initial);
       if (!known && pending(initial)) {
-        if (!matchesNode(identity)) throw new Error(t('operation.nodeChanged'));
+        if (!matchesNode(identity)) throw new Error(t(iMap.operation.nodeChanged));
         await accepted?.(identity, initial.id, signal);
       }
       const result = await waitForOperation(identity, initial, signal, setOperation);
       if (lifetime.signal.aborted) return;
       resume = undefined;
       if (result.state === 'succeeded' && matchesNode(identity)) success(result.result);
-      else if (result.state === 'succeeded') setError(t('operation.newSnapshot'));
+      else if (result.state === 'succeeded') setError(t(iMap.operation.newSnapshot));
       else setError(result.error || operationLabel(result.state));
     } catch (cause) {
       if (lifetime.signal.aborted) return;
@@ -58,7 +59,7 @@ export function createNodeJob<R>(node: () => NodeIdentity, confirmSession: () =>
       if (lifetime.signal.aborted) return;
       const job = operation();
       resume = job && pending(job) ? () => run(identity, command, success, timeout, job) : undefined;
-      setError(resume ? t('operation.interrupted') : describeError(cause));
+      setError(resume ? t(iMap.operation.interrupted) : describeError(cause));
     } finally {
       if (!lifetime.signal.aborted) setBusy(false);
     }

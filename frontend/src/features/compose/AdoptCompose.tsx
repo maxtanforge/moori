@@ -1,3 +1,4 @@
+import { iMap } from '../../i18n/locales/generated/iMap';
 import { createFeedback } from '../../i18n/feedback';
 import { formatMessage, t } from '../../i18n/locales';
 import { Notice } from '../../ui/components/Notice';
@@ -71,7 +72,7 @@ export function AdoptCompose(props: {
       const stored = await request<Template>(templatesAPI, {
         method: 'POST', signal: lifetime.signal,
         body: {
-          name, description: formatMessage('compose.adoptDescription', { node: props.node.id, project: props.project }),
+          name, description: formatMessage(iMap.compose.adoptDescription, { node: props.node.id, project: props.project }),
           compose: adopted.compose, parameters: { ports: (adopted.ports || []).length <= 64 ?
             adopted.ports?.map(({ service, port }) => ({ service, port })) : [] },
         },
@@ -90,41 +91,41 @@ export function AdoptCompose(props: {
     if (!published) return [];
     const owners = props.containers.filter(item => item.state === 'running' && item.ports?.some(entry =>
       entry.public === published && entry.protocol === protocol));
-    return owners.length ? [published + '/' + protocol + ' · ' + owners.map(item => item.name).join(t('common.listSeparator'))] : [];
+    return owners.length ? [published + '/' + protocol + ' · ' + owners.map(item => item.name).join(t(iMap.common.listSeparator))] : [];
   });
 
   return <div class={styles.preview}>
-    <h3>{t('compose.assessment')}</h3>
-    <Show when={!result()}><button type="button" disabled={busy()} onClick={() => void assess()}>{t('compose.assess')}</button></Show>
+    <h3>{t(iMap.compose.assessment)}</h3>
+    <Show when={!result()}><button type="button" disabled={busy()} onClick={() => void assess()}>{t(iMap.compose.assess)}</button></Show>
     <Show when={issue()}><Notice>{issue()}</Notice></Show>
     <Show when={result()}>{adopted => <>
       <Show when={adopted().issues?.length}>
-        <h3>{t('compose.conversionChanges')}</h3>
+        <h3>{t(iMap.compose.conversionChanges)}</h3>
         <ul><For each={adopted().issues}>{item => <li>{item.service ? item.service + ' · ' : ''}{item.message}</li>}</For></ul>
       </Show>
-      <Show when={adopted().compose} fallback={<p>{t('compose.noServices')}</p>}>
-        <p>{t('compose.convertedServices')} {adopted().services?.join(t('common.listSeparator'))}</p>
-        <details><summary>{t('compose.viewConversion')}</summary><pre class={styles.code} tabindex="0">{adopted().compose}</pre></details>
+      <Show when={adopted().compose} fallback={<p>{t(iMap.compose.noServices)}</p>}>
+        <p>{t(iMap.compose.convertedServices)} {adopted().services?.join(t(iMap.common.listSeparator))}</p>
+        <details><summary>{t(iMap.compose.viewConversion)}</summary><pre class={styles.code} tabindex="0">{adopted().compose}</pre></details>
         <ul>
-          <For each={adopted().volumes}>{name => <li>{t('compose.volume')} {name} · {props.volumes.some(item => item.name === name) ? t('compose.present') : t('compose.checkBeforeDeploy')}</li>}</For>
-          <For each={adopted().networks}>{name => <li>{t('compose.network')} {name} · {props.networks.some(item => item.name === name) ? t('compose.present') : t('compose.checkBeforeDeploy')}</li>}</For>
-          <For each={occupied()}>{port => <li>{t('compose.portInUse')} {port}</li>}</For>
+          <For each={adopted().volumes}>{name => <li>{t(iMap.compose.volume)} {name} · {props.volumes.some(item => item.name === name) ? t(iMap.compose.present) : t(iMap.compose.checkBeforeDeploy)}</li>}</For>
+          <For each={adopted().networks}>{name => <li>{t(iMap.compose.network)} {name} · {props.networks.some(item => item.name === name) ? t(iMap.compose.present) : t(iMap.compose.checkBeforeDeploy)}</li>}</For>
+          <For each={occupied()}>{port => <li>{t(iMap.compose.portInUse)} {port}</li>}</For>
         </ul>
         <Show when={template()} fallback={<form class={styles.form} method="post" onSubmit={save}>
-          <label>{t('compose.templateName')}<input name="name" required maxlength="128" defaultValue={t('compose.adoptionPrefix') + props.project} disabled={busy()} /></label>
-          <label><input type="checkbox" required /> {t('compose.reviewed')}</label>
-          <button class="primary" type="submit" disabled={busy()}>{t('compose.saveTemplate')}</button>
+          <label>{t(iMap.compose.templateName)}<input name="name" required maxlength="128" defaultValue={t(iMap.compose.adoptionPrefix) + props.project} disabled={busy()} /></label>
+          <label><input type="checkbox" required /> {t(iMap.compose.reviewed)}</label>
+          <button class="primary" type="submit" disabled={busy()}>{t(iMap.compose.saveTemplate)}</button>
         </form>}>{saved =>
           <div>
-            <p role="status">{t('compose.adoptedTemplate')} {saved().name} {t('compose.saved')}</p>
+            <p role="status">{t(iMap.compose.adoptedTemplate)} {saved().name} {t(iMap.compose.saved)}</p>
             <ol>
-              <li>{t('compose.originalTarget')}</li>
-              <li>{t('compose.volumeCutover')}</li>
-              <li>{t('compose.verifyCutover')}</li>
+              <li>{t(iMap.compose.originalTarget)}</li>
+              <li>{t(iMap.compose.volumeCutover)}</li>
+              <li>{t(iMap.compose.verifyCutover)}</li>
             </ol>
-            <a href={templatesPath}>{t('compose.goTemplates')}</a>
+            <a href={templatesPath}>{t(iMap.compose.goTemplates)}</a>
             <Show when={saved().versions[0]}>{version => <>
-              <button type="button" onClick={() => setDeploy(!deploy())}>{deploy() ? t('compose.hideDeploy') : t('compose.deploySaved')}</button>
+              <button type="button" onClick={() => setDeploy(!deploy())}>{deploy() ? t(iMap.compose.hideDeploy) : t(iMap.compose.deploySaved)}</button>
               <Show when={deploy()}><TemplateDeploy item={saved()} version={version()} confirmSession={props.confirmSession}
                 adoption={{ node: { agent: props.node.id, generation: props.node.generation },
                   volumes: adopted().volume_bindings, networks: adopted().network_bindings }}

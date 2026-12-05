@@ -1,6 +1,6 @@
+import { iMap, type MessageKey } from '../../i18n/locales/generated/iMap';
 import { createFeedback } from '../../i18n/feedback';
 import { TableRegion } from '../../ui/components/TableRegion';
-import type { MessageKey } from '../../i18n/messages/zh-CN';
 import { dateFormatter, t } from '../../i18n/locales';
 import { Notice } from '../../ui/components/Notice';
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
@@ -12,19 +12,19 @@ type Event = {
   subject: string; subject_name?: string; detail: string;
 };
 const actions: Partial<Record<string, MessageKey>> = {
-  'account.changed': 'audit.event.account.changed', 'account.created': 'audit.event.account.created',
-  'account.password_locked': 'audit.event.account.password_locked', 'account.password_reset': 'audit.event.account.password_reset',
-  'agent.token_created': 'audit.event.agent.token_created',
-  'alert.settings_cleared': 'audit.event.alert.settings_cleared', 'alert.settings_updated': 'audit.event.alert.settings_updated',
-  'alert.target_created': 'audit.event.alert.target_created', 'alert.target_deleted': 'audit.event.alert.target_deleted',
-  'ci_credential.issued': 'audit.event.ci_credential.issued', 'ci_credential.revoked': 'audit.event.ci_credential.revoked', 'ci_credential.deleted': 'audit.event.ci_credential.deleted',
-  'compose_template.version_created': 'audit.event.compose_template.version_created', 'container.terminal': 'audit.event.container.terminal',
-  'container.terminal.closed': 'audit.event.container.terminal.closed', 'node.deleted': 'audit.event.node.deleted',
-  'node.display_name_changed': 'audit.event.node.display_name_changed', 'platform.initialized': 'audit.event.platform.initialized',
-  'platform_admin.changed': 'audit.event.platform_admin.changed', 'registry.created': 'audit.event.registry.created',
-  'registry.credential_rotated': 'audit.event.registry.credential_rotated', 'registry.updated': 'audit.event.registry.updated',
-  'registry.disabled': 'audit.event.registry.disabled', 'registry.enabled': 'audit.event.registry.enabled',
-  'webhook.created': 'audit.event.webhook.created', 'webhook.revoked': 'audit.event.webhook.revoked',
+  'account.changed': iMap.audit.event_account_changed, 'account.created': iMap.audit.event_account_created,
+  'account.password_locked': iMap.audit.event_account_password_locked, 'account.password_reset': iMap.audit.event_account_password_reset,
+  'agent.token_created': iMap.audit.event_agent_token_created,
+  'alert.settings_cleared': iMap.audit.event_alert_settings_cleared, 'alert.settings_updated': iMap.audit.event_alert_settings_updated,
+  'alert.target_created': iMap.audit.event_alert_target_created, 'alert.target_deleted': iMap.audit.event_alert_target_deleted,
+  'ci_credential.issued': iMap.audit.event_ci_credential_issued, 'ci_credential.revoked': iMap.audit.event_ci_credential_revoked, 'ci_credential.deleted': iMap.audit.event_ci_credential_deleted,
+  'compose_template.version_created': iMap.audit.event_compose_template_version_created, 'container.terminal': iMap.audit.event_container_terminal,
+  'container.terminal.closed': iMap.audit.event_container_terminal_closed, 'node.deleted': iMap.audit.event_node_deleted,
+  'node.display_name_changed': iMap.audit.event_node_display_name_changed, 'platform.initialized': iMap.audit.event_platform_initialized,
+  'platform_admin.changed': iMap.audit.event_platform_admin_changed, 'registry.created': iMap.audit.event_registry_created,
+  'registry.credential_rotated': iMap.audit.event_registry_credential_rotated, 'registry.updated': iMap.audit.event_registry_updated,
+  'registry.disabled': iMap.audit.event_registry_disabled, 'registry.enabled': iMap.audit.event_registry_enabled,
+  'webhook.created': iMap.audit.event_webhook_created, 'webhook.revoked': iMap.audit.event_webhook_revoked,
 };
 const time = dateFormatter({ dateStyle: 'medium', timeStyle: 'short' });
 function moment(value: string) {
@@ -64,16 +64,16 @@ export function AuditTable(props: { endpoint: string; title: string; refreshKey?
   createEffect(() => [props.endpoint, props.refreshKey], () => void load());
 
   return <>
-    <button type="button" disabled={loading()} onClick={() => void load()}>{t('audit.refresh')}</button>
+    <button type="button" disabled={loading()} onClick={() => void load()}>{t(iMap.audit.refresh)}</button>
     <Show when={issue()}><Notice>{issue()}</Notice></Show>
-    <Show when={events().length} fallback={<p role="status">{loading() ? t('audit.loading') : t('audit.empty')}</p>}>
+    <Show when={events().length} fallback={<p role="status">{loading() ? t(iMap.audit.loading) : t(iMap.audit.empty)}</p>}>
       <TableRegion class={styles.table} label={props.title}>
-        <table><thead><tr><th>{t('audit.time')}</th><th>{t('pipeline.actions')}</th><th>{t('audit.actor')}</th><th>{t('audit.subject')}</th><th>{t('audit.details')}</th></tr></thead>
+        <table><thead><tr><th>{t(iMap.audit.time)}</th><th>{t(iMap.pipeline.actions)}</th><th>{t(iMap.audit.actor)}</th><th>{t(iMap.audit.subject)}</th><th>{t(iMap.audit.details)}</th></tr></thead>
           <tbody><For each={events()}>{item => {
             const date = () => moment(item.created_at);
-            const actor = () => item.actor === 'local' ? t('audit.local') : item.actor === 'system' ? t('nav.system') : item.actor;
+            const actor = () => item.actor === 'local' ? t(iMap.audit.local) : item.actor === 'system' ? t(iMap.nav.system) : item.actor;
             const detail = () => item.action === 'platform_admin.changed' ?
-              item.detail === 'granted=true' ? t('pipeline.giveAccess') : item.detail === 'granted=false' ? t('audit.revoked') : item.detail : item.detail;
+              item.detail === 'granted=true' ? t(iMap.pipeline.giveAccess) : item.detail === 'granted=false' ? t(iMap.audit.revoked) : item.detail : item.detail;
             return <tr>
               <td><time datetime={date().datetime}>{date().label}</time></td><td>{actions[item.action] ? t(actions[item.action]!) : item.action}</td>
               <td>{item.actor_name || actor() || '—'}</td><td>{item.subject_name || item.subject || '—'}</td><td>{detail() || '—'}</td>
@@ -82,6 +82,6 @@ export function AuditTable(props: { endpoint: string; title: string; refreshKey?
         </table>
       </TableRegion>
     </Show>
-    <Show when={cursor()}><button type="button" disabled={loading()} onClick={() => void load(cursor())}>{t('audit.earlier')}</button></Show>
+    <Show when={cursor()}><button type="button" disabled={loading()} onClick={() => void load(cursor())}>{t(iMap.audit.earlier)}</button></Show>
   </>;
 }

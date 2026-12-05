@@ -145,7 +145,7 @@ Compose 使用 `"kind": "compose"`，配置保留 project、target、node，省�
 3. 构建并推送镜像后，向 `POST /api/v1/container-deployments` 提交 `{"project":"team","target":"production","image":"registry.example/team/app@sha256:<摘要>"}`。请求使用 `Authorization: Bearer <MOORI_TOKEN>`、`Content-Type: application/json` 和 `Idempotency-Key`。使用同一凭证和同一键重试同一目标，会返回原操作；如果改了镜像摘要，请使用新键。
 4. 使用同一凭证调用 `GET /api/v1/container-deployments/{id}` 查询状态，也可以在目标详情查看最近运行记录、镜像摘要和错误。`succeeded` 为成功，`failed` 为失败，`uncertain` 时先核对节点 Docker 的实际状态。无需开启 Webhook。
 
-构建独立容器镜像时，设置 OCI 标签 `org.opencontainers.image.version` 为发布版本（如 `0.1.1`），并在仓库中发布对应版本标签。节点按请求中的摘要取得镜像，以该镜像 ID 关联本地版本标签，并用完整的 `仓库:版本` 创建容器。切换前会复核候选容器实际使用的镜像 ID。已有同名本地标签指向不同镜像时，操作失败并保留原容器。没有可用版本标签的镜像继续按摘要创建。
+构建独立容器镜像时，设置 OCI 标签 `org.opencontainers.image.version` 为应用发布版本，并在仓库中发布对应版本标签。节点按请求中的摘要取得镜像，以该镜像 ID 关联本地版本标签，并用完整的 `仓库:版本` 创建容器。切换前会复核候选容器实际使用的镜像 ID。已有同名本地标签指向不同镜像时，操作失败并保留原容器。没有可用版本标签的镜像继续按摘要创建。
 
 例如，目标绑定 `registry.cn-hangzhou.aliyuncs.com` 时，流水线可以从 `maxtan/spic-go-server` 切换到该域名下的 `maxtan/spic-server`，也可以切换命名空间。Moori 校验新镜像的域名、端口和固定摘要。显式指定的凭证还须覆盖新镜像的路径。使用这个行为的远程节点需要同步更新 Agent。
 
@@ -213,7 +213,7 @@ moori issue-ci-token -id build-test-1 -project team -target test -ttl 24h
 
 需要挂载环境私有卷或已授权外部卷时，在创建 Webhook 表单中选好节点和容器，再从「卷授权环境」选择对应的部署环境。API 请求须同时携带 `project`、`target` 和该环境当前的 `instance_id`。管理员可以用 `GET /api/v1/ci/container-target?node=local&generation=1&container=web` 查询这一实例。Webhook 每次发布使用该环境在当前节点代次的有效卷授权。
 
-旧版签发的 Webhook 和创建时未选环境的 Webhook 均只按容器名发布，遇到需要环境卷授权的挂载会失败。部署环境删除后以同名重建会生成新的实例 ID。Webhook 列表会标明旧实例绑定已失效。需使用新实例时，撤销原 Webhook，选择新环境重新签发并更新流水线凭证。
+创建时未选环境的 Webhook 只按容器名发布，遇到需要环境卷授权的挂载会失败。部署环境删除后以同名重建会生成新的实例 ID。Webhook 列表会标明旧实例绑定已失效。需使用新实例时，撤销原 Webhook，选择新环境重新签发并更新流水线凭证。
 
 拉取私有镜像时，可在上述请求中添加 `registry_id` 指定共享凭证，也可省略以自动匹配。匹配要求注册表域名相同，仓库路径符合登记的前缀。Webhook 接受上述域名和端口下镜像的固定摘要。[共享 Registry 凭证](docker-management.md#registry)
 

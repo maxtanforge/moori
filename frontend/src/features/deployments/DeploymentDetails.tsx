@@ -1,3 +1,4 @@
+import { iMap } from '../../i18n/locales/generated/iMap';
 import { createFeedback } from '../../i18n/feedback';
 import { t } from '../../i18n/locales';
 import { Notice } from '../../ui/components/Notice';
@@ -71,15 +72,15 @@ export function DeploymentDetails(props: {
     try {
       if (which === 'logs') {
         const result = await request<Log>(path() + '/logs', { signal: lifetime.signal });
-        if (!lifetime.signal.aborted) setDiagnostic({ text: (result.text || '') + (result.truncated ? '\n' + t('deploy.truncated') : ''), title: t('deploy.logs') });
+        if (!lifetime.signal.aborted) setDiagnostic({ text: (result.text || '') + (result.truncated ? '\n' + t(iMap.deploy.truncated) : ''), title: t(iMap.deploy.logs) });
       } else {
         const target = item()?.snapshot?.target;
         if (!target) return;
         const state = await request<unknown>(projectAPI(props.project.id) + '/targets/' + encodeURIComponent(target) + '/health', { signal: lifetime.signal });
-        if (!lifetime.signal.aborted) setDiagnostic({ text: JSON.stringify(state, null, 2), title: t('deploy.targetState') });
+        if (!lifetime.signal.aborted) setDiagnostic({ text: JSON.stringify(state, null, 2), title: t(iMap.deploy.targetState) });
       }
     } catch (cause) {
-      if (cause instanceof APIError && cause.status === 404 && which === 'logs') setDiagnosticError(() => t('deploy.noLogs'));
+      if (cause instanceof APIError && cause.status === 404 && which === 'logs') setDiagnosticError(() => t(iMap.deploy.noLogs));
       else await report(cause, setDiagnosticError);
     } finally {
       if (!lifetime.signal.aborted) setDiagnosticBusy(false);
@@ -104,7 +105,7 @@ export function DeploymentDetails(props: {
     if (!operation || saving()) return;
     const note = String(new FormData(event.currentTarget).get('note') || '').trim();
     if (!note || new TextEncoder().encode(note).length > 2048) {
-      setActionError(() => t('deploy.reasonLimit'));
+      setActionError(() => t(iMap.deploy.reasonLimit));
       return;
     }
     setSaving(true);
@@ -122,7 +123,7 @@ export function DeploymentDetails(props: {
       if (lifetime.signal.aborted) return;
       if (operation === 'rollback') rollback = undefined;
       dialog?.close();
-      setNotice(operation === 'rollback' ? t('deploy.rollbackAccepted') : t('deploy.cancelAccepted'));
+      setNotice(operation === 'rollback' ? t(iMap.deploy.rollbackAccepted) : t(iMap.deploy.cancelAccepted));
       props.changed();
       if (result.id && result.id !== props.id) props.go(projectLink(props.project.id, result.id));
       else await refresh();
@@ -136,21 +137,21 @@ export function DeploymentDetails(props: {
   return <>
     <header class={styles.heading}>
       <div>
-        <a href={projectLink(props.project.id)} onClick={event => props.navigate(event, projectLink(props.project.id))}>{t('deploy.backHistory')}</a>
-        <h2>{t('deploy.details')}</h2><code>{props.id}</code>
+        <a href={projectLink(props.project.id)} onClick={event => props.navigate(event, projectLink(props.project.id))}>{t(iMap.deploy.backHistory)}</a>
+        <h2>{t(iMap.deploy.details)}</h2><code>{props.id}</code>
       </div>
-      <button type="button" disabled={reading()} onClick={() => void refresh()}>{t('pipeline.refresh')}</button>
+      <button type="button" disabled={reading()} onClick={() => void refresh()}>{t(iMap.pipeline.refresh)}</button>
     </header>
     <Show when={issue()}><Notice>{issue()}</Notice></Show>
     <Show when={notice()}><p role="status">{notice()}</p></Show>
-    <Show when={item()} fallback={<p role="status">{reading() ? t('deploy.loadingDetails') : ''}</p>}>{deployment =>
+    <Show when={item()} fallback={<p role="status">{reading() ? t(iMap.deploy.loadingDetails) : ''}</p>}>{deployment =>
       <section class="panel">
         <h2>{deploymentLabel(deployment().state)}</h2>
         <dl class={styles.facts}>
-          <div><dt>{t('deploy.version')}</dt><dd>{deployment().release || '—'}</dd></div>
-          <div><dt>{t('deploy.target')}</dt><dd>{deployment().snapshot?.target || '—'}</dd></div>
-          <div><dt>{t('deploy.digest')}</dt><dd><code>{deployment().digest || '—'}</code></dd></div>
-          <Show when={deployment().rollback_of}><div><dt>{t('deploy.rollbackOf')}</dt><dd>{deployment().rollback_of}</dd></div></Show>
+          <div><dt>{t(iMap.deploy.version)}</dt><dd>{deployment().release || '—'}</dd></div>
+          <div><dt>{t(iMap.deploy.target)}</dt><dd>{deployment().snapshot?.target || '—'}</dd></div>
+          <div><dt>{t(iMap.deploy.digest)}</dt><dd><code>{deployment().digest || '—'}</code></dd></div>
+          <Show when={deployment().rollback_of}><div><dt>{t(iMap.deploy.rollbackOf)}</dt><dd>{deployment().rollback_of}</dd></div></Show>
         </dl>
         <Show when={deployment().error}><p class="error">{deployment().error}</p></Show>
         <div class={styles.actions}>
@@ -159,45 +160,45 @@ export function DeploymentDetails(props: {
               event.preventDefault();
               void diagnostics('logs');
             } else props.navigate(event, root() + '/logs');
-          }}>{t('deploy.logs')}</a>
+          }}>{t(iMap.deploy.logs)}</a>
           <Show when={deployment().snapshot?.target}>
-            <button type="button" disabled={diagnosticBusy()} onClick={() => void diagnostics('health')}>{t('deploy.targetState')}</button>
+            <button type="button" disabled={diagnosticBusy()} onClick={() => void diagnostics('health')}>{t(iMap.deploy.targetState)}</button>
           </Show>
           <Show when={canOperate(props.project) && cancelable(deployment().state)}>
-            <button type="button" onClick={event => open('cancel', event.currentTarget)}>{t('deploy.cancel')}</button>
+            <button type="button" onClick={event => open('cancel', event.currentTarget)}>{t(iMap.deploy.cancel)}</button>
           </Show>
           <Show when={canOperate(props.project) && deployment().state === 'succeeded'}>
-            <button type="button" onClick={event => open('rollback', event.currentTarget)}>{t('deploy.rollback')}</button>
+            <button type="button" onClick={event => open('rollback', event.currentTarget)}>{t(iMap.deploy.rollback)}</button>
           </Show>
           <Show when={props.project.role === 'platform_admin' && deployment().snapshot}>
-            <a ref={element => element.setAttribute('link', '')} href={'/templates/new?' + new URLSearchParams({ project: props.project.id, deployment: props.id })}>{t('deploy.saveAsTemplate')}</a>
+            <a ref={element => element.setAttribute('link', '')} href={'/templates/new?' + new URLSearchParams({ project: props.project.id, deployment: props.id })}>{t(iMap.deploy.saveAsTemplate)}</a>
           </Show>
           <Show when={props.project.role === 'platform_admin' && deployment().state === 'succeeded' && deployment().snapshot?.compose?.services}>
-            <a href={composeEditor() + '/edit'} onClick={event => props.navigate(event, composeEditor() + '/edit')}>{t('deploy.editCompose')}</a>
-            <a href={composeEditor() + '/redeploy'} onClick={event => props.navigate(event, composeEditor() + '/redeploy')}>{t('deploy.redeploy')}</a>
+            <a href={composeEditor() + '/edit'} onClick={event => props.navigate(event, composeEditor() + '/edit')}>{t(iMap.deploy.editCompose)}</a>
+            <a href={composeEditor() + '/redeploy'} onClick={event => props.navigate(event, composeEditor() + '/redeploy')}>{t(iMap.deploy.redeploy)}</a>
           </Show>
         </div>
         <details class={styles.group}>
-          <summary>{t('deploy.snapshot')}</summary>
+          <summary>{t(iMap.deploy.snapshot)}</summary>
           <pre class={styles.code} tabindex="0">{JSON.stringify(deployment().snapshot, null, 2)}</pre>
         </details>
-        <Show when={diagnosticBusy()}><p role="status">{t('deploy.loadingDiagnostics')}</p></Show>
+        <Show when={diagnosticBusy()}><p role="status">{t(iMap.deploy.loadingDiagnostics)}</p></Show>
         <Show when={diagnosticError()}><Notice>{diagnosticError()}</Notice></Show>
         <Show when={diagnostic()}>{value => <div class={styles.group}>
-          <h2>{value().title}</h2><pre class={styles.code} tabindex="0">{value().text || t('deploy.noContent')}</pre>
+          <h2>{value().title}</h2><pre class={styles.code} tabindex="0">{value().text || t(iMap.deploy.noContent)}</pre>
         </div>}</Show>
       </section>
     }</Show>
-    <dialog ref={dialog} class={styles.dialog} aria-label={t('deploy.actions')} onCancel={event => { if (saving()) event.preventDefault(); }}
+    <dialog ref={dialog} class={styles.dialog} aria-label={t(iMap.deploy.actions)} onCancel={event => { if (saving()) event.preventDefault(); }}
       onClose={() => { setAction(undefined); opener?.focus(); }}>
       <Show when={action()} keyed>{current => <form method="post" onSubmit={submit}>
-        <h2>{current === 'cancel' ? t('deploy.cancel') : t('deploy.rollback')}</h2>
-        <p>{current === 'cancel' ? t('deploy.cancelEffect') : t('deploy.rollbackEffect')}</p>
-        <label>{t('deploy.reason')}<textarea class={styles.notes} name="note" required maxlength="2048" disabled={saving()} /></label>
+        <h2>{current === 'cancel' ? t(iMap.deploy.cancel) : t(iMap.deploy.rollback)}</h2>
+        <p>{current === 'cancel' ? t(iMap.deploy.cancelEffect) : t(iMap.deploy.rollbackEffect)}</p>
+        <label>{t(iMap.deploy.reason)}<textarea class={styles.notes} name="note" required maxlength="2048" disabled={saving()} /></label>
         <Show when={actionError()}><Notice>{actionError()}</Notice></Show>
         <div class={styles.actions}>
-          <button type="button" autofocus disabled={saving()} onClick={() => dialog?.close()}>{t('common.back')}</button>
-          <button type="submit" class="primary" disabled={saving()}>{current === 'cancel' ? t('deploy.confirmCancel') : t('deploy.confirmRollback')}</button>
+          <button type="button" autofocus disabled={saving()} onClick={() => dialog?.close()}>{t(iMap.common.back)}</button>
+          <button type="submit" class="primary" disabled={saving()}>{current === 'cancel' ? t(iMap.deploy.confirmCancel) : t(iMap.deploy.confirmRollback)}</button>
         </div>
       </form>}</Show>
     </dialog>

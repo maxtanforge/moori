@@ -1,10 +1,10 @@
+import { iMap, type MessageKey } from '../i18n/locales/generated/iMap';
 import { formatMessage, t } from '../i18n/locales';
-import type { MessageKey } from '../i18n/messages/zh-CN';
 
 const errors = {
-  unauthorized: 'error.unauthorized', access_denied: 'error.access_denied', csrf_denied: 'error.csrf_denied',
-  rate_limited: 'error.rate_limited', target_busy: 'error.target_busy', secret_unavailable: 'error.secret_unavailable',
-  not_found: 'error.not_found', recovery: 'error.recovery', unavailable: 'error.unavailable',
+  unauthorized: iMap.error.unauthorized, access_denied: iMap.error.access_denied, csrf_denied: iMap.error.csrf_denied,
+  rate_limited: iMap.error.rate_limited, target_busy: iMap.error.target_busy, secret_unavailable: iMap.error.secret_unavailable,
+  not_found: iMap.error.not_found, recovery: iMap.error.recovery, unavailable: iMap.error.unavailable,
 } as const satisfies Record<string, MessageKey>;
 
 export class APIError extends Error {
@@ -24,7 +24,7 @@ export async function request<T>(path: string, options: { method?: string; body?
   });
   if (!response.ok) {
     const raw = (await response.text()).trim();
-    let message = raw || formatMessage('error.http', { status: response.status });
+    let message = raw || formatMessage(iMap.error.http, { status: response.status });
     let data: unknown;
     if (response.headers.get('Content-Type')?.includes('application/json')) {
       try {
@@ -32,7 +32,7 @@ export async function request<T>(path: string, options: { method?: string; body?
         if (data && typeof data === 'object' && 'message' in data && typeof data.message === 'string') message = data.message;
       } catch { /* Keep the status and response. */ }
     } else if (response.headers.get('Content-Type')?.includes('text/html')) {
-      message = formatMessage('error.gateway', { status: response.status });
+      message = formatMessage(iMap.error.gateway, { status: response.status });
     }
     throw new APIError(response.status, message, data, path === '/api/v1/auth/login');
   }
@@ -42,9 +42,9 @@ export async function request<T>(path: string, options: { method?: string; body?
 export function describeError(error: unknown): string {
   if (error instanceof APIError && error.data && typeof error.data === 'object' && 'code' in error.data) {
     const code = error.data.code;
-    if (code === 'unauthorized' && error.login) return t('error.login');
-    if (code === 'invalid' && error.message === 'invalid request') return t('error.invalid');
+    if (code === 'unauthorized' && error.login) return t(iMap.error.login);
+    if (code === 'invalid' && error.message === 'invalid request') return t(iMap.error.invalid);
     if (typeof code === 'string' && Object.hasOwn(errors, code)) return t(errors[code as keyof typeof errors]);
   }
-  return error instanceof Error ? error.message : t('error.retry');
+  return error instanceof Error ? error.message : t(iMap.error.retry);
 }

@@ -1,6 +1,6 @@
+import { iMap, type MessageKey } from '../../i18n/locales/generated/iMap';
 import { createFeedback } from '../../i18n/feedback';
 import { TableRegion } from '../../ui/components/TableRegion';
-import type { MessageKey } from '../../i18n/messages/zh-CN';
 import { dateFormatter, t, formatMessage, translateCode } from '../../i18n/locales';
 import { Notice } from '../../ui/components/Notice';
 import { NodeDeploymentHistory } from '../deployments/NodeDeploymentHistory';
@@ -21,10 +21,10 @@ const ContainerTerminal = lazy(() => import('../container-access/ContainerTermin
 const MonitorWorkspace = lazy(() => import('../monitoring/MonitorWorkspace'));
 
 const labels: Record<Section, MessageKey> = {
-  overview: 'inventory.overview', containers: 'pipeline.container', compose: 'inventory.composeProject', images: 'inventory.image',
-  networks: 'compose.network', volumes: 'compose.volume', host: 'inventory.hostDocker', monitor: 'inventory.monitor', operations: 'inventory.history', upgrades: 'inventory.agentUpgrade',
+  overview: iMap.inventory.overview, containers: iMap.pipeline.container, compose: iMap.inventory.composeProject, images: iMap.inventory.image,
+  networks: iMap.compose.network, volumes: iMap.compose.volume, host: iMap.inventory.hostDocker, monitor: iMap.inventory.monitor, operations: iMap.inventory.history, upgrades: iMap.inventory.agentUpgrade,
 };
-const connections: Record<string, MessageKey> = { online: 'nodes.online', offline: 'nodes.offline', never_seen: 'nodes.neverSeen', disabled: 'nodes.disabled' };
+const connections: Record<string, MessageKey> = { online: iMap.nodes.online, offline: iMap.nodes.offline, never_seen: iMap.nodes.neverSeen, disabled: iMap.nodes.disabled };
 type Inventory = {
   available: boolean; message?: string; warning?: string; truncated?: boolean;
   section_times?: Record<string, string>; generated_at?: string;
@@ -153,7 +153,7 @@ export function NodeInventory(props: {
       link: item.full_id && /^[0-9a-f]{64}$/.test(item.full_id) ? root + '/containers/' + item.full_id : undefined,
       values: [containerState(item), containerHealth(item), item.image],
     }));
-    return { columns: [t('pipeline.container'), t('inventory.runtimeState'), t('inventory.health'), t('inventory.image')], rows: rows.filter(row => [row.key, row.label, ...row.values].some(value => value.toLowerCase().includes(text))) };
+    return { columns: [t(iMap.pipeline.container), t(iMap.inventory.runtimeState), t(iMap.inventory.health), t(iMap.inventory.image)], rows: rows.filter(row => [row.key, row.label, ...row.values].some(value => value.toLowerCase().includes(text))) };
   });
 
   async function refresh() {
@@ -171,7 +171,7 @@ export function NodeInventory(props: {
         const last = response.headers.get('X-Moori-Last-Contact');
         setSnapshot(previous => previous && { ...previous, last_contact: last || undefined });
       } else {
-        if (!response.ok) throw new APIError(response.status, formatMessage('inventory.httpRead', { status: response.status }));
+        if (!response.ok) throw new APIError(response.status, formatMessage(iMap.inventory.httpRead, { status: response.status }));
         const data = await response.json() as Snapshot;
         if (active.signal.aborted) return;
         etag = response.headers.get('ETag') || '';
@@ -207,22 +207,22 @@ export function NodeInventory(props: {
   return <>
     <header class={styles.heading}>
       <div>
-        <h1>{snapshot()?.display_name || (props.id === 'local' ? t('pipeline.localDocker') : props.id)}</h1>
-        <p class="muted">{props.id === 'local' ? t('inventory.localExecutor') : snapshot()?.version ? 'Agent ' + snapshot()?.version : t('nodes.noVersion')}
-          {' · '}{translateCode(connections, snapshot()?.contact || '', t('nodes.noContact'))}</p>
+        <h1>{snapshot()?.display_name || (props.id === 'local' ? t(iMap.pipeline.localDocker) : props.id)}</h1>
+        <p class="muted">{props.id === 'local' ? t(iMap.inventory.localExecutor) : snapshot()?.version ? 'Agent ' + snapshot()?.version : t(iMap.nodes.noVersion)}
+          {' · '}{translateCode(connections, snapshot()?.contact || '', t(iMap.nodes.noContact))}</p>
       </div>
       <div class={styles.actions}>
-        <button onClick={() => void refresh()} disabled={loading()}>{t('inventory.refreshSnapshot')}</button>
+        <button onClick={() => void refresh()} disabled={loading()}>{t(iMap.inventory.refreshSnapshot)}</button>
       </div>
     </header>
-    <nav class="tabs" aria-label={t('inventory.nodeResources')}>
+    <nav class="tabs" aria-label={t(iMap.inventory.nodeResources)}>
       <For each={sections.filter(section => section !== 'upgrades' || props.id !== 'local')}>{section => <a href={`${root}/${section}`} aria-current={props.section === section ? 'page' : undefined}
         onClick={event => { setQuery(''); props.navigate(event, `${root}/${section}`); }}>{t(labels[section])}</a>}</For>
     </nav>
     <Show when={problem()}><Notice>{problem()}</Notice></Show>
-    <Show when={snapshot()?.stale}><p class={styles.notice}>{t('inventory.stale')}</p></Show>
+    <Show when={snapshot()?.stale}><p class={styles.notice}>{t(iMap.inventory.stale)}</p></Show>
     <Show when={props.target} keyed>{target =>
-      <Show when={identity().generation} keyed fallback={<p class="panel" role="status">{snapshot()?.message || t('inventory.loadingNode')}</p>}>
+      <Show when={identity().generation} keyed fallback={<p class="panel" role="status">{snapshot()?.message || t(iMap.inventory.loadingNode)}</p>}>
         {generation => <Switch>
           <Match when={props.mode === 'logs'}>
             <ContainerLogs node={{ id: props.id, generation }} target={target}
@@ -231,21 +231,21 @@ export function NodeInventory(props: {
               back={root + '/containers/' + target} navigate={props.navigate} confirmSession={props.confirmSession} />
           </Match>
           <Match when={props.mode === 'term'}>
-            <Loading fallback={<p class="panel" role="status">{t('inventory.loadingTerminal')}</p>}>
+            <Loading fallback={<p class="panel" role="status">{t(iMap.inventory.loadingTerminal)}</p>}>
               <ContainerTerminal node={{ id: props.id, generation }} target={target}
                 name={selected()?.name || target.slice(0, 12)}
                 back={root + '/containers/' + target} navigate={props.navigate} />
             </Loading>
           </Match>
           <Match when={props.mode === 'monitor'}>
-            <Loading fallback={<p class="panel" role="status">{t('inventory.loadingContainerMonitor')}</p>}>
+            <Loading fallback={<p class="panel" role="status">{t(iMap.inventory.loadingContainerMonitor)}</p>}>
               <MonitorWorkspace node={{ id: props.id, generation }} container={target}
                 name={selected()?.name || target.slice(0, 12)} back={root + '/containers/' + target}
                 navigate={props.navigate} confirmSession={props.confirmSession} />
             </Loading>
           </Match>
           <Match when={props.mode === 'deployments'}>
-            <Show when={selected()?.name && !selected()?.compose_project && selected()?.name} fallback={<p role="status">{t('inventory.noStandalone')}</p>}>{name =>
+            <Show when={selected()?.name && !selected()?.compose_project && selected()?.name} fallback={<p role="status">{t(iMap.inventory.noStandalone)}</p>}>{name =>
               <NodeDeploymentHistory title={name()} root={root} back={root + '/containers/' + target}
                 endpoint={'/api/v1/nodes/' + encodeURIComponent(props.id) + '/container-deployment-runs/' + encodeURIComponent(name()) +
                   '?' + new URLSearchParams({ generation: String(generation), container_id: target })}
@@ -261,7 +261,7 @@ export function NodeInventory(props: {
       </Show>
     }</Show>
     <Show when={containerEditor() && identity().generation} keyed
-      fallback={containerEditor() && <p role="status">{snapshot()?.message || t('inventory.loadingNode')}</p>}>
+      fallback={containerEditor() && <p role="status">{snapshot()?.message || t(iMap.inventory.loadingNode)}</p>}>
       {generation => <Show when={props.mode + ':' + (props.target || '')} keyed>{view =>
         <ContainerEditor node={{ id: props.id, generation }} root={root} target={props.target}
           recreate={view.startsWith('redeploy:')} management={management()} supports={supports}
@@ -295,13 +295,13 @@ export function NodeInventory(props: {
       </Show>
     }</Show>
     <Show when={props.section === 'monitor' && identity().generation} keyed>{generation =>
-      <Loading fallback={<p class="panel" role="status">{t('inventory.loadingNodeMonitor')}</p>}>
-        <MonitorWorkspace node={{ id: props.id, generation }} name={snapshot()?.display_name || (props.id === 'local' ? t('pipeline.localDocker') : props.id)}
+      <Loading fallback={<p class="panel" role="status">{t(iMap.inventory.loadingNodeMonitor)}</p>}>
+        <MonitorWorkspace node={{ id: props.id, generation }} name={snapshot()?.display_name || (props.id === 'local' ? t(iMap.pipeline.localDocker) : props.id)}
           back={root + '/overview'} navigate={props.navigate} confirmSession={props.confirmSession} />
       </Loading>
     }</Show>
     <Show when={props.section === 'upgrades' && !props.upgradeGeneration && !identity().generation}>
-      <p class="panel" role="status">{snapshot()?.message || t('inventory.loadingIdentity')}</p>
+      <p class="panel" role="status">{snapshot()?.message || t(iMap.inventory.loadingIdentity)}</p>
     </Show>
     <Show when={props.section === 'upgrades' && props.id !== 'local' && (props.upgradeGeneration || identity().generation)} keyed>{generation =>
       <AgentUpgrade node={{ id: props.id, generation }} root={root} task={props.upgradeTask} capabilities={snapshot()?.capabilities}
@@ -310,38 +310,38 @@ export function NodeInventory(props: {
     <Show when={props.section === 'operations'}>
       <OperationHistory id={props.id} operation={props.operation} root={root} navigate={props.navigate} confirmSession={props.confirmSession} />
     </Show>
-    <Show when={inventoryView() && snapshot()?.overview} fallback={inventoryView() && <p class="panel" role="status">{loading() ? t('inventory.loadingResources') : snapshot()?.message || t('inventory.waitingResources')}</p>}>
+    <Show when={inventoryView() && snapshot()?.overview} fallback={inventoryView() && <p class="panel" role="status">{loading() ? t(iMap.inventory.loadingResources) : snapshot()?.message || t(iMap.inventory.waitingResources)}</p>}>
       {overview => <section class="panel" aria-label={t(labels[props.section])}>
         <Show when={overview().warning}><p class={styles.notice}>{overview().warning}</p></Show>
-        <Show when={overview().truncated}><p class={styles.notice}>{t('inventory.inventoryTruncated')}</p></Show>
+        <Show when={overview().truncated}><p class={styles.notice}>{t(iMap.inventory.inventoryTruncated)}</p></Show>
         <Show when={!overview().available && overview().message}><p class={styles.notice}>{overview().message}</p></Show>
         <Show when={props.section === 'overview'}>
           <dl class={styles.facts}>
-            <div><dt>{t('pipeline.container')}</dt><dd>{formatMessage('inventory.containerCount', { total: overview().container_count, running: overview().running_count })}</dd></div>
-            <div><dt>{t('inventory.image')}</dt><dd>{overview().image_count}</dd></div>
-            <div><dt>{t('compose.network')}</dt><dd>{overview().network_count}</dd></div>
-            <div><dt>{t('compose.volume')}</dt><dd>{overview().volume_count}</dd></div>
-            <Show when={snapshot()?.updated_at}>{time => <div><dt>{t('inventory.snapshotTime')}</dt><dd>{formatDate.format(new Date(time()))}</dd></div>}</Show>
+            <div><dt>{t(iMap.pipeline.container)}</dt><dd>{formatMessage(iMap.inventory.containerCount, { total: overview().container_count, running: overview().running_count })}</dd></div>
+            <div><dt>{t(iMap.inventory.image)}</dt><dd>{overview().image_count}</dd></div>
+            <div><dt>{t(iMap.compose.network)}</dt><dd>{overview().network_count}</dd></div>
+            <div><dt>{t(iMap.compose.volume)}</dt><dd>{overview().volume_count}</dd></div>
+            <Show when={snapshot()?.updated_at}>{time => <div><dt>{t(iMap.inventory.snapshotTime)}</dt><dd>{formatDate.format(new Date(time()))}</dd></div>}</Show>
           </dl>
         </Show>
         <Show when={props.section === 'host'}>
           <dl class={styles.facts}>
-            <div><dt>{t('inventory.hostname')}</dt><dd>{overview().host?.hostname || '—'}</dd></div>
-            <div><dt>{t('audit.system')}</dt><dd>{[overview().host?.os, overview().host?.architecture].filter(Boolean).join(' · ') || '—'}</dd></div>
-            <div><dt>{t('inventory.processors')}</dt><dd>{overview().host?.cpu_count || '—'}</dd></div>
-            <div><dt>{t('monitor.memory')}</dt><dd>{formatBytes(overview().host?.memory_total_bytes)}</dd></div>
-            <div><dt>{t('inventory.dockerVersion')}</dt><dd>{overview().engine?.version || '—'}</dd></div>
-            <div><dt>{t('inventory.dockerRoot')}</dt><dd>{overview().engine?.root_dir || '—'}</dd></div>
+            <div><dt>{t(iMap.inventory.hostname)}</dt><dd>{overview().host?.hostname || '—'}</dd></div>
+            <div><dt>{t(iMap.audit.system)}</dt><dd>{[overview().host?.os, overview().host?.architecture].filter(Boolean).join(' · ') || '—'}</dd></div>
+            <div><dt>{t(iMap.inventory.processors)}</dt><dd>{overview().host?.cpu_count || '—'}</dd></div>
+            <div><dt>{t(iMap.monitor.memory)}</dt><dd>{formatBytes(overview().host?.memory_total_bytes)}</dd></div>
+            <div><dt>{t(iMap.inventory.dockerVersion)}</dt><dd>{overview().engine?.version || '—'}</dd></div>
+            <div><dt>{t(iMap.inventory.dockerRoot)}</dt><dd>{overview().engine?.root_dir || '—'}</dd></div>
           </dl>
         </Show>
         <Show when={listing().columns.length > 0}>
           <Show when={management() && supports('container.create')}>
-            <a href={root + '/containers/new'} onClick={event => props.navigate(event, root + '/containers/new')}>{t('inventory.createContainer')}</a>
+            <a href={root + '/containers/new'} onClick={event => props.navigate(event, root + '/containers/new')}>{t(iMap.inventory.createContainer)}</a>
           </Show>
-          <label class={styles.search}>{t('inventory.search')}<input type="search" value={query()} onInput={event => setQuery(event.currentTarget.value)} /></label>
+          <label class={styles.search}>{t(iMap.inventory.search)}<input type="search" value={query()} onInput={event => setQuery(event.currentTarget.value)} /></label>
           <TableRegion class={styles.table} label={t(labels[props.section])}>
             <table><thead><tr><For each={listing().columns}>{column => <th>{column}</th>}</For></tr></thead>
-              <tbody><For each={listing().rows} fallback={<tr><td colspan={listing().columns.length}>{formatMessage('inventory.noMatch', { resource: t(labels[props.section]) })}</td></tr>}>
+              <tbody><For each={listing().rows} fallback={<tr><td colspan={listing().columns.length}>{formatMessage(iMap.inventory.noMatch, { resource: t(labels[props.section]) })}</td></tr>}>
                 {row => <tr><td><Show when={row.link} fallback={row.label}>{link => <a href={link()} onClick={event => props.navigate(event, link())}>{row.label}</a>}</Show></td>
                   <For each={row.values}>{value => <td>{value}</td>}</For>
                 </tr>}

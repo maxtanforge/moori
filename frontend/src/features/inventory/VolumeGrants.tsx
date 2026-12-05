@@ -1,3 +1,4 @@
+import { iMap } from '../../i18n/locales/generated/iMap';
 import { createFeedback } from '../../i18n/feedback';
 import { formatMessage, t } from '../../i18n/locales';
 import { Notice } from '../../ui/components/Notice';
@@ -64,7 +65,7 @@ export function VolumeGrants(props: { node: NodeIdentity; volume: string; confir
 
   async function update(target: Target, remove: boolean, access: Mode = 'ro') {
     if (saving() || loading()) return;
-    if (remove && !window.confirm(formatMessage('inventory.revokeVolume', { target: label(target) }))) return;
+    if (remove && !window.confirm(formatMessage(iMap.inventory.revokeVolume, { target: label(target) }))) return;
     setSaving(true);
     setIssue('');
     setNotice('');
@@ -81,7 +82,7 @@ export function VolumeGrants(props: { node: NodeIdentity; volume: string; confir
         return remove ? remaining : [...remaining, { ...identity, mode: access }];
       });
       edit('');
-      setNotice(remove ? t('inventory.grantRevoked') : t('inventory.grantSaved'));
+      setNotice(remove ? t(iMap.inventory.grantRevoked) : t(iMap.inventory.grantSaved));
     } catch (cause) {
       await showError(cause);
     } finally {
@@ -98,27 +99,27 @@ export function VolumeGrants(props: { node: NodeIdentity; volume: string; confir
   };
 
   return <details class={styles.grants} onToggle={event => { if (event.currentTarget.open && !ready()) void load(); }}>
-    <summary>{t('inventory.environmentGrants')}</summary>
-    <Show when={ready()} fallback={<p role="status">{loading() ? t('inventory.loadingGrants') : ''}</p>}>
-      <ul class={styles.tags}><For each={grants()} fallback={<li>{t('inventory.noGrants')}</li>}>{grant => <li>
-        <span>{label(grant)} · {grant.mode === 'rw' ? t('inventory.readWrite') : t('inventory.readOnly')}</span>
-        <button type="button" disabled={loading() || saving()} onClick={() => { edit(grant.instance_id); modeControl?.focus(); }}>{t('inventory.edit')}</button>
-        <button type="button" disabled={loading() || saving()} onClick={() => void update(grant, true)}>{t('pipeline.revoke')}</button>
+    <summary>{t(iMap.inventory.environmentGrants)}</summary>
+    <Show when={ready()} fallback={<p role="status">{loading() ? t(iMap.inventory.loadingGrants) : ''}</p>}>
+      <ul class={styles.tags}><For each={grants()} fallback={<li>{t(iMap.inventory.noGrants)}</li>}>{grant => <li>
+        <span>{label(grant)} · {grant.mode === 'rw' ? t(iMap.inventory.readWrite) : t(iMap.inventory.readOnly)}</span>
+        <button type="button" disabled={loading() || saving()} onClick={() => { edit(grant.instance_id); modeControl?.focus(); }}>{t(iMap.inventory.edit)}</button>
+        <button type="button" disabled={loading() || saving()} onClick={() => void update(grant, true)}>{t(iMap.pipeline.revoke)}</button>
       </li>}</For></ul>
-      <Show when={environments().length} fallback={<p>{t('inventory.noEnvironments')}</p>}>
+      <Show when={environments().length} fallback={<p>{t(iMap.inventory.noEnvironments)}</p>}>
         <form class={styles.toolbar} method="post" onSubmit={submit}>
-          <label>{t('nav.targets')}<select name="environment" value={selected()} required disabled={saving()} onChange={event => edit(event.currentTarget.value)}>
-            <option value="">{t('inventory.chooseEnvironment')}</option>
+          <label>{t(iMap.nav.targets)}<select name="environment" value={selected()} required disabled={saving()} onChange={event => edit(event.currentTarget.value)}>
+            <option value="">{t(iMap.inventory.chooseEnvironment)}</option>
             <For each={environments()}>{item => <option value={item.instance_id}>{label(item)}</option>}</For>
           </select></label>
-          <label>{t('inventory.permissions')}<select ref={modeControl} name="mode" value={mode()} disabled={saving()} onChange={event => setMode(event.currentTarget.value as Mode)}>
-            <option value="ro">{t('inventory.readOnly')}</option><option value="rw">{t('inventory.readWrite')}</option>
+          <label>{t(iMap.inventory.permissions)}<select ref={modeControl} name="mode" value={mode()} disabled={saving()} onChange={event => setMode(event.currentTarget.value as Mode)}>
+            <option value="ro">{t(iMap.inventory.readOnly)}</option><option value="rw">{t(iMap.inventory.readWrite)}</option>
           </select></label>
-          <button class="primary" type="submit" disabled={loading() || saving() || !selected()}>{t('inventory.saveAccess')}</button>
+          <button class="primary" type="submit" disabled={loading() || saving() || !selected()}>{t(iMap.inventory.saveAccess)}</button>
         </form>
       </Show>
     </Show>
-    <button type="button" disabled={loading() || saving()} onClick={() => void load()}>{t('inventory.refreshGrants')}</button>
+    <button type="button" disabled={loading() || saving()} onClick={() => void load()}>{t(iMap.inventory.refreshGrants)}</button>
     <Show when={notice()}><p role="status">{notice()}</p></Show>
     <Show when={issue()}><Notice>{issue()}</Notice></Show>
   </details>;

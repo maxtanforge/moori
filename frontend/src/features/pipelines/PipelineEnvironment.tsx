@@ -1,3 +1,4 @@
+import { iMap } from '../../i18n/locales/generated/iMap';
 import { createFeedback } from '../../i18n/feedback';
 import { dateFormatter, formatMessage, t } from '../../i18n/locales';
 import { Notice } from '../../ui/components/Notice';
@@ -58,24 +59,24 @@ function RunHistory(props: { endpoint: string; title: string; confirmSession: ()
 
   onSettled(() => void load());
   return <div class={styles.history}>
-    <div class={styles.heading}><h2>{props.title}</h2><button type="button" disabled={loading()} onClick={() => void load()}>{t('pipeline.refreshHistory')}</button></div>
+    <div class={styles.heading}><h2>{props.title}</h2><button type="button" disabled={loading()} onClick={() => void load()}>{t(iMap.pipeline.refreshHistory)}</button></div>
     <Show when={issue()}><Notice>{issue()}</Notice></Show>
-    <For each={runs()} fallback={<p role="status">{loading() ? t('pipeline.loadingHistory') : t('pipeline.emptyHistory')}</p>}>{item =>
+    <For each={runs()} fallback={<p role="status">{loading() ? t(iMap.pipeline.loadingHistory) : t(iMap.pipeline.emptyHistory)}</p>}>{item =>
       <details class={styles.run}>
         <summary>{item.release || item.image || item.id} · {operationLabel(item.state)} · {date.format(new Date(item.created_at))}</summary>
         <dl class={styles.facts}>
-          <div><dt>{t('pipeline.jobId')}</dt><dd><code>{item.id}</code></dd></div>
-          <div><dt>{t('pipeline.source')}</dt><dd>{item.source}</dd></div>
-          <Show when={item.credential_id}><div><dt>{t('pipeline.token')}</dt><dd>{item.credential_id}</dd></div></Show>
-          <Show when={item.digest}><div><dt>{t('pipeline.digest')}</dt><dd><code>{item.digest}</code></dd></div></Show>
-          <Show when={item.commit}><div><dt>{t('pipeline.commit')}</dt><dd><code>{item.commit}</code></dd></div></Show>
+          <div><dt>{t(iMap.pipeline.jobId)}</dt><dd><code>{item.id}</code></dd></div>
+          <div><dt>{t(iMap.pipeline.source)}</dt><dd>{item.source}</dd></div>
+          <Show when={item.credential_id}><div><dt>{t(iMap.pipeline.token)}</dt><dd>{item.credential_id}</dd></div></Show>
+          <Show when={item.digest}><div><dt>{t(iMap.pipeline.digest)}</dt><dd><code>{item.digest}</code></dd></div></Show>
+          <Show when={item.commit}><div><dt>{t(iMap.pipeline.commit)}</dt><dd><code>{item.commit}</code></dd></div></Show>
           <For each={Object.entries(item.images || {})}>{([service, image]) => <div><dt>{service}</dt><dd><code>{image}</code></dd></div>}</For>
         </dl>
         <Show when={item.error}><p class="error">{item.error}</p></Show>
-        <Show when={safeURL(item.run_url)}>{url => <a href={url()} target="_blank" rel="noopener noreferrer">{t('pipeline.openRun')}</a>}</Show>
+        <Show when={safeURL(item.run_url)}>{url => <a href={url()} target="_blank" rel="noopener noreferrer">{t(iMap.pipeline.openRun)}</a>}</Show>
       </details>
     }</For>
-    <Show when={next()}><button type="button" disabled={loading()} onClick={() => void load(next())}>{t('pipeline.moreHistory')}</button></Show>
+    <Show when={next()}><button type="button" disabled={loading()} onClick={() => void load(next())}>{t(iMap.pipeline.moreHistory)}</button></Show>
   </div>;
 }
 
@@ -146,7 +147,7 @@ export function PipelineEnvironment(props: {
       await saveGrant(id, props.target, permission());
       if (lifetime.signal.aborted) return;
       setShowGrant(false);
-      setNotice(() => t('pipeline.savedGrant'));
+      setNotice(() => t(iMap.pipeline.savedGrant));
       await props.refreshed();
     } catch (cause) {
       await failure(cause, setIssue);
@@ -165,7 +166,7 @@ export function PipelineEnvironment(props: {
       if (lifetime.signal.aborted) return;
       const item = snapshot.overview?.containers?.find(container => container.name === target.container && !container.compose_project);
       if (snapshot.stale || snapshot.generation !== target.generation || !snapshot.overview?.available || !item?.full_id || !/^[a-f0-9]{64}$/.test(item.full_id)) {
-        setIssue(() => t('pipeline.missingContainer'));
+        setIssue(() => t(iMap.pipeline.missingContainer));
         return;
       }
       props.go('/nodes/' + encodeURIComponent(target.node) + '/containers/' + item.full_id + '/logs');
@@ -176,52 +177,52 @@ export function PipelineEnvironment(props: {
 
   return <>
     <header class={styles.heading}>
-      <div><a href={pipelinePath} onClick={event => props.navigate(event, pipelinePath)}>{t('pipeline.back')}</a>
+      <div><a href={pipelinePath} onClick={event => props.navigate(event, pipelinePath)}>{t(iMap.pipeline.back)}</a>
         <h1>{props.target.project} / {props.target.target}</h1></div>
       <div class={styles.actions}>
-        <Show when={!props.target.declaration_source}><a href={editPath()} onClick={event => props.navigate(event, editPath())}>{t('pipeline.editEnv')}</a></Show>
+        <Show when={!props.target.declaration_source}><a href={editPath()} onClick={event => props.navigate(event, editPath())}>{t(iMap.pipeline.editEnv)}</a></Show>
         <button type="button" onClick={event => {
           opener = event.currentTarget; setImpact(undefined); setDeleteError(''); dialog?.showModal();
-        }}>{t('pipeline.removeEnv')}</button>
+        }}>{t(iMap.pipeline.removeEnv)}</button>
       </div>
     </header>
     <section class="panel">
-      <h2>{t('pipeline.binding')}</h2>
+      <h2>{t(iMap.pipeline.binding)}</h2>
       <dl class={styles.facts}>
-        <div><dt>{t('pipeline.deploymentKind')}</dt><dd>{standalone() ? t('pipeline.standalone') : 'Compose'}</dd></div>
-        <div><dt>{t('pipeline.executor')}</dt><dd>{props.target.node || t('pipeline.unbound')} · {formatMessage('pipeline.nodeGeneration', { generation: props.target.generation ?? '—' })}</dd></div>
-        <Show when={props.target.assignment_mismatch}><div><dt>{t('pipeline.actualAssignment')}</dt><dd>{props.target.assigned_node || t('pipeline.unassigned')} · {formatMessage('pipeline.nodeGeneration', { generation: props.target.assigned_generation ?? '—' })}</dd></div></Show>
-        <Show when={props.target.declaration_source}><div><dt>{t('pipeline.declareSource')}</dt><dd>{props.target.declaration_source}</dd></div></Show>
-        <Show when={props.target.revision}><div><dt>{t('pipeline.revision')}</dt><dd>{props.target.revision}</dd></div></Show>
+        <div><dt>{t(iMap.pipeline.deploymentKind)}</dt><dd>{standalone() ? t(iMap.pipeline.standalone) : 'Compose'}</dd></div>
+        <div><dt>{t(iMap.pipeline.executor)}</dt><dd>{props.target.node || t(iMap.pipeline.unbound)} · {formatMessage(iMap.pipeline.nodeGeneration, { generation: props.target.generation ?? '—' })}</dd></div>
+        <Show when={props.target.assignment_mismatch}><div><dt>{t(iMap.pipeline.actualAssignment)}</dt><dd>{props.target.assigned_node || t(iMap.pipeline.unassigned)} · {formatMessage(iMap.pipeline.nodeGeneration, { generation: props.target.assigned_generation ?? '—' })}</dd></div></Show>
+        <Show when={props.target.declaration_source}><div><dt>{t(iMap.pipeline.declareSource)}</dt><dd>{props.target.declaration_source}</dd></div></Show>
+        <Show when={props.target.revision}><div><dt>{t(iMap.pipeline.revision)}</dt><dd>{props.target.revision}</dd></div></Show>
         <Show when={standalone()}>
-          <div><dt>{t('pipeline.container')}</dt><dd>{props.target.container}</dd></div>
-          <div><dt>{t('pipeline.registryHost')}</dt><dd>{props.target.repository}</dd></div>
-          <div><dt>{t('pipeline.registryCredential')}</dt><dd>{props.target.registry_id || t('pipeline.automatic')}</dd></div>
+          <div><dt>{t(iMap.pipeline.container)}</dt><dd>{props.target.container}</dd></div>
+          <div><dt>{t(iMap.pipeline.registryHost)}</dt><dd>{props.target.repository}</dd></div>
+          <div><dt>{t(iMap.pipeline.registryCredential)}</dt><dd>{props.target.registry_id || t(iMap.pipeline.automatic)}</dd></div>
         </Show>
       </dl>
     </section>
     <section class="panel">
       <div class={styles.heading}>
-        <h2>{t('pipeline.pipelineTokens')}</h2>
+        <h2>{t(iMap.pipeline.pipelineTokens)}</h2>
         <div class={styles.actions}>
-          <a href={pipelinePath + '/tokens'} onClick={event => props.navigate(event, pipelinePath + '/tokens')}>{t('pipeline.manageTokens')}</a>
+          <a href={pipelinePath + '/tokens'} onClick={event => props.navigate(event, pipelinePath + '/tokens')}>{t(iMap.pipeline.manageTokens)}</a>
           <button type="button" disabled={!activeTokens().length}
-            onClick={() => { setShowGrant(!showGrant()); selectToken(''); }}>{t('pipeline.grantExisting')}</button>
+            onClick={() => { setShowGrant(!showGrant()); selectToken(''); }}>{t(iMap.pipeline.grantExisting)}</button>
         </div>
       </div>
       <ul><For each={activeTokens().filter(item => item.grants?.some(grant => grant.instance_id === props.target.instance_id))}
-        fallback={<li>{t('pipeline.noEnvironmentToken')}</li>}>{item =>
-        <li><code>{item.id}</code> · {item.grants?.find(grant => grant.instance_id === props.target.instance_id)?.allow_publish ? t('pipeline.publish') : t('pipeline.deploy')}</li>
+        fallback={<li>{t(iMap.pipeline.noEnvironmentToken)}</li>}>{item =>
+        <li><code>{item.id}</code> · {item.grants?.find(grant => grant.instance_id === props.target.instance_id)?.allow_publish ? t(iMap.pipeline.publish) : t(iMap.pipeline.deploy)}</li>
       }</For></ul>
       <Show when={showGrant()}>
         <form class={styles.form} method="post" onSubmit={authorize}>
-          <label>{t('pipeline.token')}<select name="token" required value={token()} onChange={event => selectToken(event.currentTarget.value)}>
-            <option value="">{t('pipeline.chooseToken')}</option><For each={activeTokens()}>{item => <option value={item.id}>{item.id}</option>}</For>
+          <label>{t(iMap.pipeline.token)}<select name="token" required value={token()} onChange={event => selectToken(event.currentTarget.value)}>
+            <option value="">{t(iMap.pipeline.chooseToken)}</option><For each={activeTokens()}>{item => <option value={item.id}>{item.id}</option>}</For>
           </select></label>
-          <label>{t('pipeline.permission')}<select name="permission" value={permission()} onChange={event => setPermission(event.currentTarget.value)}>
-            <option value="deploy">{t('pipeline.deploy')}</option><Show when={!standalone()}><option value="publish">{t('pipeline.publish')}</option></Show><option value="none">{t('pipeline.withdrawAccess')}</option>
+          <label>{t(iMap.pipeline.permission)}<select name="permission" value={permission()} onChange={event => setPermission(event.currentTarget.value)}>
+            <option value="deploy">{t(iMap.pipeline.deploy)}</option><Show when={!standalone()}><option value="publish">{t(iMap.pipeline.publish)}</option></Show><option value="none">{t(iMap.pipeline.withdrawAccess)}</option>
           </select></label>
-          <button type="submit" class="primary" disabled={authorizing()}>{t('pipeline.saveGrant')}</button>
+          <button type="submit" class="primary" disabled={authorizing()}>{t(iMap.pipeline.saveGrant)}</button>
         </form>
       </Show>
       <Show when={notice()}><p role="status">{notice()}</p></Show>
@@ -231,27 +232,27 @@ export function PipelineEnvironment(props: {
     </section>
     <section class="panel">
       <Show when={standalone()}><div class={styles.actions}>
-        <button type="button" onClick={() => void viewLogs()}>{t('pipeline.containerLogs')}</button>
-        <button type="button" onClick={() => setContainerRuns(!containerRuns())}>{t('pipeline.containerRuns')}</button>
+        <button type="button" onClick={() => void viewLogs()}>{t(iMap.pipeline.containerLogs)}</button>
+        <button type="button" onClick={() => setContainerRuns(!containerRuns())}>{t(iMap.pipeline.containerRuns)}</button>
       </div></Show>
       <Show when={issue()}><Notice>{issue()}</Notice></Show>
-      <RunHistory endpoint={path() + '/runs'} title={t('pipeline.releaseHistory')} confirmSession={props.confirmSession} />
+      <RunHistory endpoint={path() + '/runs'} title={t(iMap.pipeline.releaseHistory)} confirmSession={props.confirmSession} />
       <Show when={containerRuns() && props.target.container}>
         <RunHistory endpoint={'/api/v1/nodes/' + encodeURIComponent(props.target.node) + '/container-deployment-runs/' +
           encodeURIComponent(props.target.container!) + '?generation=' + props.target.generation}
-          title={t('pipeline.containerHistory')} confirmSession={props.confirmSession} />
+          title={t(iMap.pipeline.containerHistory)} confirmSession={props.confirmSession} />
       </Show>
     </section>
     <dialog ref={dialog} class={styles.dialog} aria-labelledby="delete-environment"
       onCancel={event => { if (removing()) event.preventDefault(); }}
       onClose={() => opener?.focus()}>
-      <h2 id="delete-environment">{t('pipeline.removeEnv')} · {props.target.project} / {props.target.target}</h2>
-      <p>{t('pipeline.removeConsequences')}</p>
+      <h2 id="delete-environment">{t(iMap.pipeline.removeEnv)} · {props.target.project} / {props.target.target}</h2>
+      <p>{t(iMap.pipeline.removeConsequences)}</p>
       <Show when={deleteError()}><Notice>{deleteError()}</Notice></Show>
-      <Show when={impact()} fallback={<button type="button" class={styles.danger} disabled={removing()} onClick={() => void remove()}>{t('pipeline.confirmRemove')}</button>}>
-        {current => <BindingReview impact={current()} busy={removing()} label={t('pipeline.resolveAndRemove')} confirm={decision => void remove(decision)} />}
+      <Show when={impact()} fallback={<button type="button" class={styles.danger} disabled={removing()} onClick={() => void remove()}>{t(iMap.pipeline.confirmRemove)}</button>}>
+        {current => <BindingReview impact={current()} busy={removing()} label={t(iMap.pipeline.resolveAndRemove)} confirm={decision => void remove(decision)} />}
       </Show>
-      <button type="button" autofocus disabled={removing()} onClick={() => dialog?.close()}>{t('pipeline.cancel')}</button>
+      <button type="button" autofocus disabled={removing()} onClick={() => dialog?.close()}>{t(iMap.pipeline.cancel)}</button>
     </dialog>
   </>;
 }

@@ -1,5 +1,5 @@
+import { iMap, type MessageKey } from '../../i18n/locales/generated/iMap';
 import { createFeedback } from '../../i18n/feedback';
-import type { MessageKey } from '../../i18n/messages/zh-CN';
 import { formatMessage, t } from '../../i18n/locales';
 import { Notice } from '../../ui/components/Notice';
 import type { JSX } from '@solidjs/web';
@@ -15,7 +15,7 @@ import styles from './ResourceWorkspace.module.css';
 type Action = 'tag' | 'untag' | 'push' | 'import' | 'export';
 type Draft = { action: Action; tag?: string };
 const actionTitles: Record<Action, MessageKey> = {
-  tag: 'inventory.tagImage', untag: 'inventory.untagImage', push: 'inventory.pushImage', import: 'inventory.importDocker', export: 'inventory.exportImage',
+  tag: iMap.inventory.tagImage, untag: iMap.inventory.untagImage, push: iMap.inventory.pushImage, import: iMap.inventory.importDocker, export: iMap.inventory.exportImage,
 };
 const archiveLimit = 8 * 1024 ** 3;
 const tagReference = /^[^\s@]+:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
@@ -36,10 +36,10 @@ function uploadArchive(path: string, archive: File, signal: AbortSignal, progres
     upload.upload.addEventListener('progress', event => progress(event.loaded));
     upload.addEventListener('load', () => {
       if (upload.status === 204) resolve();
-      else reject(new APIError(upload.status, upload.responseText.trim() || formatMessage('inventory.uploadError', { status: upload.status })));
+      else reject(new APIError(upload.status, upload.responseText.trim() || formatMessage(iMap.inventory.uploadError, { status: upload.status })));
     });
-    upload.addEventListener('abort', () => reject(new Error(t('inventory.uploadCanceled'))));
-    upload.addEventListener('error', () => reject(new Error(t('inventory.uploadInterrupted'))));
+    upload.addEventListener('abort', () => reject(new Error(t(iMap.inventory.uploadCanceled))));
+    upload.addEventListener('error', () => reject(new Error(t(iMap.inventory.uploadInterrupted))));
     upload.send(archive);
   });
 }
@@ -108,13 +108,13 @@ export function ImageTools(props: {
       const name = String(new FormData(event.currentTarget).get('targetTag') || '').trim();
       const tagSeparator = name.lastIndexOf(':');
       if (tagSeparator <= name.lastIndexOf('/') || !tagReference.test(name)) {
-        setError(() => t('inventory.tagHint'));
+        setError(() => t(iMap.inventory.tagHint));
         return;
       }
       void job.execute({ action: 'image.tag-preview', image_id: selectedID, image: name }, result => {
-        if (!result?.image) setError(() => t('inventory.noTagResult'));
-        else if (result.current_image_id === selectedID) setError(() => t('inventory.sameImage'));
-        else if (result.current_image_id) setError(() => t('inventory.otherImage'));
+        if (!result?.image) setError(() => t(iMap.inventory.noTagResult));
+        else if (result.current_image_id === selectedID) setError(() => t(iMap.inventory.sameImage));
+        else if (result.current_image_id) setError(() => t(iMap.inventory.otherImage));
         else setVerified(result.image);
       });
       return;
@@ -122,12 +122,12 @@ export function ImageTools(props: {
 
     const archive = value.action === 'import' ? new FormData(event.currentTarget).get('archive') : undefined;
     if (value.action === 'import' && (!(archive instanceof File) || !archive.size || archive.size > archiveLimit)) {
-      setError(() => t('inventory.archiveLimit'));
+      setError(() => t(iMap.inventory.archiveLimit));
       return;
     }
     if (value.action === 'push' && !scopes().some(item => item.id === registry())) return;
     if (value.action === 'untag' && (!value.tag || !tags().includes(value.tag) || tags().length < 2)) {
-      setError(() => t('inventory.lastTag'));
+      setError(() => t(iMap.inventory.lastTag));
       return;
     }
     const command: NodeCommand = { action: 'image.' + value.action };
@@ -154,7 +154,7 @@ export function ImageTools(props: {
       try {
         await uploadArchive(transferPath(node, operation), archive, AbortSignal.any([signal, controller.signal]),
           sent => setTransfer({ controller, sent, total }));
-        setNotice(() => t('inventory.uploaded'));
+        setNotice(() => t(iMap.inventory.uploaded));
       } catch (cause) {
         if (!lifetime.signal.aborted) setError(() => describeError(cause));
         throw cause;
@@ -166,7 +166,7 @@ export function ImageTools(props: {
     if (value.action !== 'import') dialog?.close();
     void job.execute(command, result => {
       props.changed(command, result);
-      setNotice(formatMessage('inventory.actionDone', { action: t(actionTitles[value.action]) }));
+      setNotice(formatMessage(iMap.inventory.actionDone, { action: t(actionTitles[value.action]) }));
       if (value.action === 'import') dialog?.close();
     }, value.action === 'tag' || value.action === 'untag' ? 90000 : 900000, accepted);
   };
@@ -177,8 +177,8 @@ export function ImageTools(props: {
   };
   const progress = () => (
     <Show when={transfer()}>{state => <div class={styles.toolbar}>
-      <label>{t('inventory.upload')}<progress value={state().sent} max={state().total} />{formatBytes(state().sent)} / {formatBytes(state().total)}</label>
-      <button type="button" onClick={() => state().controller.abort()}>{t('inventory.cancelUpload')}</button>
+      <label>{t(iMap.inventory.upload)}<progress value={state().sent} max={state().total} />{formatBytes(state().sent)} / {formatBytes(state().total)}</label>
+      <button type="button" onClick={() => state().controller.abort()}>{t(iMap.inventory.cancelUpload)}</button>
     </div>}</Show>
   );
   const status = () => (
@@ -187,7 +187,7 @@ export function ImageTools(props: {
       <Show when={job.operation()}>{op => <div class={styles.job} role="status">
         {operationLabel(op().state)}
         <a href={props.root + '/operations/' + op().id} onClick={event => props.navigate(event, props.root + '/operations/' + op().id)}>{op().id}</a>
-        <Show when={!job.busy() && pending(op())}><button type="button" onClick={job.resume}>{t('compose.resume')}</button></Show>
+        <Show when={!job.busy() && pending(op())}><button type="button" onClick={job.resume}>{t(iMap.compose.resume)}</button></Show>
       </div>}</Show>
       <Show when={error() || job.error()}><Notice>{error() || job.error()}</Notice></Show>
     </>
@@ -197,64 +197,64 @@ export function ImageTools(props: {
     <Show when={props.image} fallback={
       <Show when={props.supports('image.import')}>
         <button type="button" disabled={!archiveAllowed() || job.blocked()}
-          title={archiveAllowed() ? undefined : t('inventory.httpsTransfer')}
-          onClick={event => open({ action: 'import' }, event.currentTarget)}>{t('inventory.importImage')}</button>
+          title={archiveAllowed() ? undefined : t(iMap.inventory.httpsTransfer)}
+          onClick={event => open({ action: 'import' }, event.currentTarget)}>{t(iMap.inventory.importImage)}</button>
       </Show>
     }>
-      <h3>{t('inventory.imageTags')}</h3>
-      <ul class={styles.tags}><For each={tags()} fallback={<li>{t('inventory.untagged')}</li>}>{value => <li>
+      <h3>{t(iMap.inventory.imageTags)}</h3>
+      <ul class={styles.tags}><For each={tags()} fallback={<li>{t(iMap.inventory.untagged)}</li>}>{value => <li>
         <code>{value}</code>
         <Show when={props.supports('image.push') && digestID.test(id())}>
-          <button type="button" aria-label={t('inventory.push') + " " + value} disabled={job.blocked()} onClick={event => open({ action: 'push', tag: value }, event.currentTarget)}>{t('inventory.push')}</button>
+          <button type="button" aria-label={t(iMap.inventory.push) + " " + value} disabled={job.blocked()} onClick={event => open({ action: 'push', tag: value }, event.currentTarget)}>{t(iMap.inventory.push)}</button>
         </Show>
         <Show when={props.supports('image.untag') && digestID.test(id())}>
-          <button type="button" aria-label={t('inventory.removeTag') + " " + value} disabled={tags().length < 2 || job.blocked()}
-            title={tags().length < 2 ? t('inventory.lastTagHint') : undefined}
-            onClick={event => open({ action: 'untag', tag: value }, event.currentTarget)}>{t('inventory.removeTag')}</button>
+          <button type="button" aria-label={t(iMap.inventory.removeTag) + " " + value} disabled={tags().length < 2 || job.blocked()}
+            title={tags().length < 2 ? t(iMap.inventory.lastTagHint) : undefined}
+            onClick={event => open({ action: 'untag', tag: value }, event.currentTarget)}>{t(iMap.inventory.removeTag)}</button>
         </Show>
       </li>}</For></ul>
       <div class={styles.toolbar}>
-        <Show when={tagAllowed() && digestID.test(id())}><button type="button" disabled={job.blocked()} onClick={event => open({ action: 'tag' }, event.currentTarget)}>{t('inventory.addLabel')}</button></Show>
+        <Show when={tagAllowed() && digestID.test(id())}><button type="button" disabled={job.blocked()} onClick={event => open({ action: 'tag' }, event.currentTarget)}>{t(iMap.inventory.addLabel)}</button></Show>
         <Show when={props.supports('image.export') && digestID.test(id())}>
-          <button type="button" disabled={!archiveAllowed() || job.blocked()} title={archiveAllowed() ? undefined : t('inventory.httpsTransfer')}
-            onClick={event => open({ action: 'export' }, event.currentTarget)}>{t('inventory.exportArchive')}</button>
+          <button type="button" disabled={!archiveAllowed() || job.blocked()} title={archiveAllowed() ? undefined : t(iMap.inventory.httpsTransfer)}
+            onClick={event => open({ action: 'export' }, event.currentTarget)}>{t(iMap.inventory.exportArchive)}</button>
         </Show>
       </div>
     </Show>
     <Show when={!draft()}>{status()}</Show>
-    <dialog ref={dialog} class={styles.dialog} aria-label={t('inventory.imageAction')}
+    <dialog ref={dialog} class={styles.dialog} aria-label={t(iMap.inventory.imageAction)}
       onCancel={event => { if (transfer()) event.preventDefault(); }}
       onClose={() => { setDraft(undefined); opener?.focus(); }}>
       <form onSubmit={send}>
         <h2>{draft() && t(actionTitles[draft()!.action])}</h2>
         <Show when={draft()?.tag}><p><code>{draft()?.tag}</code></p></Show>
         <Show when={draft()?.action === 'tag'}>
-          <label>{t('inventory.imageTag')}<input name="targetTag" required maxlength="384" placeholder="docker.io/library/nginx:stable"
+          <label>{t(iMap.inventory.imageTag)}<input name="targetTag" required maxlength="384" placeholder="docker.io/library/nginx:stable"
             value={tag()} disabled={job.blocked()} onInput={event => { setTag(event.currentTarget.value); setVerified(''); }} /></label>
-          <Show when={verified()}><p role="status">{t('inventory.tagAvailable')} <code>{verified()}</code></p></Show>
+          <Show when={verified()}><p role="status">{t(iMap.inventory.tagAvailable)} <code>{verified()}</code></p></Show>
         </Show>
-        <Show when={draft()?.action === 'untag'}><p>{t('inventory.untagImpact')}</p></Show>
+        <Show when={draft()?.action === 'untag'}><p>{t(iMap.inventory.untagImpact)}</p></Show>
         <Show when={draft()?.action === 'push'}>
-          <Show when={!reading()} fallback={<p role="status">{t('inventory.loadingRegistries')}</p>}>
-            <Show when={scopes().length} fallback={<p>{t('inventory.noRegistryMatch')}</p>}>
-              <label>{t('nav.registries')}<select required value={registry()} onChange={event => setRegistry(event.currentTarget.value)}>
-                <option value="">{t('inventory.chooseRegistry')}</option><For each={scopes()}>{item => <option value={item.id}>{item.name} · {item.host}{item.repository_prefix ? '/' + item.repository_prefix : ''}</option>}</For>
+          <Show when={!reading()} fallback={<p role="status">{t(iMap.inventory.loadingRegistries)}</p>}>
+            <Show when={scopes().length} fallback={<p>{t(iMap.inventory.noRegistryMatch)}</p>}>
+              <label>{t(iMap.nav.registries)}<select required value={registry()} onChange={event => setRegistry(event.currentTarget.value)}>
+                <option value="">{t(iMap.inventory.chooseRegistry)}</option><For each={scopes()}>{item => <option value={item.id}>{item.name} · {item.host}{item.repository_prefix ? '/' + item.repository_prefix : ''}</option>}</For>
               </select></label>
             </Show>
           </Show>
         </Show>
-        <Show when={draft()?.action === 'export'}><p>{t('inventory.downloadHint')}</p></Show>
+        <Show when={draft()?.action === 'export'}><p>{t(iMap.inventory.downloadHint)}</p></Show>
         <Show when={draft()?.action === 'import'}>
-          <label>{t('inventory.archive')}<input name="archive" type="file" accept=".tar,application/x-tar" required disabled={job.blocked()} /></label>
-          <label class={styles.check}><input type="checkbox" required disabled={job.blocked()} /> {t('inventory.importConsent')}</label>
+          <label>{t(iMap.inventory.archive)}<input name="archive" type="file" accept=".tar,application/x-tar" required disabled={job.blocked()} /></label>
+          <label class={styles.check}><input type="checkbox" required disabled={job.blocked()} /> {t(iMap.inventory.importConsent)}</label>
           {progress()}
         </Show>
         {status()}
         <div class={styles.toolbar}>
-          <button type="button" autofocus disabled={!!transfer()} onClick={close}>{job.blocked() ? t('pipeline.close') : t('common.cancel')}</button>
+          <button type="button" autofocus disabled={!!transfer()} onClick={close}>{job.blocked() ? t(iMap.pipeline.close) : t(iMap.common.cancel)}</button>
           <button class="primary" type="submit" disabled={job.blocked() || reading() || draft()?.action === 'push' && !registry()}>
-            {draft()?.action === 'tag' ? verified() ? t('inventory.confirmAdd') : t('inventory.checkTag') :
-              draft()?.action === 'export' ? t('inventory.downloadTar') : draft() ? formatMessage('inventory.confirmAction', { action: t(actionTitles[draft()!.action]) }) : t('inventory.confirm')}
+            {draft()?.action === 'tag' ? verified() ? t(iMap.inventory.confirmAdd) : t(iMap.inventory.checkTag) :
+              draft()?.action === 'export' ? t(iMap.inventory.downloadTar) : draft() ? formatMessage(iMap.inventory.confirmAction, { action: t(actionTitles[draft()!.action]) }) : t(iMap.inventory.confirm)}
           </button>
         </div>
       </form>

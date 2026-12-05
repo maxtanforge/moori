@@ -1,6 +1,6 @@
+import { iMap, type MessageKey } from '../../i18n/locales/generated/iMap';
 import { createFeedback } from '../../i18n/feedback';
 import { TableRegion } from '../../ui/components/TableRegion';
-import type { MessageKey } from '../../i18n/messages/zh-CN';
 import { t, formatMessage } from '../../i18n/locales';
 import { Modal } from '../../ui/components/Modal';
 import { Notice } from '../../ui/components/Notice';
@@ -18,7 +18,7 @@ import { VolumeGrants } from './VolumeGrants';
 import { ImageTools } from './ImageTools';
 import styles from './ResourceWorkspace.module.css';
 
-const labels: Record<ResourceSection, MessageKey> = { images: 'inventory.image', networks: 'compose.network', volumes: 'compose.volume', compose: 'inventory.composeProject' };
+const labels: Record<ResourceSection, MessageKey> = { images: iMap.inventory.image, networks: iMap.compose.network, volumes: iMap.compose.volume, compose: iMap.inventory.composeProject };
 
 type Row = { key: string; name: string; cells: string[]; blocked: string; removal?: NodeCommand };
 type Draft = { title: string; note?: string; mounts?: string[]; create?: 'network' | 'volume' | 'image'; command?: NodeCommand };
@@ -65,29 +65,29 @@ export function ResourceWorkspace(props: {
         const key = imageKey(item);
         const count = item.container_count;
         const used = props.containers.some(container => container.image_id === key);
-        const status = used || count ? (count ? formatMessage('inventory.inUseCount', { count }) : t('inventory.inUse')) : count === 0 ? t('inventory.unused') : t('inventory.unconfirmed');
-        const blocked = used || count ? t('inventory.imageInUse') :
-          count === undefined ? t('inventory.imageUnknown') :
-          (item.tags?.length || 0) > 1 ? t('inventory.extraTags') : '';
+        const status = used || count ? (count ? formatMessage(iMap.inventory.inUseCount, { count }) : t(iMap.inventory.inUse)) : count === 0 ? t(iMap.inventory.unused) : t(iMap.inventory.unconfirmed);
+        const blocked = used || count ? t(iMap.inventory.imageInUse) :
+          count === undefined ? t(iMap.inventory.imageUnknown) :
+          (item.tags?.length || 0) > 1 ? t(iMap.inventory.extraTags) : '';
         return { key, name: item.tags?.[0] || item.id, cells: [status, formatBytes(item.size)], blocked,
           removal: digestID.test(key) ? { action: 'image.delete', image_id: key } : undefined };
       });
       case 'networks': return props.networks.map(item => {
         const key = networkKey(item);
         const blocked = item.protected || builtInNetworks.has(item.name) || item.scope !== 'local' || item.driver !== 'bridge' ?
-          t('inventory.bridgeOnly') : attachedTo(item).length ? t('inventory.networkInUse') : '';
-        return { key, name: item.name, cells: [item.driver, item.subnets?.join(t('common.listSeparator')) || '—'], blocked,
+          t(iMap.inventory.bridgeOnly) : attachedTo(item).length ? t(iMap.inventory.networkInUse) : '';
+        return { key, name: item.name, cells: [item.driver, item.subnets?.join(t(iMap.common.listSeparator)) || '—'], blocked,
           removal: fullID.test(key) ? { action: 'network.delete', target: key } : undefined };
       });
       case 'volumes': return props.volumes.map(item => ({
         key: item.name, name: item.name, cells: [item.tmpfs ? 'tmpfs' : item.driver, item.ref_count?.toString() || '—', formatBytes(item.capacity_bytes)],
-        blocked: item.scope && item.scope !== 'local' ? t('inventory.localVolumesOnly') :
-          item.ref_count || usesVolume(item) ? t('inventory.volumeInUse') : '',
+        blocked: item.scope && item.scope !== 'local' ? t(iMap.inventory.localVolumesOnly) :
+          item.ref_count || usesVolume(item) ? t(iMap.inventory.volumeInUse) : '',
         removal: { action: 'volume.delete', target: item.name },
       }));
       case 'compose': return props.compose.map(item => ({
-        key: item.name, name: item.name, cells: [item.services?.join(t('common.listSeparator')) || '—'],
-        blocked: managedCompose.test(item.name) ? t('inventory.managedProject') : '',
+        key: item.name, name: item.name, cells: [item.services?.join(t(iMap.common.listSeparator)) || '—'],
+        blocked: managedCompose.test(item.name) ? t(iMap.inventory.managedProject) : '',
         removal: { action: 'compose.remove', target: item.name },
       }));
     }
@@ -101,8 +101,8 @@ export function ResourceWorkspace(props: {
   const selectedImage = () => props.images.find(item => imageKey(item) === props.resource);
   const selectedNetwork = () => props.networks.find(item => networkKey(item) === props.resource);
   const services = () => props.containers.filter(item => item.compose_project === props.resource);
-  const columns = () => props.section === 'images' ? [t('inventory.usage'), t('inventory.size')] : props.section === 'volumes' ?
-    [t('inventory.driver'), t('inventory.references'), t('inventory.capacity')] : props.section === 'networks' ? [t('inventory.driver'), t('inventory.subnet')] : [t('compose.service')];
+  const columns = () => props.section === 'images' ? [t(iMap.inventory.usage), t(iMap.inventory.size)] : props.section === 'volumes' ?
+    [t(iMap.inventory.driver), t(iMap.inventory.references), t(iMap.inventory.capacity)] : props.section === 'networks' ? [t(iMap.inventory.driver), t(iMap.inventory.subnet)] : [t(iMap.compose.service)];
 
   const matches = createMemo(() => matchingRegistries(registries(), image()));
   const preferredRegistry = () => {
@@ -138,7 +138,7 @@ export function ResourceWorkspace(props: {
     setImage('');
     setChoice('');
     setRegistryMessage('');
-    open({ title: t('inventory.pullImage'), create: 'image', note: t('inventory.pullTracking') });
+    open({ title: t(iMap.inventory.pullImage), create: 'image', note: t(iMap.inventory.pullTracking) });
     registryRead?.abort();
     const controller = new AbortController();
     registryRead = controller;
@@ -148,17 +148,17 @@ export function ResourceWorkspace(props: {
     }).catch(async error => {
       if (controller.signal.aborted || lifetime.signal.aborted) return;
       setRegistries([]);
-      setRegistryMessage(t('inventory.sharedRegistryFailure'));
+      setRegistryMessage(t(iMap.inventory.sharedRegistryFailure));
       if (error instanceof APIError && error.status === 401) await props.confirmSession();
     }).finally(() => { if (!controller.signal.aborted) setRegistryLoading(false); });
   }
 
   function openRemove(row: Row) {
     if (!row.removal || effectiveBlock(row) || !enabled(row.removal.action)) return;
-    open({ title: formatMessage('inventory.deleteNamed', { resource: t(labels[props.section]), name: row.name }), command: row.removal,
+    open({ title: formatMessage(iMap.inventory.deleteNamed, { resource: t(labels[props.section]), name: row.name }), command: row.removal,
       mounts: props.section === 'compose' ? [...new Set(props.containers.filter(item => item.compose_project === row.key).flatMap(item => item.mounts || []).map(mount => mount.name || mount.source).filter((value): value is string => !!value))] : undefined,
-      note: props.section === 'compose' ? t('inventory.removeProjectImpact') :
-        props.section === 'volumes' ? t('inventory.removeVolumeImpact') : t('inventory.removeResourceImpact'),
+      note: props.section === 'compose' ? t(iMap.inventory.removeProjectImpact) :
+        props.section === 'volumes' ? t(iMap.inventory.removeVolumeImpact) : t(iMap.inventory.removeResourceImpact),
     });
   }
 
@@ -176,7 +176,7 @@ export function ResourceWorkspace(props: {
     try {
       const initial = await submit<ResourceResult>(props.node, { action, target: selected }, signal);
       const result = await waitForOperation(props.node, initial, signal);
-      if (result.state !== 'succeeded') throw new Error(result.error || t('inventory.readFailed'));
+      if (result.state !== 'succeeded') throw new Error(result.error || t(iMap.inventory.readFailed));
       signal.throwIfAborted();
       setInspection(result.result);
     } catch (error) {
@@ -258,7 +258,7 @@ export function ResourceWorkspace(props: {
     if (value.command?.action.endsWith('.delete') || value.command?.action === 'compose.remove') {
       const row = rows().find(row => row.removal?.target === value.command?.target && row.removal?.image_id === value.command?.image_id);
       if (!row || effectiveBlock(row)) {
-        setFormError(row ? effectiveBlock(row) : t('inventory.gone'));
+        setFormError(row ? effectiveBlock(row) : t(iMap.inventory.gone));
         return;
       }
     }
@@ -269,7 +269,7 @@ export function ResourceWorkspace(props: {
     if (value.create === 'volume') command = { action: 'volume.create', name, ...(tmpfs() ? { tmpfs_size_mib: Number(fields.get('size')) } : {}) };
     if (value.create === 'image') {
       if (matches().length && !registry()) {
-        setFormError(() => t('inventory.requireRegistry'));
+        setFormError(() => t(iMap.inventory.requireRegistry));
         return;
       }
       command = { action: 'image.pull', image: image().trim(), ...(registry() ? { registry_id: registry() } : {}) };
@@ -291,64 +291,64 @@ export function ResourceWorkspace(props: {
     const item = selectedNetwork();
     const container = networkPeers().find(entry => entry.full_id === peer());
     if (!item?.id || !networkMutable() || !container || peerAttached() === connect) return;
-    open({ title: connect ? t('inventory.attach') : t('inventory.detach'), note: container.name + ' · ' + item.name,
+    open({ title: connect ? t(iMap.inventory.attach) : t(iMap.inventory.detach), note: container.name + ' · ' + item.name,
       command: { action: connect ? 'network.connect' : 'network.disconnect', target: item.id, container: container.full_id },
     });
   };
   const effectiveBlock = (row: Row) => {
-    if (props.resource === row.key && (inspection()?.network?.ref_count || inspection()?.volume?.ref_count)) return t('inventory.resourceInUse');
+    if (props.resource === row.key && (inspection()?.network?.ref_count || inspection()?.volume?.ref_count)) return t(iMap.inventory.resourceInUse);
     return row.blocked;
   };
 
   const removeControl = (row: Row) => <Show when={row.removal}>
     <button class={styles.danger} type="button" disabled={!!effectiveBlock(row) || !enabled(row.removal!.action) || job.blocked()}
-      aria-label={t('inventory.delete') + " " + row.name} title={effectiveBlock(row) || undefined} onClick={() => openRemove(row)}>{t('inventory.delete')}</button>
+      aria-label={t(iMap.inventory.delete) + " " + row.name} title={effectiveBlock(row) || undefined} onClick={() => openRemove(row)}>{t(iMap.inventory.delete)}</button>
   </Show>;
 
   return <section class="panel" aria-label={t(labels[props.section])}>
     <Show when={!props.resource} fallback={<>
-      <a href={path()} onClick={event => props.navigate(event, path())}>{formatMessage('inventory.backList', { resource: t(labels[props.section]) })}</a>
-      <Show when={selected()} fallback={<p role="status">{t('inventory.noResource')}</p>}>
+      <a href={path()} onClick={event => props.navigate(event, path())}>{formatMessage(iMap.inventory.backList, { resource: t(labels[props.section]) })}</a>
+      <Show when={selected()} fallback={<p role="status">{t(iMap.inventory.noResource)}</p>}>
         {row => <>
           <div class={styles.heading}><h2>{row().name}</h2>{removeControl(row())}</div>
           <Show when={effectiveBlock(row())}><p class="muted">{effectiveBlock(row())}</p></Show>
           <dl class={styles.facts}>
             <For each={columns()}>{(label, index) => <div><dt>{label}</dt><dd>{row().cells[index()]}</dd></div>}</For>
-            <div><dt>{t('inventory.identifier')}</dt><dd><code>{row().key}</code></dd></div>
+            <div><dt>{t(iMap.inventory.identifier)}</dt><dd><code>{row().key}</code></dd></div>
           </dl>
           <Switch>
             <Match when={props.section === 'images'}>
               <ImageTools image={selectedImage()} node={props.node} root={props.root} supports={enabled}
                 changed={changed} navigate={props.navigate} confirmSession={props.confirmSession} />
-              <Show when={selectedImage()?.digests?.length}><h3>{t('compose.imageDigest')}</h3>
+              <Show when={selectedImage()?.digests?.length}><h3>{t(iMap.compose.imageDigest)}</h3>
                 <ul><For each={selectedImage()?.digests}>{digest => <li><code>{digest}</code></li>}</For></ul>
               </Show>
             </Match>
             <Match when={props.section === 'compose'}>
-              <h3>{t('inventory.projectContainers')}</h3>
-              <ul class={styles.services}><For each={services()} fallback={<li>{t('inventory.noProjectContainers')}</li>}>{item => <li>
+              <h3>{t(iMap.inventory.projectContainers)}</h3>
+              <ul class={styles.services}><For each={services()} fallback={<li>{t(iMap.inventory.noProjectContainers)}</li>}>{item => <li>
                 <span>{item.compose_service || item.name} · {containerState(item)}</span>
                 <Show when={item.full_id && fullID.test(item.full_id)}>
                   <a href={props.root + '/containers/' + item.full_id + '/logs'}
-                    onClick={event => props.navigate(event, props.root + '/containers/' + item.full_id + '/logs')}>{t('deploy.viewLogs')}</a>
+                    onClick={event => props.navigate(event, props.root + '/containers/' + item.full_id + '/logs')}>{t(iMap.deploy.viewLogs)}</a>
                 </Show>
               </li>}</For></ul>
               <Show when={managedCompose.test(row().key)}>
-                <button type="button" onClick={() => void readManaged(row().key)}>{t('inventory.findDeployment')}</button>
+                <button type="button" onClick={() => void readManaged(row().key)}>{t(iMap.inventory.findDeployment)}</button>
                 <a href={path() + '/' + encodeURIComponent(row().key) + '/deployments'}
-                  onClick={event => props.navigate(event, path() + '/' + encodeURIComponent(row().key) + '/deployments')}>{t('deploy.history')}</a>
+                  onClick={event => props.navigate(event, path() + '/' + encodeURIComponent(row().key) + '/deployments')}>{t(iMap.deploy.history)}</a>
                 <Show when={managedIssue()}><Notice>{managedIssue()}</Notice></Show>
-                <Show when={managedLink()}>{path => <a href={path()} onClick={event => props.navigate(event, path())}>{t('inventory.openDeployment')}</a>}</Show>
+                <Show when={managedLink()}>{path => <a href={path()} onClick={event => props.navigate(event, path())}>{t(iMap.inventory.openDeployment)}</a>}</Show>
               </Show>
               <Show when={!managedCompose.test(row().key)}>
-                <a href={resourceLink(row().key) + '/edit'} onClick={event => props.navigate(event, resourceLink(row().key) + '/edit')}>{t('inventory.manageCompose')}</a>
+                <a href={resourceLink(row().key) + '/edit'} onClick={event => props.navigate(event, resourceLink(row().key) + '/edit')}>{t(iMap.inventory.manageCompose)}</a>
               </Show>
             </Match>
             <Match when={props.section === 'networks' || props.section === 'volumes'}>
-              <div class={styles.heading}><h3>{t('inventory.linkedContainers')}</h3><button type="button" disabled={inspecting() || !enabled(props.section === 'networks' ? 'network.inspect' : 'volume.inspect')} onClick={() => void inspect()}>{t('inventory.recheck')}</button></div>
+              <div class={styles.heading}><h3>{t(iMap.inventory.linkedContainers)}</h3><button type="button" disabled={inspecting() || !enabled(props.section === 'networks' ? 'network.inspect' : 'volume.inspect')} onClick={() => void inspect()}>{t(iMap.inventory.recheck)}</button></div>
               <Show when={inspectionError()}><Notice>{inspectionError()}</Notice></Show>
-              <Show when={inspection()} fallback={<p class="muted">{inspecting() ? t('inventory.inspecting') : t('inventory.waitingReferences')}</p>}>
-                <ul><For each={inspection()?.network?.references || inspection()?.volume?.references} fallback={<li>{t('inventory.noReferences')}</li>}>{item => <li>
+              <Show when={inspection()} fallback={<p class="muted">{inspecting() ? t(iMap.inventory.inspecting) : t(iMap.inventory.waitingReferences)}</p>}>
+                <ul><For each={inspection()?.network?.references || inspection()?.volume?.references} fallback={<li>{t(iMap.inventory.noReferences)}</li>}>{item => <li>
                   <Show when={fullID.test(item.id)} fallback={item.name || item.id}>
                     <a href={props.root + '/containers/' + item.id} onClick={event => props.navigate(event, props.root + '/containers/' + item.id)}>{item.name || item.id}</a>
                   </Show>
@@ -360,12 +360,12 @@ export function ResourceWorkspace(props: {
               }</Show>
               <Show when={networkMutable() && networkPeers().length}>
                 <div class={styles.toolbar}>
-                  <label>{t('pipeline.standalone')}<select value={peer()} onChange={event => setPeer(event.currentTarget.value)}>
-                    <option value="">{t('inventory.chooseContainer')}</option><For each={networkPeers()}>{item => <option value={item.full_id}>{item.name}</option>}</For>
+                  <label>{t(iMap.pipeline.standalone)}<select value={peer()} onChange={event => setPeer(event.currentTarget.value)}>
+                    <option value="">{t(iMap.inventory.chooseContainer)}</option><For each={networkPeers()}>{item => <option value={item.full_id}>{item.name}</option>}</For>
                   </select></label>
                   <Show when={peer()}><Show when={peerAttached()}
-                    fallback={<button type="button" disabled={!enabled('network.connect') || job.blocked()} onClick={() => launchPeer(true)}>{t('inventory.connect')}</button>}>
-                    <button type="button" disabled={!enabled('network.disconnect') || job.blocked()} onClick={() => launchPeer(false)}>{t('inventory.disconnect')}</button>
+                    fallback={<button type="button" disabled={!enabled('network.connect') || job.blocked()} onClick={() => launchPeer(true)}>{t(iMap.inventory.connect)}</button>}>
+                    <button type="button" disabled={!enabled('network.disconnect') || job.blocked()} onClick={() => launchPeer(false)}>{t(iMap.inventory.disconnect)}</button>
                   </Show></Show>
                 </div>
               </Show>
@@ -375,21 +375,21 @@ export function ResourceWorkspace(props: {
       </Show>
     </>}>
       <div class={styles.toolbar}>
-        <label>{formatMessage('inventory.searchResource', { resource: t(labels[props.section]) })}<input type="search" value={query()} onInput={event => setQuery(event.currentTarget.value)} /></label>
+        <label>{formatMessage(iMap.inventory.searchResource, { resource: t(labels[props.section]) })}<input type="search" value={query()} onInput={event => setQuery(event.currentTarget.value)} /></label>
         <Switch>
           <Match when={props.section === 'images'}>
-            <button class="primary" disabled={!enabled('image.pull') || job.blocked()} onClick={openPull}>{t('inventory.pullImage')}</button>
+            <button class="primary" disabled={!enabled('image.pull') || job.blocked()} onClick={openPull}>{t(iMap.inventory.pullImage)}</button>
             <ImageTools node={props.node} root={props.root} supports={enabled}
               changed={changed} navigate={props.navigate} confirmSession={props.confirmSession} />
           </Match>
-          <Match when={props.section === 'volumes'}><button class="primary" disabled={!enabled('volume.create') || job.blocked()} onClick={() => open({ title: t('inventory.createVolume'), create: 'volume' })}>{t('inventory.createVolume')}</button></Match>
-          <Match when={props.section === 'networks'}><button class="primary" disabled={!enabled('network.create') || job.blocked()} onClick={() => open({ title: t('inventory.createBridge'), create: 'network' })}>{t('inventory.createNetwork')}</button></Match>
-          <Match when={props.section === 'compose'}><a href={path() + '/new/create'} onClick={event => props.navigate(event, path() + '/new/create')}>{t('compose.newProject')}</a></Match>
+          <Match when={props.section === 'volumes'}><button class="primary" disabled={!enabled('volume.create') || job.blocked()} onClick={() => open({ title: t(iMap.inventory.createVolume), create: 'volume' })}>{t(iMap.inventory.createVolume)}</button></Match>
+          <Match when={props.section === 'networks'}><button class="primary" disabled={!enabled('network.create') || job.blocked()} onClick={() => open({ title: t(iMap.inventory.createBridge), create: 'network' })}>{t(iMap.inventory.createNetwork)}</button></Match>
+          <Match when={props.section === 'compose'}><a href={path() + '/new/create'} onClick={event => props.navigate(event, path() + '/new/create')}>{t(iMap.compose.newProject)}</a></Match>
         </Switch>
       </div>
-      <TableRegion class={styles.table} label={formatMessage('inventory.resourceList', { resource: t(labels[props.section]) })}>
-        <table><thead><tr><th>{t(labels[props.section])}</th><For each={columns()}>{heading => <th>{heading}</th>}</For><th>{t('pipeline.actions')}</th></tr></thead>
-          <tbody><For each={filters()} fallback={<tr><td colspan={columns().length + 2}>{t('inventory.noResources')}</td></tr>}>
+      <TableRegion class={styles.table} label={formatMessage(iMap.inventory.resourceList, { resource: t(labels[props.section]) })}>
+        <table><thead><tr><th>{t(labels[props.section])}</th><For each={columns()}>{heading => <th>{heading}</th>}</For><th>{t(iMap.pipeline.actions)}</th></tr></thead>
+          <tbody><For each={filters()} fallback={<tr><td colspan={columns().length + 2}>{t(iMap.inventory.noResources)}</td></tr>}>
             {row => <tr>
               <td><a href={resourceLink(row.key)} onClick={event => props.navigate(event, resourceLink(row.key))}>{row.name}</a></td>
               <For each={row.cells}>{cell => <td>{cell}</td>}</For><td>{removeControl(row)}</td>
@@ -400,41 +400,41 @@ export function ResourceWorkspace(props: {
     </Show>
     <Show when={job.operation()}>{op => <div class={styles.job} role="status">
       <span>{operationLabel(op().state)} {op().waiting_reason}</span>
-      <a href={props.root + '/operations/' + op().id} onClick={event => props.navigate(event, props.root + '/operations/' + op().id)}>{t('inventory.viewOperation')} <code>{op().id}</code></a>
-      <Show when={pending(op()) && !job.busy()}><button type="button" onClick={job.resume}>{t('compose.resume')}</button></Show>
+      <a href={props.root + '/operations/' + op().id} onClick={event => props.navigate(event, props.root + '/operations/' + op().id)}>{t(iMap.inventory.viewOperation)} <code>{op().id}</code></a>
+      <Show when={pending(op()) && !job.busy()}><button type="button" onClick={job.resume}>{t(iMap.compose.resume)}</button></Show>
     </div>}</Show>
     <Show when={job.error()}><Notice>{job.error()}</Notice></Show>
     <Modal open={!!draft()} heading="resource-operation-heading" class={styles.dialog} dismiss={close}>
       <form onSubmit={send}>
         <h2 id="resource-operation-heading">{draft()?.title}</h2>
         <Show when={draft()?.note}><p>{draft()?.note}</p></Show>
-        <Show when={draft()?.mounts?.length}><ul><For each={draft()?.mounts}>{mount => <li><code>{mount}</code> {t('inventory.keepSuffix')}</li>}</For></ul></Show>
+        <Show when={draft()?.mounts?.length}><ul><For each={draft()?.mounts}>{mount => <li><code>{mount}</code> {t(iMap.inventory.keepSuffix)}</li>}</For></ul></Show>
         <Show when={draft()?.create === 'image'}>
-          <label>{t('inventory.imageReference')}<input required maxlength="512" placeholder="docker.io/library/nginx:stable" value={image()}
+          <label>{t(iMap.inventory.imageReference)}<input required maxlength="512" placeholder="docker.io/library/nginx:stable" value={image()}
             onInput={event => { setImage(event.currentTarget.value); setChoice(''); }} /></label>
           <Show when={registryMessage()}><p role="status" class="muted">{registryMessage()}</p></Show>
           <Show when={matches().length}>
-            <label>{t('nav.registries')}<select value={registry()} required onChange={event => setChoice(event.currentTarget.value)}>
-              <option value="">{t('inventory.sharedRegistry')}</option>
+            <label>{t(iMap.nav.registries)}<select value={registry()} required onChange={event => setChoice(event.currentTarget.value)}>
+              <option value="">{t(iMap.inventory.sharedRegistry)}</option>
               <For each={matches()}>{item => <option value={item.id}>{item.name} · {item.host}{item.repository_prefix ? '/' + item.repository_prefix : ''} · {item.id}</option>}</For>
             </select></label>
           </Show>
         </Show>
         <Show when={draft()?.create === 'network' || draft()?.create === 'volume'}>
-          <label>{t('inventory.name')}<input name="name" required maxlength="128" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" /></label>
+          <label>{t(iMap.inventory.name)}<input name="name" required maxlength="128" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" /></label>
         </Show>
         <Show when={draft()?.create === 'volume'}>
-          <label>{t('pipeline.type')}<select value={tmpfs() ? 'tmpfs' : 'local'} onChange={event => setTmpfs(event.currentTarget.value === 'tmpfs')}>
-            <option value="local">{t('inventory.localVolume')}</option><option value="tmpfs">{t('inventory.memoryVolume')}</option>
+          <label>{t(iMap.pipeline.type)}<select value={tmpfs() ? 'tmpfs' : 'local'} onChange={event => setTmpfs(event.currentTarget.value === 'tmpfs')}>
+            <option value="local">{t(iMap.inventory.localVolume)}</option><option value="tmpfs">{t(iMap.inventory.memoryVolume)}</option>
           </select></label>
-          <Show when={tmpfs()}><label>{t('inventory.sizeMiB')}<input name="size" type="number" min="1" max="1048576" step="1" required /></label></Show>
+          <Show when={tmpfs()}><label>{t(iMap.inventory.sizeMiB)}<input name="size" type="number" min="1" max="1048576" step="1" required /></label></Show>
         </Show>
         <Show when={formError()}><Notice>{formError()}</Notice></Show>
         <div class={styles.toolbar}>
-          <button type="button" autofocus onClick={close}>{t('common.cancel')}</button>
+          <button type="button" autofocus onClick={close}>{t(iMap.common.cancel)}</button>
           <button type="submit" class={draft()?.command?.action.endsWith('delete') || draft()?.command?.action === 'compose.remove' ? styles.danger : 'primary'}
-            disabled={registryLoading() && draft()?.create === 'image'}>{draft()?.create === 'image' ? t('inventory.confirmPull') : draft()?.create ? t('inventory.confirmCreate') :
-              draft()?.command?.action.startsWith('network.') && !draft()?.command?.action.endsWith('delete') ? t('inventory.confirmOperation') : t('pipeline.confirmDelete')}</button>
+            disabled={registryLoading() && draft()?.create === 'image'}>{draft()?.create === 'image' ? t(iMap.inventory.confirmPull) : draft()?.create ? t(iMap.inventory.confirmCreate) :
+              draft()?.command?.action.startsWith('network.') && !draft()?.command?.action.endsWith('delete') ? t(iMap.inventory.confirmOperation) : t(iMap.pipeline.confirmDelete)}</button>
         </div>
       </form>
     </Modal>

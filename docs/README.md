@@ -6,7 +6,6 @@
 | --- | --- |
 | 启动本机控制台，接入或升级远程节点 | [部署指南](deployment.md) |
 | 确认运行要求和版本兼容性 | [构建与运行要求](compatibility.md) |
-| 沿用数据卷升级或回退 | [主库迁移](deployment.md#从旧主库迁移) |
 | 备份主库并恢复服务 | [备份与恢复](backup-recovery.md) |
 
 ## 日常管理
@@ -27,5 +26,4 @@
 - [部署模型](design.md)说明发布版本、目标、执行状态与恢复语义。
 - [Agent 通信协议](agent-protocol.md)说明配对、能力协商与断线后的处理。
 - [发布指南](release.md)和 [Linux 验收清单](linux-deployment-acceptance.md)用于构建镜像、核对现场行为和发布正式版本。
-- [前后端一体架构与控制台迁移设计](solid-console-migration.md)说明 SolidJS、go-frame 和 Go embed 的职责、业务目录、样式规范和分批交付流程。
 - [管理面与控制台公共层设计](framework-ui-design.md)涵盖 go-frame 能力接入、Solid 公共组件、样式 token 和分批验收。

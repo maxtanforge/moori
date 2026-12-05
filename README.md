@@ -7,9 +7,9 @@ Moori 是面向个人和小型团队的 Docker 管理控制台。在浏览器中
 | `moori` | 控制台所在主机 | `/data/moori.db`、服务身份 `/data/moori.db.authority` 和本机执行账本 |
 | `moori-agent` | 每台远程 Docker 主机 | `/data/agent.db` 和节点身份目录 `/data/agent.db.identity/` |
 
-## 启动本机控制台
+## 首次启动本机控制台
 
-在安装了 Docker 和 Compose 的 Linux 主机上，从仓库根目录运行：
+初始化版本为 `v0.6.0`。在安装了 Docker 和 Compose 的 Linux 主机上，使用空的 Moori 数据卷，从仓库根目录运行以下命令。
 
 ```bash
 docker compose -f deploy/compose.example.yml up -d
@@ -17,16 +17,14 @@ docker compose -f deploy/compose.example.yml up -d
 
 在可信网络打开 `http://主服务地址:8080`，首次访问时创建管理员账号。进入「运行环境 → local」即可查看已有容器和 Compose 项目。单机部署只需主服务。[部署示例](deploy/compose.example.yml) · [运行要求](docs/compatibility.md)
 
-## 接入和升级远程 Agent
+## 接入远程 Agent
 
-1. 在远程主机准备 Agent 的 Compose 配置，默认镜像为 `ghcr.io/maxtanforge/moori-agent:0.5.0`。
+1. 在远程主机准备 Agent 的 Compose 配置，默认镜像为 `ghcr.io/maxtanforge/moori-agent:0.6.0`。
 2. 在控制台「运行环境」创建 Agent Token，复制完整邀请，30 分钟内完成首次配对。
 3. 在远程主机配置 `MOORI_ENDPOINT` 和 `MOORI_AGENT_TOKEN`，使用 Agent 镜像启动，并挂载该机的 Docker socket 和持久化数据目录。
 4. 在「运行环境」确认该节点在线，进入节点即可管理其 Docker 资源。[远程接入步骤](docs/deployment.md#在网页接入远程机器) · [Agent 部署示例](deploy/compose.agent.example.yml)
 
 私有镜像仓库的凭证在控制台保存一次。执行节点通过已配对的通道，按具体任务领取匹配的仓库凭证。[共享仓库凭证](docs/docker-management.md#registry)
-
-升级 Agent 时，在远程宿主机更新镜像并重建 Agent 容器，沿用原数据卷中的账本与节点身份。升级主服务时也可沿用原卷，启动会为需要迁移的主库保存快照。[主库升级与回退](docs/deployment.md#从旧主库迁移) · [Agent 升级与中断恢复](docs/deployment.md#升级远程-agent) · [删除远程节点](docs/deployment.md#删除远程节点)
 
 ## 从应用流水线首次部署
 

@@ -1,6 +1,6 @@
+import { iMap, type MessageKey } from '../../i18n/locales/generated/iMap';
 import { createFeedback } from '../../i18n/feedback';
 import { PageHeader } from '../../ui/components/PageHeader';
-import type { MessageKey } from '../../i18n/messages/zh-CN';
 import { dateFormatter, t } from '../../i18n/locales';
 import { Notice } from '../../ui/components/Notice';
 import type { JSX } from '@solidjs/web';
@@ -15,7 +15,7 @@ type Draft = { action: 'rename' | 'remove'; node: Agent };
 type Health = { agent: string; generation: number; contact: string; last_contact?: string; version?: string };
 
 const contactLabels: Record<string, MessageKey> = {
-  online: 'nodes.online', offline: 'nodes.offline', never_seen: 'nodes.neverSeen', disabled: 'nodes.disabled',
+  online: iMap.nodes.online, offline: iMap.nodes.offline, never_seen: iMap.nodes.neverSeen, disabled: iMap.nodes.disabled,
 };
 const date = dateFormatter({ dateStyle: 'medium', timeStyle: 'short' });
 
@@ -39,7 +39,7 @@ export function NodeDirectory(props: { localExecution: boolean; localMessage?: s
 
   const nodes = createMemo(() => {
     const status = new Map(health().map(item => [`${item.agent}/${item.generation}`, item]));
-    const local: Agent = { id: 'local', generation: 1, display_name: t('pipeline.localDocker') };
+    const local: Agent = { id: 'local', generation: 1, display_name: t(iMap.pipeline.localDocker) };
     const text = query().trim().toLowerCase();
     return [local, ...agents()].map(agent => {
       const sample = status.get(`${agent.id}/${agent.generation}`);
@@ -68,7 +68,7 @@ export function NodeDirectory(props: { localExecution: boolean; localMessage?: s
       if (registry.status === 'rejected') throw registry.reason;
       setAgents(registry.value);
       if (monitoring.status === 'fulfilled') setHealth(monitoring.value);
-      else setHealthError(() => t('nodes.contactFailed'));
+      else setHealthError(() => t(iMap.nodes.contactFailed));
     } catch (error) {
       if (controller.signal.aborted) return;
       setLastError(() => describeError(error));
@@ -109,7 +109,7 @@ export function NodeDirectory(props: { localExecution: boolean; localMessage?: s
       if (lifetime.signal.aborted) return;
       if (action === 'remove') setAgents(previous => previous.filter(item => item.id !== node.id));
       else setAgents(previous => previous.map(item => item.id === node.id ? { ...item, display_name: name } : item));
-      setNotice(action === 'remove' ? t('nodes.removed') : t('nodes.nameSaved'));
+      setNotice(action === 'remove' ? t(iMap.nodes.removed) : t(iMap.nodes.nameSaved));
       dialog?.close();
       await refresh(true);
     } catch (cause) {
@@ -131,9 +131,9 @@ export function NodeDirectory(props: { localExecution: boolean; localMessage?: s
   });
 
   return <>
-    <PageHeader class={styles.heading} title={t('nav.nodes')} description={t('nodes.intro')}>
+    <PageHeader class={styles.heading} title={t(iMap.nav.nodes)} description={t(iMap.nodes.intro)}>
       <div class={styles.actions}>
-        <button type="button" onClick={() => void refresh()} disabled={loading()}>{t('pipeline.refresh')}</button>
+        <button type="button" onClick={() => void refresh()} disabled={loading()}>{t(iMap.pipeline.refresh)}</button>
         <NodeEnrollment serverVersion={props.serverVersion} refresh={() => void refresh(true)} confirmSession={props.confirmSession} />
       </div>
     </PageHeader>
@@ -143,25 +143,25 @@ export function NodeDirectory(props: { localExecution: boolean; localMessage?: s
     <Show when={healthError()}><p class="error" role="status">{healthError()}</p></Show>
     <section class="panel">
       <div class={styles.filters}>
-        <label>{t('nodes.search')}<input type="search" placeholder={t('nodes.searchBy')} value={query()} onInput={event => setQuery(event.currentTarget.value)} /></label>
-        <label>{t('nodes.connection')}<select value={contact()} onChange={event => setContact(event.currentTarget.value)}>
-          <option value="">{t('nodes.all')}</option>
+        <label>{t(iMap.nodes.search)}<input type="search" placeholder={t(iMap.nodes.searchBy)} value={query()} onInput={event => setQuery(event.currentTarget.value)} /></label>
+        <label>{t(iMap.nodes.connection)}<select value={contact()} onChange={event => setContact(event.currentTarget.value)}>
+          <option value="">{t(iMap.nodes.all)}</option>
           <For each={Object.entries(contactLabels)}>{([key, value]) => <option value={key}>{t(value)}</option>}</For>
         </select></label>
       </div>
-      <Show when={nodes().length > 0} fallback={<p role="status">{t('nodes.noMatch')}</p>}>
+      <Show when={nodes().length > 0} fallback={<p role="status">{t(iMap.nodes.noMatch)}</p>}>
         <ul class={styles.nodes}>
           <For each={nodes()}>{node => <li class={styles.node}>
             <div>
               <a href={`/nodes/${encodeURIComponent(node.id)}/overview`}
                 onClick={event => props.navigate(event, event.currentTarget.getAttribute('href')!)}>{node.display_name || node.id}</a>
-              <Show when={node.id !== 'local'}><small>{node.display_name ? node.id + ' · ' : ''}{node.version ? 'Agent ' + node.version : t('nodes.noVersion')}</small></Show>
+              <Show when={node.id !== 'local'}><small>{node.display_name ? node.id + ' · ' : ''}{node.version ? 'Agent ' + node.version : t(iMap.nodes.noVersion)}</small></Show>
             </div>
-            <span class={styles.status} data-contact={node.state}>{t(contactLabels[node.state] || 'nodes.noContact')}</span>
-            <small class={styles.contact}>{t('nodes.lastContact')} {node.lastContact ? date.format(new Date(node.lastContact)) : '—'}</small>
+            <span class={styles.status} data-contact={node.state}>{t(contactLabels[node.state] || iMap.nodes.noContact)}</span>
+            <small class={styles.contact}>{t(iMap.nodes.lastContact)} {node.lastContact ? date.format(new Date(node.lastContact)) : '—'}</small>
             <Show when={node.id !== 'local'}><div class={styles.actions}>
-              <button type="button" onClick={event => open({ action: 'rename', node }, event.currentTarget)}>{t('nodes.rename')}</button>
-              <button type="button" onClick={event => open({ action: 'remove', node }, event.currentTarget)}>{t('nodes.remove')}</button>
+              <button type="button" onClick={event => open({ action: 'rename', node }, event.currentTarget)}>{t(iMap.nodes.rename)}</button>
+              <button type="button" onClick={event => open({ action: 'remove', node }, event.currentTarget)}>{t(iMap.nodes.remove)}</button>
             </div></Show>
           </li>}</For>
         </ul>
@@ -171,17 +171,17 @@ export function NodeDirectory(props: { localExecution: boolean; localMessage?: s
       onCancel={event => { if (saving()) event.preventDefault(); }}
       onClose={() => { setDraft(undefined); opener?.focus(); }}>
       <Show when={draft()} keyed>{current => <form method="post" onSubmit={save}>
-        <h2 id="node-change">{current.action === 'rename' ? t('nodes.editName') : t('nodes.removeAgent')} · {current.node.id}</h2>
+        <h2 id="node-change">{current.action === 'rename' ? t(iMap.nodes.editName) : t(iMap.nodes.removeAgent)} · {current.node.id}</h2>
         <Show when={current.action === 'rename'} fallback={
-          <p>{t('nodes.removeEffect')}</p>
+          <p>{t(iMap.nodes.removeEffect)}</p>
         }>
-          <label>{t('nodes.optionalName')}<input name="display_name" maxlength="128"
+          <label>{t(iMap.nodes.optionalName)}<input name="display_name" maxlength="128"
             defaultValue={current.node.display_name || ''} /></label>
         </Show>
         <Show when={saveError()}><Notice>{saveError()}</Notice></Show>
         <div class={styles.actions}>
-          <button type="button" autofocus disabled={saving()} onClick={() => dialog?.close()}>{t('common.cancel')}</button>
-          <button class="primary" type="submit" disabled={saving()}>{current.action === 'rename' ? t('common.save') : t('nodes.confirmRemoval')}</button>
+          <button type="button" autofocus disabled={saving()} onClick={() => dialog?.close()}>{t(iMap.common.cancel)}</button>
+          <button class="primary" type="submit" disabled={saving()}>{current.action === 'rename' ? t(iMap.common.save) : t(iMap.nodes.confirmRemoval)}</button>
         </div>
       </form>}</Show>
     </dialog>

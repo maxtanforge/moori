@@ -1,3 +1,4 @@
+import { iMap } from '../../i18n/locales/generated/iMap';
 import { createFeedback } from '../../i18n/feedback';
 import { t, formatMessage } from '../../i18n/locales';
 import { Notice } from '../../ui/components/Notice';
@@ -51,7 +52,7 @@ export function ContainerLogs(props: {
     const lines = log().split('\n');
     const search = query().trim().toLowerCase();
     const matched = lines.filter(line => line.toLowerCase().includes(search));
-    return { text: matched.join('\n') || t('access.noLogMatch'), count: formatMessage('access.matchCount', { matched: matched.length, total: lines.length }) };
+    return { text: matched.join('\n') || t(iMap.access.noLogMatch), count: formatMessage(iMap.access.matchCount, { matched: matched.length, total: lines.length }) };
   });
 
   function publish(text: string) {
@@ -75,7 +76,7 @@ export function ContainerLogs(props: {
     };
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(45000)]);
     const job = await waitForOperation(props.node, await submit<LogResult>(props.node, command, deadline), deadline);
-    if (job.state !== 'succeeded') throw new Error(job.error || t('access.missingLogs'));
+    if (job.state !== 'succeeded') throw new Error(job.error || t(iMap.access.missingLogs));
     signal.throwIfAborted();
     const result = bound(job.result?.log || '', command.tail);
     publish(result.text);
@@ -102,7 +103,7 @@ export function ContainerLogs(props: {
     }
     if (!response.ok || !response.body || response.headers.get('Content-Type')?.split(';')[0] !== 'text/plain') {
       await response.body?.cancel().catch(() => {});
-      throw new APIError(response.status, t('access.streamFailed'));
+      throw new APIError(response.status, t(iMap.access.streamFailed));
     }
     signal.throwIfAborted();
     const reader = response.body.getReader();
@@ -110,7 +111,7 @@ export function ContainerLogs(props: {
     const cancel = () => void reader.cancel().catch(() => {});
     signal.addEventListener('abort', cancel, { once: true });
     publish('');
-    setStatus(t('access.streamConnected'));
+    setStatus(t(iMap.access.streamConnected));
     let buffer = '';
     let clipped = false;
     let frame: number | undefined;
@@ -118,7 +119,7 @@ export function ContainerLogs(props: {
       frame = undefined;
       if (signal.aborted) return;
       publish(buffer);
-      if (clipped) setStatus(t('access.streamBounded'));
+      if (clipped) setStatus(t(iMap.access.streamBounded));
     };
     try {
       for (;;) {
@@ -148,15 +149,15 @@ export function ContainerLogs(props: {
     const signal = controller.signal;
     setFailure('');
     setReadingSnapshot(mode !== 'live');
-    setStatus(mode === 'live' ? t('access.connectingLogs') : t('access.readingSnapshot'));
+    setStatus(mode === 'live' ? t(iMap.access.connectingLogs) : t(iMap.access.readingSnapshot));
     try {
       if (mode === 'live') {
         await stream(signal);
       } else {
         const truncated = await snapshot(signal);
         setStatus([
-          live() ? t('access.polling') : t('access.paused'),
-          truncated ? t('access.truncated') : '',
+          live() ? t(iMap.access.polling) : t(iMap.access.paused),
+          truncated ? t(iMap.access.truncated) : '',
         ].filter(Boolean).join(' '));
       }
     } catch (error) {
@@ -168,7 +169,7 @@ export function ContainerLogs(props: {
         return;
       }
       if (mode !== 'live') {
-        setStatus(live() ? t('access.reload') : t('access.paused'));
+        setStatus(live() ? t(iMap.access.reload) : t(iMap.access.paused));
         setFailure(() => describeError(error));
       }
     } finally {
@@ -178,7 +179,7 @@ export function ContainerLogs(props: {
         if (live()) {
           if (mode === 'live') {
             retryAt = Date.now() + 30000;
-            setStatus(t('access.fallback'));
+            setStatus(t(iMap.access.fallback));
             timer = setTimeout(() => void read('fallback'), 300);
           } else {
             timer = setTimeout(() => void read(preferred()), 3000);
@@ -193,7 +194,7 @@ export function ContainerLogs(props: {
     if (clear) publish('');
     retryAt = 0;
     if (live()) void read(preferred());
-    else setStatus(t('access.pausedRefresh'));
+    else setStatus(t(iMap.access.pausedRefresh));
   }
 
   function download() {
@@ -218,24 +219,24 @@ export function ContainerLogs(props: {
   });
   onCleanup(() => { lifetime.abort(); stop(); });
 
-  return <section class="panel" aria-label={t('access.logs')}>
-    <a href={props.back} onClick={event => props.navigate(event, props.back)}>{t('monitor.backContainer')}</a>
-    <h2>{t('access.logsPrefix')} {props.name}</h2>
+  return <section class="panel" aria-label={t(iMap.access.logs)}>
+    <a href={props.back} onClick={event => props.navigate(event, props.back)}>{t(iMap.monitor.backContainer)}</a>
+    <h2>{t(iMap.access.logsPrefix)} {props.name}</h2>
     <div class={styles.toolbar}>
-      <label>{t('access.filterLogs')}<input type="search" value={query()} onInput={event => setQuery(event.currentTarget.value)} maxlength="200" /></label>
-      <label>{t('access.scope')}<select value={allRuns() ? 'all' : 'current'} onChange={event => { setAllRuns(event.currentTarget.value === 'all'); restart(true); }}>
-        <option value="current">{t('access.currentRun')}</option><option value="all">{t('access.allRuns')}</option>
+      <label>{t(iMap.access.filterLogs)}<input type="search" value={query()} onInput={event => setQuery(event.currentTarget.value)} maxlength="200" /></label>
+      <label>{t(iMap.access.scope)}<select value={allRuns() ? 'all' : 'current'} onChange={event => { setAllRuns(event.currentTarget.value === 'all'); restart(true); }}>
+        <option value="current">{t(iMap.access.currentRun)}</option><option value="all">{t(iMap.access.allRuns)}</option>
       </select></label>
-      <label>{t('access.tail')}<select value={String(tail())} onChange={event => { setTail(Number(event.currentTarget.value)); restart(); }}>
-        <For each={[100, 200, 500, 1000]}>{lines => <option value={lines}>{lines} {t('access.lines')}</option>}</For>
+      <label>{t(iMap.access.tail)}<select value={String(tail())} onChange={event => { setTail(Number(event.currentTarget.value)); restart(); }}>
+        <For each={[100, 200, 500, 1000]}>{lines => <option value={lines}>{lines} {t(iMap.access.lines)}</option>}</For>
       </select></label>
-      <label class={styles.check}><input type="checkbox" checked={timestamps()} onChange={event => { setTimestamps(event.currentTarget.checked); restart(true); }} /> {t('access.timestamps')}</label>
-      <label class={styles.check}><input type="checkbox" role="switch" checked={live()} onChange={event => { setLive(event.currentTarget.checked); restart(); }} /> {t('access.live')}</label>
-      <button onClick={() => void read('snapshot')} disabled={readingSnapshot()}>{t('access.refreshLogs')}</button>
-      <button onClick={download} disabled={!log()}>{t('access.downloadLogs')}</button>
+      <label class={styles.check}><input type="checkbox" checked={timestamps()} onChange={event => { setTimestamps(event.currentTarget.checked); restart(true); }} /> {t(iMap.access.timestamps)}</label>
+      <label class={styles.check}><input type="checkbox" role="switch" checked={live()} onChange={event => { setLive(event.currentTarget.checked); restart(); }} /> {t(iMap.access.live)}</label>
+      <button onClick={() => void read('snapshot')} disabled={readingSnapshot()}>{t(iMap.access.refreshLogs)}</button>
+      <button onClick={download} disabled={!log()}>{t(iMap.access.downloadLogs)}</button>
     </div>
     <p class="muted" role="status">{[status(), filtered().count].filter(Boolean).join(' · ')}</p>
     {failure() && <Notice>{failure()}</Notice>}
-    <pre class={styles.output} ref={output} tabindex="0" aria-label={t('access.output')}>{filtered().text || t('access.noLogs')}</pre>
+    <pre class={styles.output} ref={output} tabindex="0" aria-label={t(iMap.access.output)}>{filtered().text || t(iMap.access.noLogs)}</pre>
   </section>;
 }

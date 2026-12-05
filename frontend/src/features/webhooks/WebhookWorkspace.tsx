@@ -1,3 +1,4 @@
+import { iMap } from '../../i18n/locales/generated/iMap';
 import { useLocation } from '@solidjs/router';
 import { useLeaveConfirmation } from '../../app/leaveConfirmation';
 import { createFeedback } from '../../i18n/feedback';
@@ -81,13 +82,13 @@ export function WebhookWorkspace(props: {
     }
   }
 
-  useLeaveConfirmation(() => !!credential(), () => t('webhook.leaveToken'));
+  useLeaveConfirmation(() => !!credential(), () => t(iMap.webhook.leaveToken));
   onSettled(() => {
     void refresh();
     void Promise.all([readPages<NodeChoice>('/api/v1/agents', lifetime.signal), readPages<Registry>('/api/v1/registries', lifetime.signal)])
       .then(([agents, stores]) => {
         if (lifetime.signal.aborted) return;
-        const local = { id: 'local', generation: 1, display_name: t('pipeline.localDocker') };
+        const local = { id: 'local', generation: 1, display_name: t(iMap.pipeline.localDocker) };
         const choices = props.localExecution ? [local, ...agents] : agents;
         setNodes(choices);
         setRegistries(stores);
@@ -126,10 +127,10 @@ export function WebhookWorkspace(props: {
       void request<Environment>('/api/v1/ci/container-target?' + params, { signal }).then(item => {
         if (signal.aborted) return;
         if (!item.assignment_mismatch && item.instance_id) setBinding(item);
-        else setBindingIssue(() => t('webhook.bindingMismatch'));
+        else setBindingIssue(() => t(iMap.webhook.bindingMismatch));
       }).catch(cause => {
         if (signal.aborted) return;
-        if (cause instanceof APIError && cause.status === 404) setBindingIssue(() => t('webhook.noEnvironment'));
+        if (cause instanceof APIError && cause.status === 404) setBindingIssue(() => t(iMap.webhook.noEnvironment));
         else void report(cause, setBindingIssue);
       });
     }, 250);
@@ -161,7 +162,7 @@ export function WebhookWorkspace(props: {
       queueMicrotask(() => tokenField?.focus());
     } catch (cause) {
       if (cause instanceof APIError && cause.status === 409) {
-        setIssue(() => t('webhook.conflict'));
+        setIssue(() => t(iMap.webhook.conflict));
       } else await report(cause);
     } finally {
       if (!lifetime.signal.aborted) setSaving(false);
@@ -172,11 +173,11 @@ export function WebhookWorkspace(props: {
     if (!field) return;
     try {
       await navigator.clipboard.writeText(field.value);
-      setNotice(() => t('pipeline.copied'));
+      setNotice(() => t(iMap.pipeline.copied));
     } catch {
       field.focus();
       field.select();
-      setNotice(() => t('pipeline.copySelected'));
+      setNotice(() => t(iMap.pipeline.copySelected));
     }
   }
 
@@ -189,7 +190,7 @@ export function WebhookWorkspace(props: {
       await request(endpoint + '/' + encodeURIComponent(hook.id), { method: 'DELETE', signal: lifetime.signal });
       if (lifetime.signal.aborted) return;
       setHooks(old => old.filter(item => item.id !== hook.id));
-      setNotice(() => t('webhook.revoked'));
+      setNotice(() => t(iMap.webhook.revoked));
       revokeDialog?.close();
     } catch (cause) {
       await report(cause, setRevokeError);
@@ -199,66 +200,66 @@ export function WebhookWorkspace(props: {
   }
 
   return <>
-    <PageHeader class={styles.heading} title={props.create ? t('webhook.createRelease') : t('webhook.management')}>
-      <Show when={props.create} fallback={<a class="primary" href={webhooksPath + '/new'} onClick={event => props.navigate(event, webhooksPath + '/new')}>{t('webhook.newHook')}</a>}>
-        <a href={webhooksPath} onClick={event => props.navigate(event, webhooksPath)}>{t('webhook.back')}</a>
+    <PageHeader class={styles.heading} title={props.create ? t(iMap.webhook.createRelease) : t(iMap.webhook.management)}>
+      <Show when={props.create} fallback={<a class="primary" href={webhooksPath + '/new'} onClick={event => props.navigate(event, webhooksPath + '/new')}>{t(iMap.webhook.newHook)}</a>}>
+        <a href={webhooksPath} onClick={event => props.navigate(event, webhooksPath)}>{t(iMap.webhook.back)}</a>
       </Show>
     </PageHeader>
     <Show when={notice()}><p role="status">{notice()}</p></Show>
     <Show when={issue()}><Notice>{issue()}</Notice></Show>
     <Show when={props.create} fallback={<section class="panel">
-      <label>{t('webhook.search')}<input type="search" value={query()} onInput={event => setQuery(event.currentTarget.value)} /></label>
-      <ul class={styles.list}><For each={results()} fallback={<li>{loading() ? t('webhook.loading') : t('webhook.noMatch')}</li>}>{hook => <li>
-        <div><strong>{hook.container}</strong><small><code>{hook.id}</code></small><small>{hook.node} · {formatMessage('pipeline.nodeGeneration', { generation: hook.generation })}</small></div>
-        <div><code>{hook.repository}</code><small>{hook.registry_name || t('webhook.automatic')}</small></div>
-        <span>{hook.instance_id ? hook.project + ' / ' + hook.target + (hook.environment_current ? '' : " " + t('webhook.invalidBinding')) : t('webhook.noVolumeGrant')}</span>
-        <button type="button" aria-label={t('webhook.revokePrefix') + " " + hook.container}
-          onClick={event => { opener = event.currentTarget; setRevoking(hook); setRevokeError(''); revokeDialog?.showModal(); }}>{t('pipeline.revoke')}</button>
+      <label>{t(iMap.webhook.search)}<input type="search" value={query()} onInput={event => setQuery(event.currentTarget.value)} /></label>
+      <ul class={styles.list}><For each={results()} fallback={<li>{loading() ? t(iMap.webhook.loading) : t(iMap.webhook.noMatch)}</li>}>{hook => <li>
+        <div><strong>{hook.container}</strong><small><code>{hook.id}</code></small><small>{hook.node} · {formatMessage(iMap.pipeline.nodeGeneration, { generation: hook.generation })}</small></div>
+        <div><code>{hook.repository}</code><small>{hook.registry_name || t(iMap.webhook.automatic)}</small></div>
+        <span>{hook.instance_id ? hook.project + ' / ' + hook.target + (hook.environment_current ? '' : " " + t(iMap.webhook.invalidBinding)) : t(iMap.webhook.noVolumeGrant)}</span>
+        <button type="button" aria-label={t(iMap.webhook.revokePrefix) + " " + hook.container}
+          onClick={event => { opener = event.currentTarget; setRevoking(hook); setRevokeError(''); revokeDialog?.showModal(); }}>{t(iMap.pipeline.revoke)}</button>
       </li>}</For></ul>
     </section>}>
       <section class="panel">
         <Show when={credential()} fallback={<form method="post" class={styles.form} onSubmit={createHook}>
-          <label>{t('pipeline.node')}<select name="node" required value={selectedNode()} disabled={saving()} onChange={event => setSelectedNode(event.currentTarget.value)}>
-            <option value="">{t('webhook.chooseNode')}</option>
+          <label>{t(iMap.pipeline.node)}<select name="node" required value={selectedNode()} disabled={saving()} onChange={event => setSelectedNode(event.currentTarget.value)}>
+            <option value="">{t(iMap.webhook.chooseNode)}</option>
             <For each={nodes()}>{item => <option value={item.id}>{item.display_name || item.id}</option>}</For>
           </select></label>
-          <label>{t('pipeline.containerName')}<input name="container" value={container()} required maxlength="128" pattern={namePattern}
+          <label>{t(iMap.pipeline.containerName)}<input name="container" value={container()} required maxlength="128" pattern={namePattern}
             list="hook-containers" onInput={event => setContainer(event.currentTarget.value)} /></label>
           <datalist id="hook-containers"><For each={names()}>{item => <option value={item.name}>{item.image}</option>}</For></datalist>
-          <label>{t('webhook.volumeEnv')}<select name="instance_id" disabled={!binding() || saving()} value={useBinding()}
+          <label>{t(iMap.webhook.volumeEnv)}<select name="instance_id" disabled={!binding() || saving()} value={useBinding()}
             onChange={event => setUseBinding(event.currentTarget.value)}>
-            <option value="">{t('webhook.noBinding')}</option>
+            <option value="">{t(iMap.webhook.noBinding)}</option>
             <Show when={binding()}>{item => <option value={item().instance_id}>{item().project} / {item().target}</option>}</Show>
           </select></label>
           <Show when={bindingIssue()}><p class="muted">{bindingIssue()}</p></Show>
-          <label>{t('pipeline.repository')}<input name="repository" required value={host()} maxlength="253" placeholder="registry.example.com:5000"
+          <label>{t(iMap.pipeline.repository)}<input name="repository" required value={host()} maxlength="253" placeholder="registry.example.com:5000"
             onInput={event => { setHost(event.currentTarget.value); setRegistryID(''); }} /></label>
-          <details><summary>{t('webhook.sharedCredential')}</summary>
-            <label>{t('webhook.credential')}<select value={registryID()} disabled={!matching().length || saving()} onChange={event => setRegistryID(event.currentTarget.value)}>
-              <option value="">{t('inventory.matchPath')}</option>
+          <details><summary>{t(iMap.webhook.sharedCredential)}</summary>
+            <label>{t(iMap.webhook.credential)}<select value={registryID()} disabled={!matching().length || saving()} onChange={event => setRegistryID(event.currentTarget.value)}>
+              <option value="">{t(iMap.inventory.matchPath)}</option>
               <For each={matching()}>{item => <option value={item.id}>{item.name}{item.repository_prefix ? ' · ' + item.repository_prefix : ''}</option>}</For>
             </select></label>
           </details>
-          <button type="submit" class="primary" disabled={!choice() || saving()}>{t('inventory.createHook')}</button>
+          <button type="submit" class="primary" disabled={!choice() || saving()}>{t(iMap.inventory.createHook)}</button>
         </form>}>{current =>
           <div class={styles.form}>
-            <h2>{t('webhook.created')}</h2><p>{t('webhook.saveToken')}</p>
+            <h2>{t(iMap.webhook.created)}</h2><p>{t(iMap.webhook.saveToken)}</p>
             <label>Webhook URL<input ref={urlField} readonly value={scopedURL(current().id)} /></label>
-            <button type="button" onClick={() => void copy(urlField)}>{t('webhook.copyUrl')}</button>
-            <label>{t('webhook.token')}<input ref={tokenField} readonly autocomplete="off" value={current().token} /></label>
-            <button type="button" onClick={() => void copy(tokenField)}>{t('nodes.copyToken')}</button>
-            <button type="button" class="primary" onClick={() => { setCredential(undefined); queueMicrotask(() => props.go(webhooksPath)); void refresh(); }}>{t('common.saved')}</button>
+            <button type="button" onClick={() => void copy(urlField)}>{t(iMap.webhook.copyUrl)}</button>
+            <label>{t(iMap.webhook.token)}<input ref={tokenField} readonly autocomplete="off" value={current().token} /></label>
+            <button type="button" onClick={() => void copy(tokenField)}>{t(iMap.nodes.copyToken)}</button>
+            <button type="button" class="primary" onClick={() => { setCredential(undefined); queueMicrotask(() => props.go(webhooksPath)); void refresh(); }}>{t(iMap.common.saved)}</button>
           </div>
         }</Show>
       </section>
     </Show>
     <dialog ref={revokeDialog} class={styles.dialog} aria-labelledby="revoke-webhook"
       onCancel={event => { if (saving()) event.preventDefault(); }} onClose={() => { setRevoking(undefined); opener?.focus(); }}>
-      <h2 id="revoke-webhook">{t('webhook.revokePrefix')} {revoking()?.container}</h2>
-      <p>{t('webhook.revokeEffect')}</p>
+      <h2 id="revoke-webhook">{t(iMap.webhook.revokePrefix)} {revoking()?.container}</h2>
+      <p>{t(iMap.webhook.revokeEffect)}</p>
       <Show when={revokeError()}><Notice>{revokeError()}</Notice></Show>
-      <div class={styles.actions}><button type="button" autofocus disabled={saving()} onClick={() => revokeDialog?.close()}>{t('common.cancel')}</button>
-        <button type="button" class="primary" disabled={saving()} onClick={() => void revoke()}>{t('pipeline.confirmRevoke')}</button></div>
+      <div class={styles.actions}><button type="button" autofocus disabled={saving()} onClick={() => revokeDialog?.close()}>{t(iMap.common.cancel)}</button>
+        <button type="button" class="primary" disabled={saving()} onClick={() => void revoke()}>{t(iMap.pipeline.confirmRevoke)}</button></div>
     </dialog>
   </>;
 }

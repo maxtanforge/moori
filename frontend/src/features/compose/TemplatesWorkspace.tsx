@@ -1,3 +1,4 @@
+import { iMap } from '../../i18n/locales/generated/iMap';
 import { useLocation } from '@solidjs/router';
 import { useLeaveConfirmation } from '../../app/leaveConfirmation';
 import { createFeedback } from '../../i18n/feedback';
@@ -23,14 +24,14 @@ function TemplateEditor(props: {
   const [issue, setIssue] = createFeedback();
   const lifetime = new AbortController();
   onCleanup(() => lifetime.abort());
-  useLeaveConfirmation(() => dirty, () => t('compose.leaveTemplate'));
+  useLeaveConfirmation(() => dirty, () => t(iMap.compose.leaveTemplate));
 
   async function upload(input: HTMLInputElement) {
     const file = input.files?.[0];
     if (!file) return;
     setIssue('');
     if (file.size > maxCompose) {
-      setIssue(() => t('compose.fileLimit'));
+      setIssue(() => t(iMap.compose.fileLimit));
       input.value = '';
       return;
     }
@@ -54,7 +55,7 @@ function TemplateEditor(props: {
     const lines = (name: string) => field(name).split(/\r?\n/).map(text => text.trim()).filter(Boolean);
     const pairs = (name: string) => lines(name).map(text => {
       const fields = text.split(':').map(part => part.trim());
-      if (fields.length !== 2 || !fields[0] || !fields[1]) throw new Error(t('compose.parameterFormat') + " " + text);
+      if (fields.length !== 2 || !fields[0] || !fields[1]) throw new Error(t(iMap.compose.parameterFormat) + " " + text);
       return fields;
     });
     setSaving(true);
@@ -62,7 +63,7 @@ function TemplateEditor(props: {
     try {
       const parameters: TemplateParameters = {
         ports: pairs('ports').map(([service, port]) => {
-          if (!/^\d+$/.test(port) || !Number.isSafeInteger(Number(port))) throw new Error(t('compose.portIndex'));
+          if (!/^\d+$/.test(port) || !Number.isSafeInteger(Number(port))) throw new Error(t(iMap.compose.portIndex));
           return { service, port: Number(port) };
         }),
         environment: pairs('environment').map(([service, key]) => ({ service, key })),
@@ -70,7 +71,7 @@ function TemplateEditor(props: {
         networks: lines('networks').map(key => ({ key })),
       };
       if (!props.source && (!content.trim() || new TextEncoder().encode(content).length > maxCompose)) {
-        throw new Error(t('compose.yamlLimit'));
+        throw new Error(t(iMap.compose.yamlLimit));
       }
       const body: TemplateInput = { parameters, ...(props.source ? { source: props.source } : { compose: content }) };
       if (!props.item) Object.assign(body, { name: field('name'), description: field('description') });
@@ -90,25 +91,25 @@ function TemplateEditor(props: {
   };
 
   return <section class="panel">
-    <h2>{props.item ? t('compose.uploadFor') + " " + props.item.name : t('compose.newTemplate')}</h2>
+    <h2>{props.item ? t(iMap.compose.uploadFor) + " " + props.item.name : t(iMap.compose.newTemplate)}</h2>
     <form class={styles.form} method="post" onSubmit={save} onInput={() => dirty = true}>
       <Show when={!props.item}>
-        <label>{t('compose.templateName')}<input name="name" required maxlength="128" disabled={saving()} /></label>
-        <label>{t('compose.description')}<input name="description" maxlength="2048" disabled={saving()} /></label>
+        <label>{t(iMap.compose.templateName)}<input name="name" required maxlength="128" disabled={saving()} /></label>
+        <label>{t(iMap.compose.description)}<input name="description" maxlength="2048" disabled={saving()} /></label>
       </Show>
       <Show when={props.source} fallback={<>
-        <label>{t('compose.yamlDigest')}<textarea name="compose" class={styles.yaml} rows="14" value={yaml()} required
+        <label>{t(iMap.compose.yamlDigest)}<textarea name="compose" class={styles.yaml} rows="14" value={yaml()} required
           disabled={saving()} spellcheck={false} onInput={event => setYAML(event.currentTarget.value)} /></label>
-        <label>{t('compose.uploadFile')}<input type="file" accept=".yml,.yaml,.json" disabled={saving()} onChange={event => void upload(event.currentTarget)} /></label>
-      </>}>{source => <p>{formatMessage('compose.fromDeployment', { deployment: source().deployment })}</p>}</Show>
-      <details><summary>{t('compose.parameters')}</summary>
-        <label>{t('compose.portParameters')}<textarea name="ports" placeholder="web:0" rows="2" disabled={saving()} /></label>
-        <label>{t('compose.environmentParameters')}<textarea name="environment" placeholder="web:APP_URL" rows="2" disabled={saving()} /></label>
-        <label>{t('compose.volumeParameters')}<textarea name="volumes" placeholder="data" rows="2" disabled={saving()} /></label>
-        <label>{t('compose.networkParameters')}<textarea name="networks" placeholder="frontend" rows="2" disabled={saving()} /></label>
+        <label>{t(iMap.compose.uploadFile)}<input type="file" accept=".yml,.yaml,.json" disabled={saving()} onChange={event => void upload(event.currentTarget)} /></label>
+      </>}>{source => <p>{formatMessage(iMap.compose.fromDeployment, { deployment: source().deployment })}</p>}</Show>
+      <details><summary>{t(iMap.compose.parameters)}</summary>
+        <label>{t(iMap.compose.portParameters)}<textarea name="ports" placeholder="web:0" rows="2" disabled={saving()} /></label>
+        <label>{t(iMap.compose.environmentParameters)}<textarea name="environment" placeholder="web:APP_URL" rows="2" disabled={saving()} /></label>
+        <label>{t(iMap.compose.volumeParameters)}<textarea name="volumes" placeholder="data" rows="2" disabled={saving()} /></label>
+        <label>{t(iMap.compose.networkParameters)}<textarea name="networks" placeholder="frontend" rows="2" disabled={saving()} /></label>
       </details>
       <Show when={issue()}><Notice>{issue()}</Notice></Show>
-      <button type="submit" class="primary" disabled={saving()}>{t('compose.save')}</button>
+      <button type="submit" class="primary" disabled={saving()}>{t(iMap.compose.save)}</button>
     </form>
   </section>;
 }
@@ -159,32 +160,32 @@ export function TemplatesWorkspace(props: {
 
   function saved(item: Template) {
     setTemplates(old => [...old.filter(current => current.id !== item.id), item]);
-    setNotice(() => t('compose.templateSaved'));
+    setNotice(() => t(iMap.compose.templateSaved));
     props.go(templatesPath, true);
   }
 
   return <>
-    <PageHeader class={styles.heading} title={t('nav.templates')}>
-      <Show when={props.route} fallback={<a href={templatesPath + '/new'} onClick={event => props.navigate(event, templatesPath + '/new')}>{t('compose.createTemplate')}</a>}>
-        <a href={templatesPath} onClick={event => props.navigate(event, templatesPath)}>{t('compose.backTemplates')}</a>
+    <PageHeader class={styles.heading} title={t(iMap.nav.templates)}>
+      <Show when={props.route} fallback={<a href={templatesPath + '/new'} onClick={event => props.navigate(event, templatesPath + '/new')}>{t(iMap.compose.createTemplate)}</a>}>
+        <a href={templatesPath} onClick={event => props.navigate(event, templatesPath)}>{t(iMap.compose.backTemplates)}</a>
       </Show>
     </PageHeader>
     <Show when={notice()}><p role="status">{notice()}</p></Show>
     <Show when={issue()}><Notice>{issue()}</Notice></Show>
     <Switch fallback={<section class="panel">
       <div class={styles.toolbar}>
-        <label>{t('compose.searchTemplates')}<input type="search" value={query()} onInput={event => setQuery(event.currentTarget.value)} /></label>
-        <button type="button" disabled={loading()} onClick={() => void refresh()}>{t('pipeline.refresh')}</button>
+        <label>{t(iMap.compose.searchTemplates)}<input type="search" value={query()} onInput={event => setQuery(event.currentTarget.value)} /></label>
+        <button type="button" disabled={loading()} onClick={() => void refresh()}>{t(iMap.pipeline.refresh)}</button>
       </div>
       <ul class={styles.versions}>
-        <For each={filtered()} fallback={<li>{loading() ? t('compose.loadingTemplates') : t('compose.noMatch')}</li>}>{item => {
+        <For each={filtered()} fallback={<li>{loading() ? t(iMap.compose.loadingTemplates) : t(iMap.compose.noMatch)}</li>}>{item => {
           const add = templatesPath + '/' + encodeURIComponent(item.id) + '/versions/new';
           return <li>
             <strong>{item.name}</strong><p>{item.description}</p>
-            <a href={add} onClick={event => props.navigate(event, add)}>{t('compose.uploadVersion')}</a>
+            <a href={add} onClick={event => props.navigate(event, add)}>{t(iMap.compose.uploadVersion)}</a>
             <ol><For each={item.versions}>{version => {
               const path = templateVersionPath(item, version);
-              return <li><a href={path} onClick={event => props.navigate(event, path)}>{t('compose.deployVersion')}{version.version}</a>
+              return <li><a href={path} onClick={event => props.navigate(event, path)}>{t(iMap.compose.deployVersion)}{version.version}</a>
                 {' · '}{date.format(new Date(version.createdAt))}{' · '}<code>{version.digest}</code></li>;
             }}</For></ol>
           </li>;
@@ -195,12 +196,12 @@ export function TemplatesWorkspace(props: {
           <TemplateEditor source={source(entry.search)} saved={saved} confirmSession={props.confirmSession} />
         }</Show></Match>
       <Match when={props.route?.kind === 'version'}>
-        <Show when={selected()} fallback={<p role="status">{loading() ? t('compose.loadingTemplates') : t('compose.missingTemplate')}</p>}>
+        <Show when={selected()} fallback={<p role="status">{loading() ? t(iMap.compose.loadingTemplates) : t(iMap.compose.missingTemplate)}</p>}>
           {item => <TemplateEditor item={item()} saved={saved} confirmSession={props.confirmSession} />}
         </Show>
       </Match>
       <Match when={props.route?.kind === 'deploy'}>
-        <Show when={version()} fallback={<p role="status">{loading() ? t('compose.loadingTemplates') : t('compose.missingVersion')}</p>}>{entry =>
+        <Show when={version()} fallback={<p role="status">{loading() ? t(iMap.compose.loadingTemplates) : t(iMap.compose.missingVersion)}</p>}>{entry =>
           <TemplateDeploy item={selected()!} version={entry()} go={props.go} confirmSession={props.confirmSession} />
         }</Show>
       </Match>

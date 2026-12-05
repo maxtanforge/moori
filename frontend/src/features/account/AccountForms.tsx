@@ -1,3 +1,4 @@
+import { iMap } from '../../i18n/locales/generated/iMap';
 import { Notice } from '../../ui/components/Notice';
 import { t } from '../../i18n/locales';
 import type { JSX } from '@solidjs/web';
@@ -33,12 +34,12 @@ export function SignIn(props: { username: string; notice: string; signedIn: () =
   };
 
   return <form class="panel login" method="post" onSubmit={submit}>
-    <h1>{t('account.loginHeading')}</h1>
+    <h1>{t(iMap.account.loginHeading)}</h1>
     <Show when={props.notice}><p role="status">{props.notice}</p></Show>
-    <label>{t('account.user')}<input name="username" defaultValue={props.username} autocomplete="username" required maxlength="64" /></label>
-    <label>{t('account.password')}<input type="password" name="password" autocomplete="current-password" required /></label>
+    <label>{t(iMap.account.user)}<input name="username" defaultValue={props.username} autocomplete="username" required maxlength="64" /></label>
+    <label>{t(iMap.account.password)}<input type="password" name="password" autocomplete="current-password" required /></label>
     <Show when={error()}>{issue => <Notice>{issue().message()}</Notice>}</Show>
-    <button class="primary" disabled={submitting()}>{submitting() ? t('account.signingIn') : t('account.signIn')}</button>
+    <button class="primary" disabled={submitting()}>{submitting() ? t(iMap.account.signingIn) : t(iMap.account.signIn)}</button>
   </form>;
 }
 
@@ -52,11 +53,11 @@ export function InitialSetup(props: { signedIn: () => Promise<void>; alreadyInit
     const fields = new FormData(form);
     const password = String(fields.get('password') || '');
     if (password !== fields.get('confirmation')) {
-      setError({ message: () => t('account.mismatch') });
+      setError({ message: () => t(iMap.account.mismatch) });
       return;
     }
     if (!validPassword(password)) {
-      setError({ message: () => t('account.invalidLength') });
+      setError({ message: () => t(iMap.account.invalidLength) });
       return;
     }
     setSubmitting(true);
@@ -74,13 +75,13 @@ export function InitialSetup(props: { signedIn: () => Promise<void>; alreadyInit
   };
 
   return <form class="panel login" method="post" onSubmit={submit}>
-    <h1>{t('account.setup')}</h1>
-    <label>{t('account.admin')}<input name="username" defaultValue="admin" required autocomplete="username" maxlength="64" pattern={usernamePattern} /></label>
-    <label>{t('account.password')}<input name="password" type="password" required autocomplete="new-password" maxlength="1024" /></label>
-    <label>{t('account.confirm')}<input name="confirmation" type="password" required autocomplete="new-password" maxlength="1024" /></label>
-    <p class="muted">{t('account.guidance')}</p>
+    <h1>{t(iMap.account.setup)}</h1>
+    <label>{t(iMap.account.admin)}<input name="username" defaultValue="admin" required autocomplete="username" maxlength="64" pattern={usernamePattern} /></label>
+    <label>{t(iMap.account.password)}<input name="password" type="password" required autocomplete="new-password" maxlength="1024" /></label>
+    <label>{t(iMap.account.confirm)}<input name="confirmation" type="password" required autocomplete="new-password" maxlength="1024" /></label>
+    <p class="muted">{t(iMap.account.guidance)}</p>
     <Show when={error()}>{issue => <Notice>{issue().message()}</Notice>}</Show>
-    <button class="primary" disabled={submitting()}>{submitting() ? t('account.creating') : t('account.create')}</button>
+    <button class="primary" disabled={submitting()}>{submitting() ? t(iMap.account.creating) : t(iMap.account.create)}</button>
   </form>;
 }
 
@@ -95,11 +96,11 @@ export function AccountSettings(props: { username: string; saved: (username: str
     const username = String(fields.get('username') || '').trim();
     const replacement = String(fields.get('replacement') || '');
     if (replacement !== fields.get('confirmation')) {
-      setError({ message: () => t('account.newMismatch') });
+      setError({ message: () => t(iMap.account.newMismatch) });
       return;
     }
     if (replacement && !validPassword(replacement)) {
-      setError({ message: () => t('account.newLength') });
+      setError({ message: () => t(iMap.account.newLength) });
       return;
     }
     setSubmitting(true);
@@ -117,12 +118,12 @@ export function AccountSettings(props: { username: string; saved: (username: str
   };
 
   return <form class="panel login" method="post" onSubmit={submit}>
-    <h1>{t('account.settings')}</h1>
-    <label>{t('account.name')}<input name="username" defaultValue={props.username} required autocomplete="username" maxlength="64" pattern={usernamePattern} /></label>
-    <label>{t('account.current')}<input name="current" type="password" required autocomplete="current-password" /></label>
-    <label>{t('account.new')}<input name="replacement" type="password" autocomplete="new-password" maxlength="1024" /></label>
-    <label>{t('account.confirmNew')}<input name="confirmation" type="password" autocomplete="new-password" maxlength="1024" /></label>
+    <h1>{t(iMap.account.settings)}</h1>
+    <label>{t(iMap.account.name)}<input name="username" defaultValue={props.username} required autocomplete="username" maxlength="64" pattern={usernamePattern} /></label>
+    <label>{t(iMap.account.current)}<input name="current" type="password" required autocomplete="current-password" /></label>
+    <label>{t(iMap.account.new)}<input name="replacement" type="password" autocomplete="new-password" maxlength="1024" /></label>
+    <label>{t(iMap.account.confirmNew)}<input name="confirmation" type="password" autocomplete="new-password" maxlength="1024" /></label>
     <Show when={error()}>{issue => <Notice>{issue().message()}</Notice>}</Show>
-    <button class="primary" disabled={submitting()}>{submitting() ? t('account.saving') : t('account.save')}</button>
+    <button class="primary" disabled={submitting()}>{submitting() ? t(iMap.account.saving) : t(iMap.account.save)}</button>
   </form>;
 }

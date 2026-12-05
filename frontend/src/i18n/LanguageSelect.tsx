@@ -1,17 +1,22 @@
-import { Show, createSignal } from 'solid-js';
-import { changeLocale, locale, type Locale } from './locales';
+import { For, Show, createSignal } from 'solid-js';
+import { iMap } from './locales/generated/iMap';
+import { isLocale, languages } from './locales/languages';
+import { changeLocale, locale, t } from './locales';
 
 export function LanguageSelect() {
   const [failed, setFailed] = createSignal(false);
   return <>
-    <select aria-label={locale() === 'en' ? 'Language' : '语言'} value={locale()} onChange={async event => {
+    <select aria-label={t(iMap.common.language)} value={locale()} onChange={async event => {
       const control = event.currentTarget;
+      if (!isLocale(control.value)) return;
       setFailed(false);
-      try { await changeLocale(control.value as Locale); }
+      try { await changeLocale(control.value); }
       catch { control.value = locale(); setFailed(true); }
     }}>
-      <option value="zh-CN">简体中文</option><option value="en">English</option>
+      <For each={Object.entries(languages)}>{([code, language]) =>
+        <option value={code}>{language.label}</option>
+      }</For>
     </select>
-    <Show when={failed()}><span role="alert">{locale() === 'en' ? 'Language download failed. Try again.' : '语言包加载失败，请重试。'}</span></Show>
+    <Show when={failed()}><span role="alert">{t(iMap.common.languageLoadFailed)}</span></Show>
   </>;
 }

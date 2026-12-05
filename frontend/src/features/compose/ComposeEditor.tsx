@@ -1,3 +1,4 @@
+import { iMap } from '../../i18n/locales/generated/iMap';
 import { useLeaveConfirmation } from '../../app/leaveConfirmation';
 import { createFeedback } from '../../i18n/feedback';
 import { t } from '../../i18n/locales';
@@ -43,12 +44,12 @@ export function ComposeEditor(props: {
   const freshSource = () => sourceGeneration() === props.node.generation;
   const can = (action: string) => props.management && props.supports(action);
 
-  useLeaveConfirmation(() => dirty(), () => t('compose.leaveDraft'), () => dirty() && !job.busy());
+  useLeaveConfirmation(() => dirty(), () => t(iMap.compose.leaveDraft), () => dirty() && !job.busy());
 
   async function readSource() {
     const target = props.project;
     if (!target || loading() || job.blocked() || !can('compose.source-read')) return;
-    if (dirty() && !window.confirm(t('compose.reloadDraft'))) return;
+    if (dirty() && !window.confirm(t(iMap.compose.reloadDraft))) return;
     setLoading(true);
     setIssue('');
     setNotice('');
@@ -59,10 +60,10 @@ export function ComposeEditor(props: {
       const result = await waitForOperation(node, await submit<ResourceResult>(node, {
         action: 'compose.source-read', target,
       }, signal), signal);
-      if (result.state !== 'succeeded') throw new Error(result.error || t('compose.missingSource'));
+      if (result.state !== 'succeeded') throw new Error(result.error || t(iMap.compose.missingSource));
       if (signal.aborted) return;
-      if (node.generation !== props.node.generation) throw new Error(t('compose.nodeChanged'));
-      if (!result.result?.compose_source?.files?.length) throw new Error(t('compose.missingAuthorizedSource'));
+      if (node.generation !== props.node.generation) throw new Error(t(iMap.compose.nodeChanged));
+      if (!result.result?.compose_source?.files?.length) throw new Error(t(iMap.compose.missingAuthorizedSource));
       setSourceGeneration(node.generation);
       setSource(result.result.compose_source);
       const first = result.result.compose_source.files[0];
@@ -101,12 +102,12 @@ export function ComposeEditor(props: {
     const name = String(props.project || fields.get('project') || '').trim();
     const content = String(fields.get('content') || '');
     if (!content.trim() || encoder.encode(content).length > 65536) {
-      setIssue(() => t('compose.invalidYaml64'));
+      setIssue(() => t(iMap.compose.invalidYaml64));
       return;
     }
     if (!props.project) {
       if (!composeNamePattern.test(name) || managedCompose.test(name)) {
-        setIssue(() => t('compose.invalidProject'));
+        setIssue(() => t(iMap.compose.invalidProject));
         return;
       }
       if (!can('compose.source-create')) return;
@@ -115,7 +116,7 @@ export function ComposeEditor(props: {
       }, () => {
         setCreated(name);
         props.changed();
-        setNotice(() => t('compose.created'));
+        setNotice(() => t(iMap.compose.created));
       }, 960000);
       return;
     }
@@ -124,7 +125,7 @@ export function ComposeEditor(props: {
     const edit = { path: file(), revision, content };
     void job.execute({ action: 'compose.source-preview', target: name, compose_source: edit }, result => {
       if (result?.compose_source) setPreview({ command: edit, plan: result.compose_source });
-      else setIssue(() => t('compose.missingPreview'));
+      else setIssue(() => t(iMap.compose.missingPreview));
     });
   };
 
@@ -142,49 +143,49 @@ export function ComposeEditor(props: {
         setSource({ files, revision: next.revision });
       }
       setPreview(undefined);
-      setNotice(deploy ? t('compose.savedDeployed') : t('compose.sourceSaved'));
+      setNotice(deploy ? t(iMap.compose.savedDeployed) : t(iMap.compose.sourceSaved));
       if (deploy) props.changed();
     }, deploy ? 240000 : 90000);
   }
 
-  return <section class="panel" aria-label={t('compose.sourceTitle')}>
-    <a href={back()} onClick={event => props.navigate(event, back())}>{props.project ? t('compose.backProject') : t('compose.backList')}</a>
-    <h2>{props.project ? t('compose.sourcePrefix') + " " + props.project : t('compose.newProject')}</h2>
+  return <section class="panel" aria-label={t(iMap.compose.sourceTitle)}>
+    <a href={back()} onClick={event => props.navigate(event, back())}>{props.project ? t(iMap.compose.backProject) : t(iMap.compose.backList)}</a>
+    <h2>{props.project ? t(iMap.compose.sourcePrefix) + " " + props.project : t(iMap.compose.newProject)}</h2>
     <Show when={props.project}>
-      <div class={styles.toolbar}><button type="button" disabled={!can('compose.source-read') || job.blocked() || loading()} onClick={() => void readSource()}>{t('compose.reloadSource')}</button></div>
+      <div class={styles.toolbar}><button type="button" disabled={!can('compose.source-read') || job.blocked() || loading()} onClick={() => void readSource()}>{t(iMap.compose.reloadSource)}</button></div>
     </Show>
-    <Show when={loading()}><p class="muted" role="status">{t('compose.loadingSource')}</p></Show>
-    <Show when={props.project && !!source() && !freshSource()}><Notice>{t('compose.nodeChanged')}</Notice></Show>
+    <Show when={loading()}><p class="muted" role="status">{t(iMap.compose.loadingSource)}</p></Show>
+    <Show when={props.project && !!source() && !freshSource()}><Notice>{t(iMap.compose.nodeChanged)}</Notice></Show>
     <Show when={issue()}><Notice>{issue()}</Notice></Show>
     <Show when={notice()}><p role="status">{notice()}</p></Show>
     <Show when={created()}>{name => <a href={list + '/' + encodeURIComponent(name()) + '/edit'}
-      onClick={event => props.navigate(event, list + '/' + encodeURIComponent(name()) + '/edit')}>{t('compose.viewProjectSource')}</a>}</Show>
+      onClick={event => props.navigate(event, list + '/' + encodeURIComponent(name()) + '/edit')}>{t(iMap.compose.viewProjectSource)}</a>}</Show>
     <Show when={!created() && (!props.project || !!source()?.files?.length)}>
       <form onSubmit={validate}>
-        <Show when={props.project} fallback={<label>{t('compose.projectName')}<input name="project" required maxlength="128" value={project()} disabled={job.blocked()}
+        <Show when={props.project} fallback={<label>{t(iMap.compose.projectName)}<input name="project" required maxlength="128" value={project()} disabled={job.blocked()}
           onInput={event => setProject(event.currentTarget.value)} placeholder="my-web" /></label>}>
-          <label>{t('compose.source')}<select value={file()} disabled={dirty() || job.blocked() || loading()} onChange={event => selectFile(event.currentTarget.value)}>
+          <label>{t(iMap.compose.source)}<select value={file()} disabled={dirty() || job.blocked() || loading()} onChange={event => selectFile(event.currentTarget.value)}>
             <For each={source()?.files}>{entry => <option value={entry.path}>{entry.path}</option>}</For>
           </select></label>
         </Show>
         <label>Compose YAML<textarea name="content" class={styles.editor} rows="18" spellcheck={false} required value={yaml()} disabled={job.blocked() || loading()}
           onInput={event => { setYAML(event.currentTarget.value); setPreview(undefined); }} /></label>
         <div class={styles.toolbar}>
-          <Show when={props.project}><button type="button" disabled={!dirty() || job.blocked()} onClick={() => selectFile(file())}>{t('compose.restoreFile')}</button></Show>
+          <Show when={props.project}><button type="button" disabled={!dirty() || job.blocked()} onClick={() => selectFile(file())}>{t(iMap.compose.restoreFile)}</button></Show>
           <button class="primary" type="submit" disabled={job.blocked() || loading() || !can(props.project ? 'compose.source-preview' : 'compose.source-create') || !!props.project && !freshSource()}>
-            {props.project ? t('compose.validate') : t('compose.createDeploy')}
+            {props.project ? t(iMap.compose.validate) : t(iMap.compose.createDeploy)}
           </button>
         </div>
       </form>
     </Show>
     <Show when={freshSource() && preview()}>{plan => <div class={styles.preview}>
-      <h3>{t('compose.preview')}</h3>
-      <p>{t('compose.currentServices')} {plan().plan.before?.join(t('common.listSeparator')) || '—'}</p>
-      <p>{t('compose.plannedServices')} {plan().plan.after?.join(t('common.listSeparator')) || '—'}</p>
+      <h3>{t(iMap.compose.preview)}</h3>
+      <p>{t(iMap.compose.currentServices)} {plan().plan.before?.join(t(iMap.common.listSeparator)) || '—'}</p>
+      <p>{t(iMap.compose.plannedServices)} {plan().plan.after?.join(t(iMap.common.listSeparator)) || '—'}</p>
       <div class={styles.toolbar}>
-        <label class={styles.check}><input type="checkbox" checked={recreate()} onChange={event => setRecreate(event.currentTarget.checked)} /> {t('compose.forceRecreate')}</label>
-        <button type="button" disabled={!can('compose.source-save') || job.blocked()} onClick={() => publish(false)}>{t('compose.saveSource')}</button>
-        <button type="button" class="primary" disabled={!can('compose.source-deploy') || job.blocked()} onClick={() => publish(true)}>{t('compose.saveDeploy')}</button>
+        <label class={styles.check}><input type="checkbox" checked={recreate()} onChange={event => setRecreate(event.currentTarget.checked)} /> {t(iMap.compose.forceRecreate)}</label>
+        <button type="button" disabled={!can('compose.source-save') || job.blocked()} onClick={() => publish(false)}>{t(iMap.compose.saveSource)}</button>
+        <button type="button" class="primary" disabled={!can('compose.source-deploy') || job.blocked()} onClick={() => publish(true)}>{t(iMap.compose.saveDeploy)}</button>
       </div>
     </div>}</Show>
     <Show when={!!props.project && freshSource() && !dirty() && !job.blocked() && source()?.files?.length === 1 && source()?.files?.[0]} keyed>{sourceFile =>
@@ -195,7 +196,7 @@ export function ComposeEditor(props: {
     <Show when={job.operation()}>{op => <p role="status">
       {operationLabel(op().state)} · <a href={props.root + '/operations/' + op().id}
         onClick={event => props.navigate(event, props.root + '/operations/' + op().id)}>{op().id}</a>
-      <Show when={pending(op()) && !job.busy()}><button type="button" onClick={job.resume}>{t('compose.resume')}</button></Show>
+      <Show when={pending(op()) && !job.busy()}><button type="button" onClick={job.resume}>{t(iMap.compose.resume)}</button></Show>
     </p>}</Show>
     <Show when={job.error()}><Notice>{job.error()}</Notice></Show>
   </section>;

@@ -1,3 +1,4 @@
+import { iMap } from '../../i18n/locales/generated/iMap';
 import { useLocation } from '@solidjs/router';
 import { createFeedback } from '../../i18n/feedback';
 import { TableRegion } from '../../ui/components/TableRegion';
@@ -12,12 +13,12 @@ import { PipelineEditor } from './PipelineEditor';
 import { PipelineEnvironment } from './PipelineEnvironment';
 import styles from './PipelineWorkspace.module.css';
 
-const durations = [[24, 'pipeline.duration1d'], [168, 'pipeline.duration7d'], [720, 'pipeline.duration30d'], [2160, 'pipeline.duration90d'], [8760, 'pipeline.duration1y'], [17520, 'pipeline.duration2y'], [26280, 'pipeline.duration3y']] as const;
+const durations = [[24, iMap.pipeline.duration1d], [168, iMap.pipeline.duration7d], [720, iMap.pipeline.duration30d], [2160, iMap.pipeline.duration90d], [8760, iMap.pipeline.duration1y], [17520, iMap.pipeline.duration2y], [26280, iMap.pipeline.duration3y]] as const;
 const date = dateFormatter({ dateStyle: 'medium', timeStyle: 'short' });
 const expired = (token: Token) => Date.parse(token.expires_at) <= Date.now();
 
 function nodeRows(nodes: NodeChoice[], token: Token, local: boolean) {
-  const current = local ? [{ id: 'local', display_name: t('pipeline.localDocker'), generation: 1 }, ...nodes] : nodes;
+  const current = local ? [{ id: 'local', display_name: t(iMap.pipeline.localDocker), generation: 1 }, ...nodes] : nodes;
   const rows = current.map(node => ({ ...node, current: true, authorized: token.node_grants?.some(
     grant => grant.node === node.id && grant.generation === node.generation,
   ) || false }));
@@ -62,7 +63,7 @@ export function PipelineWorkspace(props: {
   const selectedToken = createMemo(() => tokens().find(token => token.id === grantToken()));
   const filteredTargets = createMemo(() => targets().filter(target =>
     `${target.project} ${target.target} ${target.node}`.toLowerCase().includes(query().trim().toLowerCase())));
-  const editableNodes = () => props.localExecution ? [{ id: 'local', generation: 1, display_name: t('pipeline.localDocker') }, ...nodes()] : nodes();
+  const editableNodes = () => props.localExecution ? [{ id: 'local', generation: 1, display_name: t(iMap.pipeline.localDocker) }, ...nodes()] : nodes();
   const routedEnvironment = () => {
     const route = props.route;
     if (!route || route.mode === 'create') return;
@@ -142,7 +143,7 @@ export function PipelineWorkspace(props: {
         setSecret(result.token);
         form.reset();
       }
-      return () => formatMessage('pipeline.issued', { id: result.id });
+      return () => formatMessage(iMap.pipeline.issued, { id: result.id });
     });
   };
 
@@ -155,7 +156,7 @@ export function PipelineWorkspace(props: {
     if (!target || !token || token.revoked || expired(token)) return;
     void update(async () => {
       await saveGrant(token.id, target, next);
-      return () => formatMessage('pipeline.savedFor', { project: target.project, target: target.target });
+      return () => formatMessage(iMap.pipeline.savedFor, { project: target.project, target: target.target });
     });
   };
 
@@ -171,7 +172,7 @@ export function PipelineWorkspace(props: {
   return <>
     <Show when={props.tab === 'targets' && props.route} keyed>{route =>
       <Show when={route.mode !== 'create'} fallback={
-        <Show when={!loading()} fallback={<p role="status">{t('pipeline.loadingNodes')}</p>}>
+        <Show when={!loading()} fallback={<p role="status">{t(iMap.pipeline.loadingNodes)}</p>}>
           <Show keyed when={{ search: location.search }}>{entry =>
             <PipelineEditor search={entry.search} environments={targets()} nodes={editableNodes()} go={props.go}
               confirmSession={props.confirmSession} changed={environmentSaved} />
@@ -179,8 +180,8 @@ export function PipelineWorkspace(props: {
         </Show>
       }>
         <Show when={routedEnvironment()} fallback={
-          <section class="panel"><p role="status">{loading() ? t('pipeline.loadingTargets') : failure() || t('pipeline.missingTarget')}</p>
-            <a href="/pipelines" onClick={event => props.navigate(event, '/pipelines')}>{t('pipeline.back')}</a></section>
+          <section class="panel"><p role="status">{loading() ? t(iMap.pipeline.loadingTargets) : failure() || t(iMap.pipeline.missingTarget)}</p>
+            <a href="/pipelines" onClick={event => props.navigate(event, '/pipelines')}>{t(iMap.pipeline.back)}</a></section>
         }>{item =>
           <Show when={route.mode === 'edit' && !item().declaration_source} fallback={
             <PipelineEnvironment target={item()} tokens={tokens()} go={props.go} navigate={props.navigate}
@@ -199,30 +200,30 @@ export function PipelineWorkspace(props: {
     }</Show>
     <Show when={props.tab !== 'targets' || !props.route}>
     <div class={styles.heading}>
-      <div><h1>{props.tab === 'targets' ? t('pipeline.environments') : t('pipeline.pipelineTokens')}</h1>
-        <p class="muted">{props.tab === 'targets' ? t('pipeline.bindingsHelp') : t('pipeline.tokenHelp')}</p>
+      <div><h1>{props.tab === 'targets' ? t(iMap.pipeline.environments) : t(iMap.pipeline.pipelineTokens)}</h1>
+        <p class="muted">{props.tab === 'targets' ? t(iMap.pipeline.bindingsHelp) : t(iMap.pipeline.tokenHelp)}</p>
       </div>
-      <button onClick={() => void refresh()} disabled={loading() || saving()}>{t('pipeline.refresh')}</button>
+      <button onClick={() => void refresh()} disabled={loading() || saving()}>{t(iMap.pipeline.refresh)}</button>
     </div>
     <Show when={failure()}><Notice>{failure()}</Notice></Show>
-    <p class={styles.feedback} role="status">{loading() ? t('pipeline.loadingData') : feedback()}</p>
+    <p class={styles.feedback} role="status">{loading() ? t(iMap.pipeline.loadingData) : feedback()}</p>
 
     <Show when={props.tab === 'targets'}>
       <section class="panel">
         <div class={styles.toolbar}>
-          <label>{t('pipeline.search')}<input type="search" value={query()} onInput={e => setQuery(e.currentTarget.value)} placeholder={t('pipeline.searchHint')} /></label>
+          <label>{t(iMap.pipeline.search)}<input type="search" value={query()} onInput={e => setQuery(e.currentTarget.value)} placeholder={t(iMap.pipeline.searchHint)} /></label>
           <div class={styles.fields}>
-            <a href="/pipelines/workflow" onClick={event => props.navigate(event, '/pipelines/workflow')}>{t('pipeline.declaration')}</a>
-            <a href="/pipelines/new" onClick={event => props.navigate(event, '/pipelines/new')}>{t('pipeline.add')}</a>
+            <a href="/pipelines/workflow" onClick={event => props.navigate(event, '/pipelines/workflow')}>{t(iMap.pipeline.declaration)}</a>
+            <a href="/pipelines/new" onClick={event => props.navigate(event, '/pipelines/new')}>{t(iMap.pipeline.add)}</a>
           </div>
         </div>
-        <TableRegion class={styles.tableRegion} label={t('pipeline.targetList')}>
-          <table><thead><tr><th>{t('pipeline.environment')}</th><th>{t('pipeline.type')}</th><th>{t('pipeline.node')}</th><th>{t('pipeline.authorizedTokens')}</th></tr></thead>
-            <tbody><For each={filteredTargets()} fallback={<tr><td colspan="4">{loading() ? t('pipeline.loading') : t('pipeline.noMatch')}</td></tr>}>
+        <TableRegion class={styles.tableRegion} label={t(iMap.pipeline.targetList)}>
+          <table><thead><tr><th>{t(iMap.pipeline.environment)}</th><th>{t(iMap.pipeline.type)}</th><th>{t(iMap.pipeline.node)}</th><th>{t(iMap.pipeline.authorizedTokens)}</th></tr></thead>
+            <tbody><For each={filteredTargets()} fallback={<tr><td colspan="4">{loading() ? t(iMap.pipeline.loading) : t(iMap.pipeline.noMatch)}</td></tr>}>
               {target => <tr>
                 <td><a href={environmentLink(target)} onClick={event => props.navigate(event, environmentLink(target))}>{target.project} / {target.target}</a></td>
-                <td>{target.kind === 'compose' ? 'Compose' : t('pipeline.standalone')}</td>
-                <td>{target.node || t('pipeline.unbound')}</td>
+                <td>{target.kind === 'compose' ? 'Compose' : t(iMap.pipeline.standalone)}</td>
+                <td>{target.node || t(iMap.pipeline.unbound)}</td>
                 <td>{tokens().filter(token => !token.revoked && !expired(token) &&
                   token.grants?.some(grant => grant.instance_id === target.instance_id)).length}</td>
               </tr>}
@@ -237,39 +238,39 @@ export function PipelineWorkspace(props: {
         <details open={tokens().length === 0 || !!secret()} onToggle={event => {
           if (!event.currentTarget.open) setSecret('');
         }}>
-          <summary>{t('pipeline.issue')}</summary>
+          <summary>{t(iMap.pipeline.issue)}</summary>
           <form class={styles.fields} onSubmit={submitToken}>
-            <label>{t('pipeline.tokenId')}<input name="id" required maxlength="128" /></label>
-            <label>{t('pipeline.ttl')}<select name="ttl"><For each={durations}>{([value, label]) => <option value={value}>{t(label)}</option>}</For></select></label>
-            <button class="primary" disabled={saving()}>{t('pipeline.issue')}</button>
+            <label>{t(iMap.pipeline.tokenId)}<input name="id" required maxlength="128" /></label>
+            <label>{t(iMap.pipeline.ttl)}<select name="ttl"><For each={durations}>{([value, label]) => <option value={value}>{t(label)}</option>}</For></select></label>
+            <button class="primary" disabled={saving()}>{t(iMap.pipeline.issue)}</button>
           </form>
           <Show when={secret()}>
             <div class={styles.secret}>
-              <label>{t('pipeline.oneTimeSecret')}
+              <label>{t(iMap.pipeline.oneTimeSecret)}
                 <input readonly value={secret()} onFocus={event => event.currentTarget.select()} />
               </label>
-              <button onClick={() => setSecret('')}>{t('pipeline.hideSecret')}</button>
+              <button onClick={() => setSecret('')}>{t(iMap.pipeline.hideSecret)}</button>
             </div>
           </Show>
         </details>
       </section>
 
       <section class="panel">
-        <h2>{t('pipeline.tokens')}</h2>
-        <TableRegion class={styles.tableRegion} label={t('pipeline.tokens')}>
-          <table><thead><tr><th>{t('pipeline.token')}</th><th>{t('pipeline.status')}</th><th>{t('pipeline.access')}</th><th>{t('pipeline.expiry')}</th><th>{t('pipeline.actions')}</th></tr></thead>
-            <tbody><For each={tokens()} fallback={<tr><td colspan="5">{loading() ? t('pipeline.loading') : t('pipeline.noTokens')}</td></tr>}>
+        <h2>{t(iMap.pipeline.tokens)}</h2>
+        <TableRegion class={styles.tableRegion} label={t(iMap.pipeline.tokens)}>
+          <table><thead><tr><th>{t(iMap.pipeline.token)}</th><th>{t(iMap.pipeline.status)}</th><th>{t(iMap.pipeline.access)}</th><th>{t(iMap.pipeline.expiry)}</th><th>{t(iMap.pipeline.actions)}</th></tr></thead>
+            <tbody><For each={tokens()} fallback={<tr><td colspan="5">{loading() ? t(iMap.pipeline.loading) : t(iMap.pipeline.noTokens)}</td></tr>}>
               {token => <tr>
-                <td>{token.id}<Show when={token.node_grants?.length}><small>{formatMessage('pipeline.nodeGrants', { count: token.node_grants.length })}</small></Show></td>
-                <td><span class={token.revoked || expired(token) ? styles.inactive : styles.active}>{token.revoked ? t('pipeline.revoked') : expired(token) ? t('pipeline.expired') : t('pipeline.valid')}</span></td>
-                <td>{token.grants?.map(grant => formatMessage('pipeline.grantSummary', { project: grant.project, target: grant.target, permission: grant.allow_publish ? t('pipeline.publish') : t('pipeline.deploy') })).join(t('common.listSeparator')) || t('pipeline.ungranted')}</td>
+                <td>{token.id}<Show when={token.node_grants?.length}><small>{formatMessage(iMap.pipeline.nodeGrants, { count: token.node_grants.length })}</small></Show></td>
+                <td><span class={token.revoked || expired(token) ? styles.inactive : styles.active}>{token.revoked ? t(iMap.pipeline.revoked) : expired(token) ? t(iMap.pipeline.expired) : t(iMap.pipeline.valid)}</span></td>
+                <td>{token.grants?.map(grant => formatMessage(iMap.pipeline.grantSummary, { project: grant.project, target: grant.target, permission: grant.allow_publish ? t(iMap.pipeline.publish) : t(iMap.pipeline.deploy) })).join(t(iMap.common.listSeparator)) || t(iMap.pipeline.ungranted)}</td>
                 <td>{date.format(new Date(token.expires_at))}</td>
                 <td class={styles.actions}>
                   <Show when={!token.revoked && !expired(token)}>
-                    <button type="button" disabled={!targets().length || saving()} onClick={() => editAccess(token)}>{t('pipeline.grant')}</button>
-                    <button type="button" disabled={saving()} onClick={() => { setGrantToken(''); setNodeToken(token.id); }}>{t('pipeline.grantNode')}</button>
+                    <button type="button" disabled={!targets().length || saving()} onClick={() => editAccess(token)}>{t(iMap.pipeline.grant)}</button>
+                    <button type="button" disabled={saving()} onClick={() => { setGrantToken(''); setNodeToken(token.id); }}>{t(iMap.pipeline.grantNode)}</button>
                   </Show>
-                  <button type="button" disabled={saving()} onClick={() => setConfirm(token)}>{token.revoked ? t('pipeline.removeRecord') : t('pipeline.revoke')}</button>
+                  <button type="button" disabled={saving()} onClick={() => setConfirm(token)}>{token.revoked ? t(iMap.pipeline.removeRecord) : t(iMap.pipeline.revoke)}</button>
                 </td>
               </tr>}
             </For></tbody>
@@ -278,45 +279,45 @@ export function PipelineWorkspace(props: {
       </section>
 
       <Show when={selectedToken()}>{token => <section class="panel">
-        <h2>{t('pipeline.configureAccess')} · {token().id}</h2>
+        <h2>{t(iMap.pipeline.configureAccess)} · {token().id}</h2>
         <form class={styles.fields} onSubmit={submitAccess}>
-          <label>{t('pipeline.environments')}<select id="grant-environment" name="environment" value={grantTarget()} onChange={event => selectEnvironment(event.currentTarget.value)} disabled={saving()} required>
+          <label>{t(iMap.pipeline.environments)}<select id="grant-environment" name="environment" value={grantTarget()} onChange={event => selectEnvironment(event.currentTarget.value)} disabled={saving()} required>
             <For each={targets()}>{target => <option value={target.instance_id}>{target.project} / {target.target}</option>}</For>
           </select></label>
-          <label>{t('pipeline.permission')}<select name="permission" value={permission()} onChange={event => setPermission(event.currentTarget.value)} disabled={saving()}>
-            <option value="none">{t('pipeline.none')}</option><option value="deploy">{t('pipeline.deploy')}</option>
-            <Show when={selectedTarget()?.kind === 'compose'}><option value="publish">{t('pipeline.publish')}</option></Show>
+          <label>{t(iMap.pipeline.permission)}<select name="permission" value={permission()} onChange={event => setPermission(event.currentTarget.value)} disabled={saving()}>
+            <option value="none">{t(iMap.pipeline.none)}</option><option value="deploy">{t(iMap.pipeline.deploy)}</option>
+            <Show when={selectedTarget()?.kind === 'compose'}><option value="publish">{t(iMap.pipeline.publish)}</option></Show>
           </select></label>
-          <button class="primary" disabled={!selectedTarget() || saving() || token().revoked}>{t('pipeline.saveGrant')}</button>
-          <button type="button" disabled={saving()} onClick={() => setGrantToken('')}>{t('pipeline.close')}</button>
+          <button class="primary" disabled={!selectedTarget() || saving() || token().revoked}>{t(iMap.pipeline.saveGrant)}</button>
+          <button type="button" disabled={saving()} onClick={() => setGrantToken('')}>{t(iMap.pipeline.close)}</button>
         </form>
-        <p class="muted">{t('pipeline.warnRevoke')}</p>
+        <p class="muted">{t(iMap.pipeline.warnRevoke)}</p>
       </section>}</Show>
 
       <Show when={selectedNodeToken()}>{token => <section class="panel">
-        <h2>{t('pipeline.configureNodeAccess')} · {token().id}</h2>
-        <p class="muted">{t('pipeline.nodeAccessHint')}</p>
-        <TableRegion class={styles.tableRegion} label={t('pipeline.grantNode')}>
-          <table><thead><tr><th>{t('pipeline.node')}</th><th>{t('pipeline.generationHeading')}</th><th>{t('pipeline.actions')}</th></tr></thead>
+        <h2>{t(iMap.pipeline.configureNodeAccess)} · {token().id}</h2>
+        <p class="muted">{t(iMap.pipeline.nodeAccessHint)}</p>
+        <TableRegion class={styles.tableRegion} label={t(iMap.pipeline.grantNode)}>
+          <table><thead><tr><th>{t(iMap.pipeline.node)}</th><th>{t(iMap.pipeline.generationHeading)}</th><th>{t(iMap.pipeline.actions)}</th></tr></thead>
             <tbody><For each={nodeRows(nodes(), token(), props.localExecution)}>{node => <tr>
               <td>{node.display_name || node.id}</td><td>{node.generation}</td>
               <td><button disabled={saving() || token().revoked || (!node.authorized && !node.current)}
                 onClick={() => void update(async () => {
                   await saveNodeGrant(token().id, node.id, node.generation, !node.authorized);
-                  return () => node.authorized ? t('pipeline.nodeRevoked') : t('pipeline.nodeGranted');
-                })}>{node.authorized ? t('pipeline.revokeAccess') : t('pipeline.giveAccess')}</button></td>
+                  return () => node.authorized ? t(iMap.pipeline.nodeRevoked) : t(iMap.pipeline.nodeGranted);
+                })}>{node.authorized ? t(iMap.pipeline.revokeAccess) : t(iMap.pipeline.giveAccess)}</button></td>
             </tr>}</For></tbody>
           </table>
         </TableRegion>
-        <button type="button" disabled={saving()} onClick={() => setNodeToken('')}>{t('pipeline.close')}</button>
+        <button type="button" disabled={saving()} onClick={() => setNodeToken('')}>{t(iMap.pipeline.close)}</button>
       </section>}</Show>
 
       <Show when={confirm()}>{token => <Modal open heading="token-confirmation" pending={saving()} dismiss={() => setConfirm(undefined)}>
-        <h2 id="token-confirmation">{token().revoked ? t('pipeline.removeToken') : t('pipeline.revokeToken')} · {token().id}</h2>
-        <p class="muted">{token().revoked ? t('pipeline.removeHelp') : t('pipeline.revokeHelp')}</p>
+        <h2 id="token-confirmation">{token().revoked ? t(iMap.pipeline.removeToken) : t(iMap.pipeline.revokeToken)} · {token().id}</h2>
+        <p class="muted">{token().revoked ? t(iMap.pipeline.removeHelp) : t(iMap.pipeline.revokeHelp)}</p>
         <div class={styles.actions}>
           <Show when={failure()}><Notice>{failure()}</Notice></Show>
-          <button type="button" autofocus disabled={saving()} onClick={() => setConfirm(undefined)}>{t('pipeline.cancel')}</button>
+          <button type="button" autofocus disabled={saving()} onClick={() => setConfirm(undefined)}>{t(iMap.pipeline.cancel)}</button>
           <button class={styles.danger} disabled={saving()} onClick={() => void update(async () => {
             const value = token();
             await removeToken(value.id, value.revoked);
@@ -324,8 +325,8 @@ export function PipelineWorkspace(props: {
             if (grantToken() === value.id) setGrantToken('');
             if (nodeToken() === value.id) setNodeToken('');
             setSecret('');
-            return () => value.revoked ? t('pipeline.deletedToken') : t('pipeline.revokedToken');
-          })}>{token().revoked ? t('pipeline.confirmDelete') : t('pipeline.confirmRevoke')}</button>
+            return () => value.revoked ? t(iMap.pipeline.deletedToken) : t(iMap.pipeline.revokedToken);
+          })}>{token().revoked ? t(iMap.pipeline.confirmDelete) : t(iMap.pipeline.confirmRevoke)}</button>
         </div>
       </Modal>}</Show>
     </Show>

@@ -1,3 +1,4 @@
+import { iMap } from '../../i18n/locales/generated/iMap';
 import { t } from '../../i18n/locales';
 import { Show, createSignal, onCleanup, onSettled } from 'solid-js';
 import { Terminal } from '@xterm/xterm';
@@ -13,7 +14,7 @@ export default function ContainerTerminal(props: {
   node: NodeIdentity; target: string; name: string;
   back: string; navigate: (event: MouseEvent, path: string) => void;
 }) {
-  const [status, setStatus] = createSignal(t('access.connectingTerminal'));
+  const [status, setStatus] = createSignal(t(iMap.access.connectingTerminal));
   const [finished, setFinished] = createSignal(false);
   const lifetime = new AbortController();
   let area!: HTMLDivElement;
@@ -23,7 +24,7 @@ export default function ContainerTerminal(props: {
   function connect() {
     disposeSession?.();
     setFinished(false);
-    setStatus(t('access.connectingTerminal'));
+    setStatus(t(iMap.access.connectingTerminal));
     const terminal = new Terminal({
       cursorBlink: true, scrollback: 4000, fontSize: 13,
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
@@ -81,18 +82,18 @@ export default function ContainerTerminal(props: {
       try { frame = JSON.parse(event.data); } catch { return; }
       if (frame.ready) {
         ready = true;
-        setStatus(t('access.connected'));
+        setStatus(t(iMap.access.connected));
         resize();
         terminal.focus();
       } else if (frame.error) {
         finish(frame.error);
       } else if (frame.eof) {
         const exitCode = frame.exit_code ?? 0;
-        const code = Number.isInteger(exitCode) && exitCode >= 0 ? " " + t('access.exitCode') + " " + exitCode : '';
-        finish(t('access.sessionEnded') + code);
+        const code = Number.isInteger(exitCode) && exitCode >= 0 ? " " + t(iMap.access.exitCode) + " " + exitCode : '';
+        finish(t(iMap.access.sessionEnded) + code);
       }
     };
-    socket.onclose = () => finish(ready ? t('access.disconnected') : t('access.connectionFailed'));
+    socket.onclose = () => finish(ready ? t(iMap.access.disconnected) : t(iMap.access.connectionFailed));
 
     disposeSession = () => {
       if (stopped) return;
@@ -108,19 +109,19 @@ export default function ContainerTerminal(props: {
     connect();
     window.addEventListener('pagehide', () => {
       disposeSession?.();
-      setStatus(t('access.closed'));
+      setStatus(t(iMap.access.closed));
       setFinished(true);
     }, { signal: lifetime.signal });
   });
   onCleanup(() => { lifetime.abort(); disposeSession?.(); });
 
-  return <section class="panel" aria-label={t('access.terminal')}>
-    <a href={props.back} onClick={event => props.navigate(event, props.back)}>{t('monitor.backContainer')}</a>
-    <h2>{t('access.terminalPrefix')} {props.name}</h2>
+  return <section class="panel" aria-label={t(iMap.access.terminal)}>
+    <a href={props.back} onClick={event => props.navigate(event, props.back)}>{t(iMap.monitor.backContainer)}</a>
+    <h2>{t(iMap.access.terminalPrefix)} {props.name}</h2>
     <div class={styles.toolbar}>
       <p role="status">{status()}</p>
-      <Show when={finished()}><button ref={retry} type="button" onClick={connect}>{t('access.reconnect')}</button></Show>
-      <a href={props.back} onClick={event => props.navigate(event, props.back)}>{t('access.exitTerminal')}</a>
+      <Show when={finished()}><button ref={retry} type="button" onClick={connect}>{t(iMap.access.reconnect)}</button></Show>
+      <a href={props.back} onClick={event => props.navigate(event, props.back)}>{t(iMap.access.exitTerminal)}</a>
     </div>
     <div ref={area} class={styles.terminal} />
   </section>;

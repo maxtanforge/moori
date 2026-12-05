@@ -1,3 +1,4 @@
+import { iMap } from '../../i18n/locales/generated/iMap';
 import { createFeedback } from '../../i18n/feedback';
 import { formatMessage, t } from '../../i18n/locales';
 import { Notice } from '../../ui/components/Notice';
@@ -48,7 +49,7 @@ export function ProjectAccess(props: { project: Project; confirmSession: () => P
     const fields = new FormData(form);
     const username = String(fields.get('username') || '').trim();
     const role = String(fields.get('role') || 'viewer');
-    if (role === 'none' && !window.confirm(formatMessage('deploy.revokeMember', { username }))) return;
+    if (role === 'none' && !window.confirm(formatMessage(iMap.deploy.revokeMember, { username }))) return;
     setMemberBusy(true);
     setMemberIssue('');
     setNotice('');
@@ -62,7 +63,7 @@ export function ProjectAccess(props: { project: Project; confirmSession: () => P
         return role === 'none' ? remaining : [...remaining, { username, role: role as Member['role'] }];
       });
       form.reset();
-      setNotice(() => t('deploy.savedMember'));
+      setNotice(() => t(iMap.deploy.savedMember));
       setAuditKey(previous => previous + 1);
     } catch (cause) {
       await report(cause, setMemberIssue);
@@ -73,27 +74,27 @@ export function ProjectAccess(props: { project: Project; confirmSession: () => P
 
   return <section class={'panel ' + styles.group}>
     <details onToggle={event => { if (event.currentTarget.open && !members()) void loadMembers(); }}>
-      <summary>{t('deploy.members')}</summary>
-      <button type="button" disabled={memberBusy()} onClick={() => void loadMembers()}>{t('deploy.refreshMembers')}</button>
+      <summary>{t(iMap.deploy.members)}</summary>
+      <button type="button" disabled={memberBusy()} onClick={() => void loadMembers()}>{t(iMap.deploy.refreshMembers)}</button>
       <Show when={memberIssue()}><Notice>{memberIssue()}</Notice></Show>
       <Show when={members()}>
-        <ul><For each={members()} fallback={<li>{t('deploy.noMembers')}</li>}>{member => <li>{member.username} · {roleLabel(member.role)}</li>}</For></ul>
+        <ul><For each={members()} fallback={<li>{t(iMap.deploy.noMembers)}</li>}>{member => <li>{member.username} · {roleLabel(member.role)}</li>}</For></ul>
         <form class={styles.form} method="post" onSubmit={update}>
           <div class={styles.actions}>
-            <label>{t('account.user')}<input name="username" required maxlength="64" autocomplete="off" /></label>
-            <label>{t('deploy.projectRole')}<select name="role">
-              <option value="viewer">{t('deploy.viewer')}</option><option value="operator">{t('deploy.operator')}</option>
-              <option value="project_admin">{t('deploy.projectAdmin')}</option><option value="none">{t('deploy.revokeRole')}</option>
+            <label>{t(iMap.account.user)}<input name="username" required maxlength="64" autocomplete="off" /></label>
+            <label>{t(iMap.deploy.projectRole)}<select name="role">
+              <option value="viewer">{t(iMap.deploy.viewer)}</option><option value="operator">{t(iMap.deploy.operator)}</option>
+              <option value="project_admin">{t(iMap.deploy.projectAdmin)}</option><option value="none">{t(iMap.deploy.revokeRole)}</option>
             </select></label>
-            <button class="primary" type="submit" disabled={memberBusy()}>{t('deploy.saveRole')}</button>
+            <button class="primary" type="submit" disabled={memberBusy()}>{t(iMap.deploy.saveRole)}</button>
           </div>
         </form>
       </Show>
       <Show when={notice()}><p role="status">{notice()}</p></Show>
     </details>
     <details class={styles.group} onToggle={event => setAuditOpen(event.currentTarget.open)}>
-      <summary>{t('deploy.audit')}</summary>
-      <Show when={auditOpen()}><AuditTable endpoint={path() + '/audit'} title={t('deploy.audit')}
+      <summary>{t(iMap.deploy.audit)}</summary>
+      <Show when={auditOpen()}><AuditTable endpoint={path() + '/audit'} title={t(iMap.deploy.audit)}
         refreshKey={auditKey()} confirmSession={props.confirmSession} /></Show>
     </details>
   </section>;
