@@ -1,8 +1,9 @@
+import { useLeaveConfirmation } from '../../app/leaveConfirmation';
 import { createFeedback } from '../../i18n/feedback';
 import { t } from '../../i18n/locales';
 import { Notice } from '../../ui/components/Notice';
 import type { JSX } from '@solidjs/web';
-import { Show, createSignal, onCleanup, onSettled } from 'solid-js';
+import { Show, createSignal, onCleanup } from 'solid-js';
 import { APIError, describeError, request } from '../../api/client';
 import styles from './NodeDirectory.module.css';
 
@@ -58,16 +59,7 @@ export function NodeEnrollment(props: { serverVersion?: string; refresh: () => v
   let form: HTMLFormElement | undefined;
   let token: HTMLInputElement | undefined;
 
-  onSettled(() => {
-    window.addEventListener('beforeunload', event => {
-      if (!issued()) return;
-      event.preventDefault();
-      event.returnValue = '';
-    }, { signal: lifecycle.signal });
-    window.addEventListener('moori:leave-view', event => {
-      if (issued() && !window.confirm(t('nodes.leaveSecret'))) event.preventDefault();
-    }, { signal: lifecycle.signal });
-  });
+  useLeaveConfirmation(() => !!issued(), () => t('nodes.leaveSecret'));
 
   const submit: JSX.EventHandler<HTMLFormElement, SubmitEvent> = async event => {
     event.preventDefault();

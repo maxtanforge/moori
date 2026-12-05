@@ -59,11 +59,11 @@ export function BindingReview(props: {
 }
 
 export function PipelineEditor(props: {
-  before?: Environment; environments: Environment[]; nodes: NodeChoice[];
+  before?: Environment; search?: string; environments: Environment[]; nodes: NodeChoice[];
   confirmSession: () => Promise<void>; go: (path: string, replace?: boolean) => void; changed: (saved: Environment) => void;
 }) {
   const before = props.before;
-  const query = new URLSearchParams(location.search);
+  const query = new URLSearchParams(props.search);
   const seedNode = props.nodes.find(node => node.id === query.get('node') && node.generation === Number(query.get('generation')));
   const [kind, setKind] = createSignal<EnvironmentDraft['kind']>(before?.kind || 'container');
   const [selectedNode, setSelectedNode] = createSignal(before?.node || seedNode?.id || (props.nodes.length === 1 ? props.nodes[0].id : ''));

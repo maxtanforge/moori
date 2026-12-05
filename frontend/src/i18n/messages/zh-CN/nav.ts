@@ -16,5 +16,6 @@ export default {
   "nav.runtime": "运行环境",
   "nav.delivery": "交付",
   "nav.system": "系统",
-  "nav.server": "主服务"
+  "nav.server": "主服务",
+  "nav.pageMissing": "页面不存在"
 } as const;

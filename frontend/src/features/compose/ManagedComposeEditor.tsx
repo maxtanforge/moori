@@ -1,3 +1,4 @@
+import { useLeaveConfirmation } from '../../app/leaveConfirmation';
 import { createFeedback } from '../../i18n/feedback';
 import { t } from '../../i18n/locales';
 import { Notice } from '../../ui/components/Notice';
@@ -63,14 +64,9 @@ export function ManagedComposeEditor(props: {
     }
   }
 
+  useLeaveConfirmation(() => dirty, () => t('compose.leaveUnsubmitted'));
   onSettled(() => {
     void read();
-    window.addEventListener('beforeunload', event => {
-      if (dirty) { event.preventDefault(); event.returnValue = ''; }
-    }, { signal: lifetime.signal });
-    window.addEventListener('moori:leave-view', event => {
-      if (dirty && !window.confirm(t('compose.leaveUnsubmitted'))) event.preventDefault();
-    }, { signal: lifetime.signal });
   });
 
   function change() {

@@ -1,3 +1,4 @@
+import { useLocation } from '@solidjs/router';
 import { createFeedback } from '../../i18n/feedback';
 import type { MessageKey } from '../../i18n/messages/zh-CN';
 import { dateFormatter, formatMessage, t, translateCode } from '../../i18n/locales';
@@ -60,10 +61,13 @@ export function AgentUpgrade(props: {
   let reading: AbortController | undefined;
   const install = () => info()?.installation;
   const task = () => info()?.task;
-  const query = new URLSearchParams(location.search);
-  const expectedContainer = query.get('container');
-  const scopeValid = () => !expectedContainer || expectedContainer === install()?.container_id &&
-    Number(query.get('generation')) === props.node.generation;
+  const location = useLocation();
+  const scopeValid = () => {
+    const query = new URLSearchParams(location.search);
+    const expectedContainer = query.get('container');
+    return !expectedContainer || expectedContainer === install()?.container_id &&
+      Number(query.get('generation')) === props.node.generation;
+  };
   const active = () => !!task() && !terminal.has(task()!.state);
   const capable = () => ['docker', 'compose'].includes(install()?.install_mode || '') &&
     props.capabilities?.includes('agent.identity/1') && props.capabilities?.includes('agent.upgrade.' + install()?.install_mode + '/1');

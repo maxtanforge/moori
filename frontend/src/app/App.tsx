@@ -1,9 +1,11 @@
+import { useBeforeLeave, useLocation, useNavigate, useRouteMatches } from '@solidjs/router';
+import { LeaveConfirmations } from './leaveConfirmation';
 import { ConsoleNavigation } from './ConsoleNavigation';
-import { paths, parseNodeRoute, parsePipelineRoute, parseProjectRoute, parseTemplateRoute } from './routes';
+import { paths, nodeRoute, pipelineRoute, projectRoute, templateRoute } from './routes';
 import { LanguageSelect } from '../i18n/LanguageSelect';
 import type { MessageKey } from '../i18n/messages/zh-CN';
 import { t } from '../i18n/locales';
-import { Match, Show, Switch, createMemo, createSignal, onCleanup, onSettled } from 'solid-js';
+import { Match, Show, Switch, createEffect, createMemo, createSignal, onSettled } from 'solid-js';
 import { APIError, describeError, request } from '../api/client';
 import { AdminUsers } from '../features/account/AdminUsers';
 import { AlertSettings } from '../features/monitoring/AlertSettings';
@@ -30,16 +32,18 @@ export function App() {
   const [busy, setBusy] = createSignal(true);
   const [menuOpen, setMenuOpen] = createSignal(false);
   let menuToggle: HTMLButtonElement | undefined;
-  const [path, setPath] = createSignal(location.pathname);
-  const nodeRoute = createMemo(() => parseNodeRoute(path()));
-  const pipelineRoute = createMemo(() => parsePipelineRoute(path()));
-  const projectRoute = createMemo(() => parseProjectRoute(path()));
-  const templateRoute = createMemo(() => parseTemplateRoute(path()));
-  const tab = () => path() === '/' ? account()?.platform_admin ? 'nodes' : 'projects' : path() === paths.projects || projectRoute() ? 'projects' : path() === paths.tokens ? 'tokens' : path() === paths.registries ? 'registries' :
-    path() === paths.users ? 'users' : path() === paths.audit ? 'audit' : path() === paths.alerts ? 'alerts' :
-    (path() === paths.webhooks || path() === paths.webhooks + '/new') ? 'webhooks' :
-    (path() === paths.templates || templateRoute()) ? 'templates' :
-    path() === paths.nodes || nodeRoute() ? 'nodes' : 'targets';
+  const location = useLocation();
+  const matches = useRouteMatches();
+  const routerNavigate = useNavigate();
+  const match = () => matches().at(-1);
+  const workspace = () => match()?.route.info?.workspace;
+  const mode = () => match()?.route.info?.mode;
+  const tab = () => workspace() === 'home' ? account()?.platform_admin ? 'nodes' : 'projects' :
+    workspace() === 'workflow' ? 'targets' : workspace();
+  const currentNode = createMemo(() => workspace() === 'nodes' ? nodeRoute(match()!.params, mode()) : undefined);
+  const currentPipeline = createMemo(() => workspace() === 'targets' ? pipelineRoute(match()!.params, mode()) : undefined);
+  const currentProject = createMemo(() => workspace() === 'projects' ? projectRoute(match()!.params, mode()) : undefined);
+  const currentTemplate = createMemo(() => workspace() === 'templates' ? templateRoute(match()!.params, mode()) : undefined);
 
   const home = () => account()?.platform_admin ? paths.nodes : paths.projects;
 
@@ -83,8 +87,16 @@ export function App() {
     setProblem('');
   }
 
+  const leaveConfirmations = new Set<() => boolean>();
+  const confirmLeave = () => [...leaveConfirmations].every(confirm => confirm());
+  useBeforeLeave(event => {
+    const destination = typeof event.to === 'string' ? new URL(event.to, window.location.href) : window.location;
+    if (destination.pathname === event.from.pathname && destination.search === event.from.search) return;
+    if (!confirmLeave()) event.preventDefault();
+  });
+
   async function signOut() {
-    if (!window.dispatchEvent(new Event('moori:leave-view', { cancelable: true }))) return;
+    if (!confirmLeave()) return;
     try {
       await request('/api/v1/auth/logout', { method: 'POST', body: {} });
       signedOut();
@@ -99,32 +111,28 @@ export function App() {
     go(next);
   }
 
+  const pageURL = () => location.pathname + location.search + location.hash;
   function go(next: string, replace = false) {
-    if (next === path()) { setMenuOpen(false); return; }
-    if (!window.dispatchEvent(new Event('moori:leave-view', { cancelable: true }))) return;
-    if (next === paths.account) setAccountBack(path());
-    if (replace) history.replaceState(null, '', next);
-    else history.pushState(null, '', next);
-    setPath(location.pathname);
-    setMenuOpen(false);
-    queueMicrotask(() => document.getElementById('content')?.focus());
-  }
-
-  const updateTab = () => {
-    if (location.pathname !== path() && !window.dispatchEvent(new Event('moori:leave-view', { cancelable: true }))) {
-      history.pushState(null, '', path());
+    if (next === pageURL()) {
+      setMenuOpen(false);
       return;
     }
-    setPath(location.pathname);
+    routerNavigate(next, { replace, resolve: false });
+  }
+
+  let previousPage = pageURL();
+  createEffect(pageURL, next => {
+    const previous = previousPage;
+    previousPage = next;
+    if (next.split('#')[0] === previous.split('#')[0]) return;
+    if (location.pathname === paths.account) setAccountBack(previous);
     setMenuOpen(false);
-  };
-  const confirmSession = () => session().catch(error => { setProblem(describeError(error)); });
-  onSettled(() => {
-    window.addEventListener('popstate', updateTab);
-    void session().catch(error => setProblem(describeError(error)));
+    document.getElementById('content')?.focus({ preventScroll: true });
   });
-  onCleanup(() => window.removeEventListener('popstate', updateTab));
-  return <>
+
+  const confirmSession = () => session().catch(error => { setProblem(describeError(error)); });
+  onSettled(() => { void session().catch(error => setProblem(describeError(error))); });
+  return <LeaveConfirmations value={leaveConfirmations}>
     <a class="skip" href="#content">{t('nav.skip')}</a>
     <header class="top">
       <div class="identity">
@@ -143,7 +151,7 @@ export function App() {
     </header>
     <div class={account() ? "shell signed-in" : "shell"}>
       <Show when={account()}>
-        <ConsoleNavigation open={menuOpen()} admin={!!account()?.platform_admin} active={path() === paths.account ? '' : tab()} navigate={navigate}
+        <ConsoleNavigation open={menuOpen()} admin={!!account()?.platform_admin} active={workspace() === 'account' ? '' : tab() || ''} navigate={navigate}
           close={() => { setMenuOpen(false); menuToggle?.focus(); }} />
       </Show>
       <main id="content" tabindex="-1">
@@ -160,22 +168,24 @@ export function App() {
           </Show>
         </Show>
         <Show when={account()}>
-          <Show when={path() === paths.account} fallback={
+          <Show when={workspace() === 'account'} fallback={
             <>
-              <Switch>
+              <Switch fallback={<><h1>{t('nav.pageMissing')}</h1><a href={home()} onClick={event => navigate(event, home())}>{t('account.consoleBack')}</a></>}>
                 <Match when={tab() === 'projects' || !account()?.platform_admin}>
-                  <ProjectWorkspace route={projectRoute()} platformAdmin={!!account()?.platform_admin}
+                  <ProjectWorkspace route={currentProject()} platformAdmin={!!account()?.platform_admin}
                     localExecution={!!account()?.local_execution} go={go} navigate={navigate} confirmSession={confirmSession} />
                 </Match>
                 <Match when={tab() === 'users'}>
                   <AdminUsers username={account()!.username} confirmSession={confirmSession} navigate={navigate} />
                 </Match>
                 <Match when={tab() === 'templates'}>
-                  <TemplatesWorkspace route={templateRoute()} go={go} navigate={navigate} confirmSession={confirmSession} />
+                  <TemplatesWorkspace route={currentTemplate()} go={go} navigate={navigate} confirmSession={confirmSession} />
                 </Match>
                 <Match when={tab() === 'webhooks'}>
-                  <WebhookWorkspace create={path().endsWith('/new')} localExecution={!!account()?.local_execution}
-                    navigate={navigate} go={go} confirmSession={confirmSession} />
+                  <Show keyed when={location.pathname + location.search}>
+                    {url => <WebhookWorkspace create={url.split('?')[0] === paths.webhooks + '/new'} localExecution={!!account()?.local_execution}
+                      navigate={navigate} go={go} confirmSession={confirmSession} />}
+                  </Show>
                 </Match>
                 <Match when={tab() === 'alerts'}>
                   <AlertSettings confirmSession={confirmSession} />
@@ -188,19 +198,19 @@ export function App() {
                   <RegistryWorkspace confirmSession={confirmSession} navigate={navigate} />
                 </Match>
                 <Match when={tab() === 'nodes'}>
-                  <Show keyed when={nodeRoute()?.id} fallback={
+                  <Show keyed when={currentNode()?.id} fallback={
                     <NodeDirectory localExecution={account()?.local_execution ?? false} localMessage={account()?.local_message}
                       serverVersion={account()?.server_version} confirmSession={confirmSession} navigate={navigate} />
-                  }>{id => <NodeInventory id={id} section={nodeRoute()?.section || 'overview'} target={nodeRoute()?.target} operation={nodeRoute()?.operation}
-                    resource={nodeRoute()?.resource} mode={nodeRoute()?.mode || 'detail'} upgradeGeneration={nodeRoute()?.upgradeGeneration}
-                    upgradeTask={nodeRoute()?.upgradeTask} confirmSession={confirmSession} navigate={navigate} />}</Show>
+                  }>{id => <NodeInventory id={id} section={currentNode()?.section || 'overview'} target={currentNode()?.target} operation={currentNode()?.operation}
+                    resource={currentNode()?.resource} mode={currentNode()?.mode || 'detail'} upgradeGeneration={currentNode()?.upgradeGeneration}
+                    upgradeTask={currentNode()?.upgradeTask} confirmSession={confirmSession} navigate={navigate} />}</Show>
                 </Match>
-                <Match when={path() === paths.targets + '/workflow'}>
+                <Match when={workspace() === 'workflow'}>
                   <a href={paths.targets} onClick={event => navigate(event, paths.targets)}>{t('pipeline.back')}</a>
                   <section class="panel"><WorkflowGuide /></section>
                 </Match>
                 <Match when={tab() === 'targets' || tab() === 'tokens'}>
-                  <PipelineWorkspace tab={tab() === 'tokens' ? 'tokens' : 'targets'} localExecution={account()?.local_execution ?? false} confirmSession={confirmSession} route={pipelineRoute()} go={go} navigate={navigate} />
+                  <PipelineWorkspace tab={tab() === 'tokens' ? 'tokens' : 'targets'} localExecution={account()?.local_execution ?? false} confirmSession={confirmSession} route={currentPipeline()} go={go} navigate={navigate} />
                 </Match>
               </Switch>
             </>
@@ -212,5 +222,5 @@ export function App() {
         </Show>
       </main>
     </div>
-  </>;
+  </LeaveConfirmations>;
 }

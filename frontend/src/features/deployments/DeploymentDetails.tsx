@@ -170,7 +170,7 @@ export function DeploymentDetails(props: {
             <button type="button" onClick={event => open('rollback', event.currentTarget)}>{t('deploy.rollback')}</button>
           </Show>
           <Show when={props.project.role === 'platform_admin' && deployment().snapshot}>
-            <a href={'/templates/new?' + new URLSearchParams({ project: props.project.id, deployment: props.id })}>{t('deploy.saveAsTemplate')}</a>
+            <a ref={element => element.setAttribute('link', '')} href={'/templates/new?' + new URLSearchParams({ project: props.project.id, deployment: props.id })}>{t('deploy.saveAsTemplate')}</a>
           </Show>
           <Show when={props.project.role === 'platform_admin' && deployment().state === 'succeeded' && deployment().snapshot?.compose?.services}>
             <a href={composeEditor() + '/edit'} onClick={event => props.navigate(event, composeEditor() + '/edit')}>{t('deploy.editCompose')}</a>

@@ -163,8 +163,8 @@ export function ContainerDetails(props: {
               <a href={detail() + '/term'} onClick={event => props.navigate(event, detail() + '/term')}>{t('inventory.terminal')}</a>
             </Show>
             <Show when={!container().compose_project && props.management}>
-              <a href={'/pipelines/new?' + new URLSearchParams({ node: props.node.id, generation: String(props.node.generation), container: props.target })}>{t('inventory.configurePipeline')}</a>
-              <a href={'/webhooks/new?' + new URLSearchParams({ node: props.node.id, container: container().name, image: container().image })}>{t('inventory.createHook')}</a>
+              <a ref={element => element.setAttribute('link', '')} href={'/pipelines/new?' + new URLSearchParams({ node: props.node.id, generation: String(props.node.generation), container: props.target })}>{t('inventory.configurePipeline')}</a>
+              <a ref={element => element.setAttribute('link', '')} href={'/webhooks/new?' + new URLSearchParams({ node: props.node.id, container: container().name, image: container().image })}>{t('inventory.createHook')}</a>
             </Show>
             <Show when={!container().compose_project}>
               <a href={detail() + '/deployments'} onClick={event => props.navigate(event, detail() + '/deployments')}>{t('deploy.history')}</a>

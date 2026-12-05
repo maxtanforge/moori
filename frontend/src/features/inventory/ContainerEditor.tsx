@@ -1,3 +1,4 @@
+import { useLeaveConfirmation } from '../../app/leaveConfirmation';
 import { createFeedback } from '../../i18n/feedback';
 import { t, formatMessage } from '../../i18n/locales';
 import { Notice } from '../../ui/components/Notice';
@@ -116,18 +117,13 @@ export function ContainerEditor(props: {
   createEffect(() => [props.management, props.node.generation], () => {
     if (props.management && props.node.generation && !item()) void load();
   });
+  useLeaveConfirmation(() => dirty(), () => t('inventory.leaveConfig'), () => dirty() && !job.busy());
   onSettled(() => {
     void readPages<Registry>('/api/v1/registries', lifetime.signal).then(entries => {
       if (!lifetime.signal.aborted) setRegistries(entries);
     }).catch(async cause => {
       if (!lifetime.signal.aborted && cause instanceof APIError && cause.status === 401) await props.confirmSession();
     });
-    window.addEventListener('beforeunload', event => {
-      if (dirty() && !job.busy()) { event.preventDefault(); event.returnValue = ''; }
-    }, { signal: lifetime.signal });
-    window.addEventListener('moori:leave-view', event => {
-      if (dirty() && !window.confirm(t('inventory.leaveConfig'))) event.preventDefault();
-    }, { signal: lifetime.signal });
   });
 
   const validate: JSX.EventHandler<HTMLFormElement, SubmitEvent> = event => {

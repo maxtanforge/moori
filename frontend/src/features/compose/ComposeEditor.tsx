@@ -1,8 +1,9 @@
+import { useLeaveConfirmation } from '../../app/leaveConfirmation';
 import { createFeedback } from '../../i18n/feedback';
 import { t } from '../../i18n/locales';
 import { Notice } from '../../ui/components/Notice';
 import type { JSX } from '@solidjs/web';
-import { For, Show, createEffect, createSignal, onCleanup, onSettled } from 'solid-js';
+import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
 import { APIError, describeError } from '../../api/client';
 import { createNodeJob, type NodeCommand } from '../operations/createNodeJob';
 import { operationLabel, pending, submit, waitForOperation, type NodeIdentity } from '../operations/nodeOperations';
@@ -42,16 +43,7 @@ export function ComposeEditor(props: {
   const freshSource = () => sourceGeneration() === props.node.generation;
   const can = (action: string) => props.management && props.supports(action);
 
-  onSettled(() => {
-    window.addEventListener('beforeunload', event => {
-      if (!dirty() || job.busy()) return;
-      event.preventDefault();
-      event.returnValue = '';
-    }, { signal: lifetime.signal });
-    window.addEventListener('moori:leave-view', event => {
-      if (dirty() && !window.confirm(t('compose.leaveDraft'))) event.preventDefault();
-    }, { signal: lifetime.signal });
-  });
+  useLeaveConfirmation(() => dirty(), () => t('compose.leaveDraft'), () => dirty() && !job.busy());
 
   async function readSource() {
     const target = props.project;

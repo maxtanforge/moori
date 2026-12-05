@@ -1,3 +1,5 @@
+import { useLocation } from '@solidjs/router';
+import { useLeaveConfirmation } from '../../app/leaveConfirmation';
 import { createFeedback } from '../../i18n/feedback';
 import { paths } from '../../app/routes';
 import { PageHeader } from '../../ui/components/PageHeader';
@@ -26,7 +28,7 @@ export function WebhookWorkspace(props: {
   navigate: (event: MouseEvent, path: string) => void; go: (path: string) => void;
   confirmSession: () => Promise<void>;
 }) {
-  const initial = new URLSearchParams(location.search);
+  const initial = new URLSearchParams(useLocation().search);
   const [hooks, setHooks] = createSignal<Hook[]>([]);
   const [query, setQuery] = createSignal('');
   const [nodes, setNodes] = createSignal<NodeChoice[]>([]);
@@ -56,7 +58,7 @@ export function WebhookWorkspace(props: {
   let urlField: HTMLInputElement | undefined;
   const choice = () => nodes().find(item => item.id === selectedNode());
   const matching = () => registries().filter(item => item.enabled && item.host === host().trim().toLowerCase());
-  const scopedURL = (id: string) => new URL('/api/v1/webhooks/containers/' + encodeURIComponent(id), location.origin).href;
+  const scopedURL = (id: string) => new URL('/api/v1/webhooks/containers/' + encodeURIComponent(id), window.location.origin).href;
   const results = () => hooks().filter(item => [item.container, item.node, item.repository, item.target].some(value => value?.toLowerCase().includes(query().trim().toLowerCase())));
 
   async function report(cause: unknown, display = setIssue) {
@@ -79,6 +81,7 @@ export function WebhookWorkspace(props: {
     }
   }
 
+  useLeaveConfirmation(() => !!credential(), () => t('webhook.leaveToken'));
   onSettled(() => {
     void refresh();
     void Promise.all([readPages<NodeChoice>('/api/v1/agents', lifetime.signal), readPages<Registry>('/api/v1/registries', lifetime.signal)])
@@ -90,14 +93,6 @@ export function WebhookWorkspace(props: {
         setRegistries(stores);
         if (!choices.some(item => item.id === selectedNode())) setSelectedNode('');
       }).catch(cause => report(cause));
-    window.addEventListener('beforeunload', event => {
-      if (!credential()) return;
-      event.preventDefault();
-      event.returnValue = '';
-    }, { signal: lifetime.signal });
-    window.addEventListener('moori:leave-view', event => {
-      if (credential() && !window.confirm(t('webhook.leaveToken'))) event.preventDefault();
-    }, { signal: lifetime.signal });
   });
 
   createEffect(() => [props.create, selectedNode(), nodes()] as const, ([create]) => {
@@ -206,10 +201,7 @@ export function WebhookWorkspace(props: {
   return <>
     <PageHeader class={styles.heading} title={props.create ? t('webhook.createRelease') : t('webhook.management')}>
       <Show when={props.create} fallback={<a class="primary" href={webhooksPath + '/new'} onClick={event => props.navigate(event, webhooksPath + '/new')}>{t('webhook.newHook')}</a>}>
-        <a href={webhooksPath} onClick={event => {
-          props.navigate(event, webhooksPath);
-          if (location.pathname === webhooksPath) { setCredential(undefined); void refresh(); }
-        }}>{t('webhook.back')}</a>
+        <a href={webhooksPath} onClick={event => props.navigate(event, webhooksPath)}>{t('webhook.back')}</a>
       </Show>
     </PageHeader>
     <Show when={notice()}><p role="status">{notice()}</p></Show>

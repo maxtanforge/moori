@@ -1,3 +1,5 @@
+import { useLocation } from '@solidjs/router';
+import { useLeaveConfirmation } from '../../app/leaveConfirmation';
 import { createFeedback } from '../../i18n/feedback';
 import { PageHeader } from '../../ui/components/PageHeader';
 import { dateFormatter, formatMessage, t } from '../../i18n/locales';
@@ -21,14 +23,7 @@ function TemplateEditor(props: {
   const [issue, setIssue] = createFeedback();
   const lifetime = new AbortController();
   onCleanup(() => lifetime.abort());
-  onSettled(() => {
-    window.addEventListener('beforeunload', event => {
-      if (dirty) { event.preventDefault(); event.returnValue = ''; }
-    }, { signal: lifetime.signal });
-    window.addEventListener('moori:leave-view', event => {
-      if (dirty && !window.confirm(t('compose.leaveTemplate'))) event.preventDefault();
-    }, { signal: lifetime.signal });
-  });
+  useLeaveConfirmation(() => dirty, () => t('compose.leaveTemplate'));
 
   async function upload(input: HTMLInputElement) {
     const file = input.files?.[0];
@@ -138,10 +133,13 @@ export function TemplatesWorkspace(props: {
     return route?.kind === 'deploy' ? selected()?.versions.find(item => item.version === route.version) : undefined;
   };
   const filtered = createMemo(() => templates().filter(item => [item.name, item.description].some(value => value.toLowerCase().includes(query().trim().toLowerCase()))));
-  const requested = new URLSearchParams(location.search);
-  const source = requested.get('project') && requested.get('deployment') ? {
-    project: requested.get('project')!, deployment: requested.get('deployment')!,
-  } : undefined;
+  const location = useLocation();
+  const source = (search: string) => {
+    const params = new URLSearchParams(search);
+    const project = params.get('project');
+    const deployment = params.get('deployment');
+    return project && deployment ? { project, deployment } : undefined;
+  };
   async function refresh() {
     if (loading()) return;
     setLoading(true);
@@ -193,7 +191,9 @@ export function TemplatesWorkspace(props: {
         }}</For>
       </ul>
     </section>}>
-      <Match when={props.route?.kind === 'create'}><TemplateEditor source={source} saved={saved} confirmSession={props.confirmSession} /></Match>
+      <Match when={props.route?.kind === 'create'}><Show when={{ search: location.search }} keyed>{entry =>
+          <TemplateEditor source={source(entry.search)} saved={saved} confirmSession={props.confirmSession} />
+        }</Show></Match>
       <Match when={props.route?.kind === 'version'}>
         <Show when={selected()} fallback={<p role="status">{loading() ? t('compose.loadingTemplates') : t('compose.missingTemplate')}</p>}>
           {item => <TemplateEditor item={item()} saved={saved} confirmSession={props.confirmSession} />}

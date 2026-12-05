@@ -1,3 +1,4 @@
+import { useLocation } from '@solidjs/router';
 import { createFeedback } from '../../i18n/feedback';
 import { TableRegion } from '../../ui/components/TableRegion';
 import { Modal } from '../../ui/components/Modal';
@@ -38,7 +39,15 @@ export function PipelineWorkspace(props: {
   const [tokens, setTokens] = createSignal<Token[]>([]);
   const [nodes, setNodes] = createSignal<NodeChoice[]>([]);
   const [nodeToken, setNodeToken] = createSignal('');
-  const [query, setQuery] = createSignal(location.pathname === '/pipelines' ? new URLSearchParams(location.search).get('project') || '' : '');
+  const location = useLocation();
+  const projectFilter = () => new URLSearchParams(location.search).get('project') || '';
+  let appliedProjectFilter = location.pathname === '/pipelines' ? projectFilter() : '';
+  const [query, setQuery] = createSignal(appliedProjectFilter);
+  createEffect(() => location.pathname === '/pipelines' ? projectFilter() : undefined, project => {
+    if (project === undefined || project === appliedProjectFilter) return;
+    appliedProjectFilter = project;
+    setQuery(project);
+  });
   const [loading, setLoading] = createSignal(true);
   const [saving, setSaving] = createSignal(false);
   const [failure, setFailure] = createFeedback();
@@ -163,8 +172,10 @@ export function PipelineWorkspace(props: {
     <Show when={props.tab === 'targets' && props.route} keyed>{route =>
       <Show when={route.mode !== 'create'} fallback={
         <Show when={!loading()} fallback={<p role="status">{t('pipeline.loadingNodes')}</p>}>
-          <PipelineEditor environments={targets()} nodes={editableNodes()} go={props.go}
-            confirmSession={props.confirmSession} changed={environmentSaved} />
+          <Show keyed when={{ search: location.search }}>{entry =>
+            <PipelineEditor search={entry.search} environments={targets()} nodes={editableNodes()} go={props.go}
+              confirmSession={props.confirmSession} changed={environmentSaved} />
+          }</Show>
         </Show>
       }>
         <Show when={routedEnvironment()} fallback={

@@ -18,5 +18,6 @@ export default {
   "nav.runtime": "Infrastructure",
   "nav.delivery": "Delivery",
   "nav.system": "System",
-  "nav.server": "Server"
+  "nav.server": "Server",
+  "nav.pageMissing": "Page not found"
 } as const satisfies Record<keyof typeof chinese, string>;

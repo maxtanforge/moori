@@ -9,7 +9,7 @@ Moori 将控制台、公开 API 和 Agent 隧道部署在同一个 Go 主服务�
 | `cmd/moori`、`cmd/moori-agent` | 装配依赖、配置监听与启动顺序、管理资源生命周期。通过 `moori version` 和 `moori-agent version` 读取构建元数据 |
 | `internal/control` | 浏览器与 CI 接口、会话和授权、持久化调度、SQLite 事务。其 `web` 包负责路由入口和嵌入产物 |
 | `internal/node`、`internal/transport`、`internal/core` | Docker 与 Compose 执行、日志与终端协议、Agent 身份和业务模型。执行器通过任务和回执向控制面报告结果 |
-| `frontend/src/app` | 会话、路由解析、离开编辑器的导航决策、外壳和菜单。路由解析可独立于页面渲染调用 |
+| `frontend/src/app` | 会话、Solid Router 路由表、离开编辑器的确认、外壳和菜单 |
 | `frontend/src/features`、`frontend/src/api` | 项目、节点、流水线等业务页面拥有自己的表单、任务状态和读回逻辑。接口层维护同源请求、分页和错误映射 |
 | `frontend/src/ui` | 颜色、尺寸、间距、焦点与表面样式。公共组件包括 PageHeader、TableRegion、Notice 和 Modal |
 | `frontend/src/i18n` | 语言偏好、日期格式、词条类型、插值与操作反馈。词典位于 `messages/<locale>/<domain>.ts` |
@@ -43,8 +43,9 @@ Moori 将控制台、公开 API 和 Agent 隧道部署在同一个 Go 主服务�
 
 ## 控制台与多语言
 
-构建链固定为 SolidJS 和 `@solidjs/web` 2.0.4、官方 Vite 插件 3.0.1、Vite 8.4.1。依赖锁文件用于本地及容器构建。Go 通过 `embed` 嵌入完整的 Vite 产物。监控图表、终端和英文词典分别按需装载。[SolidJS 稳定标签](https://registry.npmjs.org/solid-js/latest)
+构建链固定为 SolidJS 和 `@solidjs/web` 2.0.4、Solid Router 2.0.1、官方 Vite 插件 3.0.1、Vite 8.4.1。依赖锁文件用于本地及容器构建。Go 通过 `embed` 嵌入完整的 Vite 产物。监控图表、终端和英文词典分别按需装载。[SolidJS 稳定标签](https://registry.npmjs.org/solid-js/latest)
 
+- **站内导航。** Solid Router 负责页面匹配、查询参数及浏览器前进和后退。编辑器通过离开守卫保护草稿和一次性凭证。刷新和关闭标签页仍使用浏览器原生确认。Go 为已注册的深链接提供页面入口。
 - **语言选择。** 登录、首次初始化和已登录页面均可切换简体中文和英文。优先使用已保存的选择，再匹配浏览器语言，默认回退简体中文。切换成功后同步页面语言、标题和格式器，保留 URL 和表单草稿。词典加载失败时保留当前语言并提示重试。
 - **翻译维护。** 每种语言有 17 个领域文件，涵盖节点、监控、仓库、流水线、部署、Compose、日志和终端等。使用 `t` 读取标签，使用 `formatMessage` 插入动态值。新增语言时扩展语言列表、加载器、选择器和两类校验。英文与中文逐键核对占位参数。外部进程输出、资源名、用户填写的文本和原始故障诊断保留来源语言。
 - **样式与操作。** CSS 层次为 tokens、foundation、components、features。新颜色和尺寸放入 `ui/tokens.css`。菜单、标题、可横向滚动的具名表格区、键盘焦点和错误提示有明确归属。镜像删除和令牌撤销共用原生对话框的焦点与取消逻辑。业务页面负责说明影响、检查资源占用和提交操作。
