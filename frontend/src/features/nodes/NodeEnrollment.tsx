@@ -24,7 +24,7 @@ function download(name: string, content: string) {
 }
 
 function composeConfig(serverVersion?: string) {
-  const version = /^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(serverVersion || '') ? serverVersion : '0.6.0';
+  const version = /^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(serverVersion || '') ? serverVersion : '0.6.1';
   return [
     'services:',
     '  moori-agent:',

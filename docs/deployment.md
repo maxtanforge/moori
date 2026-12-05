@@ -104,13 +104,13 @@ moori revoke-agent-credential -agent node-1
 
 ## 容器部署
 
-Compose 示例默认拉取初始化版本 0.6.0 的镜像。如需从源码部署，可在仓库根目录构建，并通过环境变量选择本地镜像。
+Compose 示例默认拉取版本 0.6.1 的镜像。如需从源码部署，可在仓库根目录构建，并通过环境变量选择本地镜像。
 
 ```bash
-export MOORI_SERVER_IMAGE=moori:0.6.0
-export MOORI_AGENT_IMAGE=moori-agent:0.6.0
-docker build --build-arg VERSION=0.6.0 -f deploy/Dockerfile -t "$MOORI_SERVER_IMAGE" .
-docker build --build-arg VERSION=0.6.0 -f deploy/Dockerfile.agent -t "$MOORI_AGENT_IMAGE" .
+export MOORI_SERVER_IMAGE=moori:0.6.1
+export MOORI_AGENT_IMAGE=moori-agent:0.6.1
+docker build --build-arg VERSION=0.6.1 -f deploy/Dockerfile -t "$MOORI_SERVER_IMAGE" .
+docker build --build-arg VERSION=0.6.1 -f deploy/Dockerfile.agent -t "$MOORI_AGENT_IMAGE" .
 ```
 
 主服务使用 `deploy/compose.example.yml`，只需这一个服务即可部署本机应用。主服务镜像包含 Docker CLI 和 Compose 插件。服务在容器内监听 `0.0.0.0:8080`。宿主端口默认发布到 `0.0.0.0:8080`，浏览器和 Agent 可使用可达的宿主地址直连。通过 `MOORI_BIND_IP` 可限定为私网地址或回环地址。首次初始化前限制端口访问范围。
