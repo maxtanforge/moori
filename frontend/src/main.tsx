@@ -1,5 +1,8 @@
-import { render } from 'solid-js/web';
-import { App } from './app/App';
+import { initializeLocale } from './i18n/locales';
+import { render } from '@solidjs/web';
+import './ui/tokens.css';
 import './ui/base.css';
+import './app/shell.css';
+import { App } from './app/App';
 
-render(() => <App />, document.getElementById('root')!);
+void initializeLocale().then(() => render(() => <App />, document.getElementById('root')!));

@@ -1,4 +1,8 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, type JSX } from 'solid-js';
+import { createFeedback } from '../../i18n/feedback';
+import { formatMessage, t } from '../../i18n/locales';
+import { Notice } from '../../ui/components/Notice';
+import type { JSX } from '@solidjs/web';
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { APIError, describeError, request } from '../../api/client';
 import { readPages } from '../../api/pagination';
 import type { Container } from '../inventory/container';
@@ -10,20 +14,20 @@ import styles from './PipelineEnvironment.module.css';
 const identifier = '[A-Za-z0-9_.:\\-]+';
 const containerIdentifier = '[A-Za-z0-9][A-Za-z0-9_.\\-]*';
 const entries = [
-  ['node', '执行节点'], ['generation', '节点代次'], ['container', '容器'],
-  ['repository', '镜像仓库主机'], ['registry_id', '仓库凭证'],
+  ['node', 'pipeline.executor'], ['generation', 'pipeline.generation'], ['container', 'pipeline.container'],
+  ['repository', 'pipeline.registryHost'], ['registry_id', 'pipeline.registryCredential'],
 ] as const;
 const registryHost = (value: string) => {
   const host = value.trim().toLowerCase();
   return ['index.docker.io', 'registry-1.docker.io'].includes(host) ? 'docker.io' : host;
 };
 const valueOf = (draft: EnvironmentDraft, key: typeof entries[number][0]) =>
-  draft[key] || (key === 'registry_id' ? '自动匹配' : '—');
+  draft[key] || (key === 'registry_id' ? t('pipeline.automatic') : '—');
 
 export function BindingReview(props: {
   impact: BindingImpact; busy: boolean; confirm: (decision: BindingDecision) => void; label: string;
 }) {
-  const [issue, setIssue] = createSignal('');
+  const [issue, setIssue] = createFeedback();
   const submit: JSX.EventHandler<HTMLFormElement, SubmitEvent> = event => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -31,25 +35,25 @@ export function BindingReview(props: {
     const checked = props.impact.uncertain || [];
     const note = String(data.get('note') || '').trim();
     if (checked.length && !note) {
-      setIssue('请填写现场核对结果。');
+      setIssue(() => t('pipeline.needReviewNote'));
       return;
     }
     props.confirm({ hooks: Object.fromEntries(hooks.map(id => [id, String(data.get('hook-' + id))])), checked, note });
   };
 
   return <form class={styles.form} onSubmit={submit} method="post">
-    <h2>处理绑定影响</h2>
+    <h2>{t('pipeline.bindingImpact')}</h2>
     <For each={props.impact.hooks}>{id => <label>Webhook {id}<select name={'hook-' + id} required disabled={props.busy}>
-      <option value="">选择处理方式</option><option value="keep">保留在原容器</option><option value="revoke">停用 Webhook</option>
+      <option value="">{t('pipeline.chooseResolution')}</option><option value="keep">{t('pipeline.keepOriginal')}</option><option value="revoke">{t('pipeline.disableHook')}</option>
     </select></label>}</For>
     <Show when={props.impact.uncertain?.length}>
-      <p>请到原执行节点核对下列任务的镜像与日志。</p>
+      <p>{t('pipeline.checkOriginal')}</p>
       <For each={props.impact.uncertain}>{id => <label class={styles.check}>
-        <input type="checkbox" required disabled={props.busy} /> 已核对任务 {id}
+        <input type="checkbox" required disabled={props.busy} /> {t('pipeline.checkedJob')} {id}
       </label>}</For>
-      <label>现场核对结果<textarea name="note" required maxlength="512" disabled={props.busy} /></label>
+      <label>{t('pipeline.reviewNote')}<textarea name="note" required maxlength="512" disabled={props.busy} /></label>
     </Show>
-    <Show when={issue()}><p class="error" role="alert">{issue()}</p></Show>
+    <Show when={issue()}><Notice>{issue()}</Notice></Show>
     <button class="primary" type="submit" disabled={props.busy}>{props.label}</button>
   </form>;
 }
@@ -68,11 +72,11 @@ export function PipelineEditor(props: {
   const [registryID, setRegistryID] = createSignal(before?.registry_id || '');
   const [registries, setRegistries] = createSignal<Registry[]>([]);
   const [registryReady, setRegistryReady] = createSignal(false);
-  const [registryIssue, setRegistryIssue] = createSignal('');
+  const [registryIssue, setRegistryIssue] = createFeedback();
   const [inventory, setInventory] = createSignal<Container[]>([]);
-  const [inventoryIssue, setInventoryIssue] = createSignal('');
+  const [inventoryIssue, setInventoryIssue] = createFeedback();
   const [saving, setSaving] = createSignal(false);
-  const [issue, setIssue] = createSignal('');
+  const [issue, setIssue] = createFeedback();
   const [response, setResponse] = createSignal<EnvironmentIssue>();
   const [review, setReview] = createSignal<EnvironmentDraft>();
   const [deciding, setDeciding] = createSignal<EnvironmentDraft>();
@@ -98,15 +102,13 @@ export function PipelineEditor(props: {
       setRegistryReady(true);
     } catch (cause) {
       if (lifetime.signal.aborted) return;
-      setRegistryIssue(describeError(cause));
+      setRegistryIssue(() => describeError(cause));
       if (cause instanceof APIError && cause.status === 401) await props.confirmSession();
     }
   }
   void loadRegistries();
 
-  createEffect(() => {
-    const node = chosen();
-    const standalone = kind() === 'container';
+  createEffect(() => [chosen(), kind() === 'container'] as const, ([node, standalone]) => {
     inventoryRead?.abort();
     setInventory([]);
     setInventoryIssue('');
@@ -129,7 +131,7 @@ export function PipelineEditor(props: {
       }
     }).catch(async cause => {
       if (controller.signal.aborted) return;
-      setInventoryIssue('节点容器列表暂不可用，可手动填写容器名称。');
+      setInventoryIssue(() => t('pipeline.inventoryUnavailable'));
       if (cause instanceof APIError && cause.status === 401) await props.confirmSession();
     });
   });
@@ -163,7 +165,7 @@ export function PipelineEditor(props: {
       }
     } catch (cause) {
       if (lifetime.signal.aborted) return;
-      setIssue(describeError(cause));
+      setIssue(() => describeError(cause));
       if (cause instanceof APIError) {
         const data = cause.data as EnvironmentIssue | undefined;
         setResponse(data);
@@ -178,13 +180,14 @@ export function PipelineEditor(props: {
   const submit: JSX.EventHandler<HTMLFormElement, SubmitEvent> = event => {
     event.preventDefault();
     if (saving()) return;
-    const node = chosen();
-    if (!node) return;
     const values = new FormData(event.currentTarget);
+    const node = props.nodes.find(candidate => candidate.id === values.get('node'));
+    if (!node) return;
     const field = (name: string) => String(values.get(name) || '').trim();
-    const base = { project: field('project'), target: field('target'), kind: kind(), node: node.id, generation: node.generation };
-    const next: EnvironmentDraft = kind() === 'compose' ? base : { ...base, container: container().trim(), repository: registryHost(repository()),
-      ...(registryID() ? { registry_id: registryID() } : {}) };
+    const mode = before?.kind || (field('kind') === 'compose' ? 'compose' : 'container');
+    const base: EnvironmentDraft = { project: field('project'), target: field('target'), kind: mode, node: node.id, generation: node.generation };
+    const next: EnvironmentDraft = mode === 'compose' ? base : { ...base, container: field('container'), repository: registryHost(field('repository')),
+      ...(field('registry_id') ? { registry_id: field('registry_id') } : {}) };
     clearReview();
     if (before && (before.assignment_mismatch || entries.some(([key]) => (before[key] || '') !== (next[key] || '')))) {
       setReview(next);
@@ -195,78 +198,78 @@ export function PipelineEditor(props: {
 
   return <>
     <header class={styles.heading}>
-      <div><h1>{before ? '编辑部署环境' : '接入部署环境'}</h1>
+      <div><h1>{before ? t('pipeline.editEnv') : t('pipeline.connectEnv')}</h1>
         <Show when={before}><p>{before!.project} / {before!.target}</p></Show>
       </div>
       <a href={back()} onClick={event => {
         if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) { event.preventDefault(); props.go(back()); }
-      }}>返回</a>
+      }}>{t('common.back')}</a>
     </header>
     <section class="panel">
       <form class={styles.form} method="post" onSubmit={submit} onInput={clearReview}>
         <fieldset disabled={saving()}>
-          <label>应用标识<input name="project" value={before?.project || query.get('project') || ''} readonly={!!before} required maxlength="128"
+          <label>{t('pipeline.appId')}<input name="project" defaultValue={before?.project || query.get('project') || ''} readonly={!!before} required maxlength="128"
             pattern={identifier} list="pipeline-projects" /></label>
           <datalist id="pipeline-projects"><For each={projects()}>{id => <option value={id} />}</For></datalist>
-          <label>环境标识<input name="target" value={before?.target || ''} readonly={!!before} required maxlength="128"
+          <label>{t('pipeline.envId')}<input name="target" defaultValue={before?.target || ''} readonly={!!before} required maxlength="128"
             pattern={identifier} placeholder="production" /></label>
-          <label>部署方式<select name="kind" value={kind()} disabled={!!before}
+          <label>{t('pipeline.deploymentKind')}<select name="kind" value={kind()} disabled={!!before}
             onChange={event => { setKind(event.currentTarget.value as EnvironmentDraft['kind']); clearReview(); }}>
-            <option value="container">独立容器</option><option value="compose">Compose</option>
+            <option value="container">{t('pipeline.standalone')}</option><option value="compose">Compose</option>
           </select></label>
-          <label>执行节点<select name="node" value={selectedNode()} required onChange={event => {
+          <label>{t('pipeline.executor')}<select name="node" value={selectedNode()} required onChange={event => {
             setSelectedNode(event.currentTarget.value); setContainer(''); clearReview();
           }}>
-            <option value="">选择节点</option>
-            <For each={props.nodes}>{node => <option value={node.id}>{node.display_name || node.id} · 第 {node.generation} 代</option>}</For>
+            <option value="">{t('pipeline.selectNode')}</option>
+            <For each={props.nodes}>{node => <option value={node.id}>{node.display_name || node.id} · {formatMessage('pipeline.nodeGeneration', { generation: node.generation ?? '—' })}</option>}</For>
           </select></label>
-          <Show when={!props.nodes.length}><p>当前没有可绑定的节点。<a href="/ui/nodes">前往 Docker 节点</a></p></Show>
-          <Show when={kind() === 'container'} fallback={<p class="muted">流水线提交 Git 中的 Compose 定义和镜像摘要，由 Moori 创建受管项目。</p>}>
-            <label>容器名称<input name="container" value={container()} required maxlength="128" pattern={containerIdentifier}
+          <Show when={!props.nodes.length}><p>{t('pipeline.noNodes')}<a href="/nodes">{t('pipeline.openNodes')}</a></p></Show>
+          <Show when={kind() === 'container'} fallback={<p class="muted">{t('pipeline.composePlan')}</p>}>
+            <label>{t('pipeline.containerName')}<input name="container" value={container()} required maxlength="128" pattern={containerIdentifier}
               list="pipeline-containers" onInput={event => setContainer(event.currentTarget.value)} /></label>
             <datalist id="pipeline-containers"><For each={inventory()}>{item => <option value={item.name}>{item.image}</option>}</For></datalist>
             <Show when={inventoryIssue()}><p class="muted">{inventoryIssue()}</p></Show>
-            <label>允许的镜像仓库主机<input name="repository" value={repository()} required maxlength="253"
+            <label>{t('pipeline.repository')}<input name="repository" value={repository()} required maxlength="253"
               placeholder="registry.example.com:5000" onInput={event => assignHost(event.currentTarget.value)} /></label>
             <Show when={useImage()}>{image => <button type="button" onClick={() => assignHost(repositoryScope(image())?.host || '')}>
-              采用当前镜像仓库
+              {t('pipeline.useCurrentRepo')}
             </button>}</Show>
-            <label>共享仓库凭证<select name="registry_id" value={registryID()} disabled={!registryReady()}
+            <label>{t('pipeline.sharedCredential')}<select name="registry_id" value={registryID()} disabled={!registryReady()}
               onChange={event => { setRegistryID(event.currentTarget.value); clearReview(); }}>
-              <option value="">发布时按镜像路径匹配</option>
+              <option value="">{t('pipeline.matchImage')}</option>
               <Show when={before?.registry_id && !registryOptions().some(item => item.id === before.registry_id)}>
-                <option value={before!.registry_id}>原凭证暂不可用 · {before!.registry_id}</option>
+                <option value={before!.registry_id}>{t('pipeline.oldCredential')} · {before!.registry_id}</option>
               </Show>
               <For each={registryOptions()}>{item => <option value={item.id}>{item.name}{item.repository_prefix ? ' · ' + item.repository_prefix : ''}</option>}</For>
             </select></label>
-            <Show when={registryIssue()}><p class="error" role="alert">{registryIssue()} <button type="button" onClick={() => void loadRegistries()}>重试</button></p></Show>
+            <Show when={registryIssue()}><p class="error" role="alert">{registryIssue()} <button type="button" onClick={() => void loadRegistries()}>{t('pipeline.retry')}</button></p></Show>
           </Show>
           <button class="primary" type="submit" disabled={!chosen() || kind() === 'container' && !!before && !registryReady()}>
-            {before ? '检查并保存' : '创建部署环境'}
+            {before ? t('pipeline.checkAndSave') : t('pipeline.createTarget')}
           </button>
         </fieldset>
       </form>
       <Show when={review()}>{next => <div class={styles.review}>
-        <h2>核对绑定变更</h2>
-        <p>已有授权令牌的后续发布将使用新绑定。</p>
+        <h2>{t('pipeline.review')}</h2>
+        <p>{t('pipeline.affectsFuture')}</p>
         <dl class={styles.facts}>
           <For each={entries.filter(([key]) => before && before[key] !== next()[key])}>{([key, title]) => <div>
-            <dt>{title}</dt><dd>{valueOf(before!, key)} → {valueOf(next(), key)}</dd>
+            <dt>{t(title)}</dt><dd>{valueOf(before!, key)} → {valueOf(next(), key)}</dd>
           </div>}</For>
-          <Show when={before?.assignment_mismatch}><div><dt>实际派发节点</dt><dd>{before?.assigned_node || '未分配'} → {next().node}</dd></div></Show>
+          <Show when={before?.assignment_mismatch}><div><dt>{t('pipeline.dispatchNode')}</dt><dd>{before?.assigned_node || t('pipeline.unassigned')} → {next().node}</dd></div></Show>
         </dl>
         <div class={styles.actions}>
-          <button type="button" onClick={clearReview}>继续编辑</button>
-          <button type="button" class="primary" onClick={() => void save(next())}>确认保存</button>
+          <button type="button" onClick={clearReview}>{t('pipeline.continueEdit')}</button>
+          <button type="button" class="primary" onClick={() => void save(next())}>{t('pipeline.confirmSave')}</button>
         </div>
       </div>}</Show>
       <Show when={deciding() && response()?.impact}>
-        <BindingReview impact={response()!.impact!} busy={saving()} label="确认处理并保存"
+        <BindingReview impact={response()!.impact!} busy={saving()} label={t('pipeline.resolveAndSave')}
           confirm={decision => { const next = deciding(); if (next) void save(next, decision); }} />
       </Show>
-      <Show when={issue()}><p class="error" role="alert">{issue()}</p></Show>
-      <Show when={existing()}>{path => <a href={path()}>打开已有部署环境</a>}</Show>
-      <Show when={response()?.code === 'conflict' && before}><a href={back()}>重新读取环境</a></Show>
+      <Show when={issue()}><Notice>{issue()}</Notice></Show>
+      <Show when={existing()}>{path => <a href={path()}>{t('pipeline.openExisting')}</a>}</Show>
+      <Show when={response()?.code === 'conflict' && before}><a href={back()}>{t('pipeline.reloadEnvironment')}</a></Show>
     </section>
   </>;
 }

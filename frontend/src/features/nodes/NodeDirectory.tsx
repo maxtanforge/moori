@@ -1,4 +1,10 @@
-import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
+import { createFeedback } from '../../i18n/feedback';
+import { PageHeader } from '../../ui/components/PageHeader';
+import type { MessageKey } from '../../i18n/messages/zh-CN';
+import { dateFormatter, t } from '../../i18n/locales';
+import { Notice } from '../../ui/components/Notice';
+import type { JSX } from '@solidjs/web';
+import { For, Show, createMemo, createSignal, onCleanup, onSettled } from 'solid-js';
 import { APIError, describeError, request } from '../../api/client';
 import { readPages } from '../../api/pagination';
 import { NodeEnrollment } from './NodeEnrollment';
@@ -8,10 +14,10 @@ type Agent = { id: string; generation: number; display_name?: string; version?: 
 type Draft = { action: 'rename' | 'remove'; node: Agent };
 type Health = { agent: string; generation: number; contact: string; last_contact?: string; version?: string };
 
-const contactLabels: Record<string, string> = {
-  online: '在线', offline: '离线', never_seen: '尚未连接', disabled: '不可用',
+const contactLabels: Record<string, MessageKey> = {
+  online: 'nodes.online', offline: 'nodes.offline', never_seen: 'nodes.neverSeen', disabled: 'nodes.disabled',
 };
-const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+const date = dateFormatter({ dateStyle: 'medium', timeStyle: 'short' });
 
 export function NodeDirectory(props: { localExecution: boolean; localMessage?: string; serverVersion?: string; confirmSession: () => Promise<void>; navigate: (event: MouseEvent, path: string) => void }) {
   const [agents, setAgents] = createSignal<Agent[]>([]);
@@ -19,11 +25,11 @@ export function NodeDirectory(props: { localExecution: boolean; localMessage?: s
   const [query, setQuery] = createSignal('');
   const [contact, setContact] = createSignal('');
   const [loading, setLoading] = createSignal(true);
-  const [lastError, setLastError] = createSignal('');
-  const [healthError, setHealthError] = createSignal('');
+  const [lastError, setLastError] = createFeedback();
+  const [healthError, setHealthError] = createFeedback();
   const [draft, setDraft] = createSignal<Draft>();
   const [saving, setSaving] = createSignal(false);
-  const [saveError, setSaveError] = createSignal('');
+  const [saveError, setSaveError] = createFeedback();
   const [notice, setNotice] = createSignal('');
   const lifetime = new AbortController();
   onCleanup(() => lifetime.abort());
@@ -33,7 +39,7 @@ export function NodeDirectory(props: { localExecution: boolean; localMessage?: s
 
   const nodes = createMemo(() => {
     const status = new Map(health().map(item => [`${item.agent}/${item.generation}`, item]));
-    const local: Agent = { id: 'local', generation: 1, display_name: '本机 Docker' };
+    const local: Agent = { id: 'local', generation: 1, display_name: t('pipeline.localDocker') };
     const text = query().trim().toLowerCase();
     return [local, ...agents()].map(agent => {
       const sample = status.get(`${agent.id}/${agent.generation}`);
@@ -62,10 +68,10 @@ export function NodeDirectory(props: { localExecution: boolean; localMessage?: s
       if (registry.status === 'rejected') throw registry.reason;
       setAgents(registry.value);
       if (monitoring.status === 'fulfilled') setHealth(monitoring.value);
-      else setHealthError('连接状态读取失败。');
+      else setHealthError(() => t('nodes.contactFailed'));
     } catch (error) {
       if (controller.signal.aborted) return;
-      setLastError(describeError(error));
+      setLastError(() => describeError(error));
       if (error instanceof APIError && error.status === 401) await props.confirmSession();
     } finally {
       if (!controller.signal.aborted) setLoading(false);
@@ -103,19 +109,19 @@ export function NodeDirectory(props: { localExecution: boolean; localMessage?: s
       if (lifetime.signal.aborted) return;
       if (action === 'remove') setAgents(previous => previous.filter(item => item.id !== node.id));
       else setAgents(previous => previous.map(item => item.id === node.id ? { ...item, display_name: name } : item));
-      setNotice(action === 'remove' ? 'Agent 已移除。' : '节点名称已保存。');
+      setNotice(action === 'remove' ? t('nodes.removed') : t('nodes.nameSaved'));
       dialog?.close();
       await refresh(true);
     } catch (cause) {
       if (lifetime.signal.aborted) return;
-      setSaveError(describeError(cause));
+      setSaveError(() => describeError(cause));
       if (cause instanceof APIError && cause.status === 401) await props.confirmSession();
     } finally {
       if (!lifetime.signal.aborted) setSaving(false);
     }
   };
 
-  onMount(() => {
+  onSettled(() => {
     void refresh();
     const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 15000);
     onCleanup(() => {
@@ -125,38 +131,37 @@ export function NodeDirectory(props: { localExecution: boolean; localMessage?: s
   });
 
   return <>
-    <header class={styles.heading}>
-      <div><h1>Docker 节点</h1><p class="muted">查看本机 Docker 和远程 Agent 的状态。</p></div>
+    <PageHeader class={styles.heading} title={t('nav.nodes')} description={t('nodes.intro')}>
       <div class={styles.actions}>
-        <button type="button" onClick={() => void refresh()} disabled={loading()}>刷新</button>
+        <button type="button" onClick={() => void refresh()} disabled={loading()}>{t('pipeline.refresh')}</button>
         <NodeEnrollment serverVersion={props.serverVersion} refresh={() => void refresh(true)} confirmSession={props.confirmSession} />
       </div>
-    </header>
+    </PageHeader>
     <Show when={notice()}><p role="status">{notice()}</p></Show>
     <Show when={!props.localExecution && props.localMessage}><p class="muted">{props.localMessage}</p></Show>
-    <Show when={lastError()}><p class="error" role="alert">{lastError()}</p></Show>
+    <Show when={lastError()}><Notice>{lastError()}</Notice></Show>
     <Show when={healthError()}><p class="error" role="status">{healthError()}</p></Show>
     <section class="panel">
       <div class={styles.filters}>
-        <label>搜索节点<input type="search" placeholder="名称、节点 ID、Agent 版本" value={query()} onInput={event => setQuery(event.currentTarget.value)} /></label>
-        <label>连接状态<select value={contact()} onChange={event => setContact(event.currentTarget.value)}>
-          <option value="">全部</option>
-          <For each={Object.entries(contactLabels)}>{([key, value]) => <option value={key}>{value}</option>}</For>
+        <label>{t('nodes.search')}<input type="search" placeholder={t('nodes.searchBy')} value={query()} onInput={event => setQuery(event.currentTarget.value)} /></label>
+        <label>{t('nodes.connection')}<select value={contact()} onChange={event => setContact(event.currentTarget.value)}>
+          <option value="">{t('nodes.all')}</option>
+          <For each={Object.entries(contactLabels)}>{([key, value]) => <option value={key}>{t(value)}</option>}</For>
         </select></label>
       </div>
-      <Show when={nodes().length > 0} fallback={<p role="status">没有匹配的节点。</p>}>
+      <Show when={nodes().length > 0} fallback={<p role="status">{t('nodes.noMatch')}</p>}>
         <ul class={styles.nodes}>
           <For each={nodes()}>{node => <li class={styles.node}>
             <div>
-              <a href={`/ui/nodes/${encodeURIComponent(node.id)}/overview`}
+              <a href={`/nodes/${encodeURIComponent(node.id)}/overview`}
                 onClick={event => props.navigate(event, event.currentTarget.getAttribute('href')!)}>{node.display_name || node.id}</a>
-              <Show when={node.id !== 'local'}><small>{node.display_name ? node.id + ' · ' : ''}{node.version ? 'Agent ' + node.version : 'Agent 版本未上报'}</small></Show>
+              <Show when={node.id !== 'local'}><small>{node.display_name ? node.id + ' · ' : ''}{node.version ? 'Agent ' + node.version : t('nodes.noVersion')}</small></Show>
             </div>
-            <span class={styles.status} data-contact={node.state}>{contactLabels[node.state] || '未采集状态'}</span>
-            <small class={styles.contact}>最近联系 {node.lastContact ? date.format(new Date(node.lastContact)) : '—'}</small>
+            <span class={styles.status} data-contact={node.state}>{t(contactLabels[node.state] || 'nodes.noContact')}</span>
+            <small class={styles.contact}>{t('nodes.lastContact')} {node.lastContact ? date.format(new Date(node.lastContact)) : '—'}</small>
             <Show when={node.id !== 'local'}><div class={styles.actions}>
-              <button type="button" onClick={event => open({ action: 'rename', node }, event.currentTarget)}>改名</button>
-              <button type="button" onClick={event => open({ action: 'remove', node }, event.currentTarget)}>移除</button>
+              <button type="button" onClick={event => open({ action: 'rename', node }, event.currentTarget)}>{t('nodes.rename')}</button>
+              <button type="button" onClick={event => open({ action: 'remove', node }, event.currentTarget)}>{t('nodes.remove')}</button>
             </div></Show>
           </li>}</For>
         </ul>
@@ -166,17 +171,17 @@ export function NodeDirectory(props: { localExecution: boolean; localMessage?: s
       onCancel={event => { if (saving()) event.preventDefault(); }}
       onClose={() => { setDraft(undefined); opener?.focus(); }}>
       <Show when={draft()} keyed>{current => <form method="post" onSubmit={save}>
-        <h2 id="node-change">{current.action === 'rename' ? '编辑显示名称' : '移除 Agent'} · {current.node.id}</h2>
+        <h2 id="node-change">{current.action === 'rename' ? t('nodes.editName') : t('nodes.removeAgent')} · {current.node.id}</h2>
         <Show when={current.action === 'rename'} fallback={
-          <p>移除后此 Agent 的凭证、部署绑定及 Webhook 授权将失效。请确认该节点上的任务已经完成。</p>
+          <p>{t('nodes.removeEffect')}</p>
         }>
-          <label>显示名称（可留空）<input name="display_name" maxlength="128"
-            value={current.node.display_name || ''} /></label>
+          <label>{t('nodes.optionalName')}<input name="display_name" maxlength="128"
+            defaultValue={current.node.display_name || ''} /></label>
         </Show>
-        <Show when={saveError()}><p role="alert" class="error">{saveError()}</p></Show>
+        <Show when={saveError()}><Notice>{saveError()}</Notice></Show>
         <div class={styles.actions}>
-          <button type="button" autofocus disabled={saving()} onClick={() => dialog?.close()}>取消</button>
-          <button class="primary" type="submit" disabled={saving()}>{current.action === 'rename' ? '保存' : '确认移除'}</button>
+          <button type="button" autofocus disabled={saving()} onClick={() => dialog?.close()}>{t('common.cancel')}</button>
+          <button class="primary" type="submit" disabled={saving()}>{current.action === 'rename' ? t('common.save') : t('nodes.confirmRemoval')}</button>
         </div>
       </form>}</Show>
     </dialog>

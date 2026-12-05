@@ -16,7 +16,6 @@ var legacyFiles embed.FS
 var assets, _ = fs.Sub(legacyFiles, "testdata/legacy")
 
 func mountLegacyFixture(mux *http.ServeMux) {
-	mountSolid(mux, false)
 	mountPublicAssets(mux)
 	for _, path := range []string{"/", "/app.js", "/api.js", "/ui-components.js", "/management.js", "/terminal.js", "/user-management.js", "/webhook-management.js", "/alert-settings.js", "/ci-management.js", "/platform-audit.js", "/image-management.js", "/monitoring.js", "/node-workspace.js", "/agent-upgrade.js", "/maintenance-page.js", "/compose-maintenance.js", "/container-maintenance.js", "/style.css", "/vendor/xterm.js", "/vendor/xterm.css", "/vendor/addon-fit.js", "/vendor/uplot.js", "/vendor/uplot.css"} {
 		name := path[1:]

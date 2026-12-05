@@ -1,11 +1,13 @@
-.heading, .pagination { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.heading { justify-content: space-between; margin-bottom: 12px; }
-.pagination { margin-top: 12px; }
-.table { overflow: auto; }
-.table table { border-collapse: collapse; min-width: 480px; width: 100%; text-align: left; }
-.table th, .table td { border-bottom: 1px solid var(--line); padding: 8px 12px; }
-.table th { background: #f5f7fa; }
-.table code, .detail code { overflow-wrap: anywhere; }
-.table [data-state=succeeded], .detail [data-state=succeeded] { color: #146b4b; }
-.table [data-state=failed], .detail [data-state=failed] { color: var(--danger); }
-.table [data-state=uncertain], .detail [data-state=uncertain] { color: #8a5308; }
+@layer features {
+  .heading, .pagination { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-10); }
+  .heading { justify-content: space-between; margin-bottom: var(--space-12); }
+  .pagination { margin-top: var(--space-12); }
+  .table { overflow: auto; }
+  .table table { border-collapse: collapse; min-width: 480px; width: 100%; text-align: left; }
+  .table th, .table td { border-bottom: 1px solid var(--color-line); padding: var(--space-8) var(--space-12); }
+  .table th { background: var(--color-canvas); }
+  .table code, .detail code { overflow-wrap: anywhere; }
+  .table [data-state=succeeded], .detail [data-state=succeeded] { color: var(--color-success); }
+  .table [data-state=failed], .detail [data-state=failed] { color: var(--color-danger); }
+  .table [data-state=uncertain], .detail [data-state=uncertain] { color: var(--color-warning); }
+}

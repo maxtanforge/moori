@@ -1,8 +1,12 @@
-import { For, Show, createEffect, createSignal, on, onCleanup, onMount, type JSX } from 'solid-js';
+import { createFeedback } from '../../i18n/feedback';
+import { t, formatMessage } from '../../i18n/locales';
+import { Notice } from '../../ui/components/Notice';
+import type { JSX } from '@solidjs/web';
+import { For, Show, createEffect, createSignal, onCleanup, onSettled } from 'solid-js';
 import { APIError, describeError } from '../../api/client';
 import { readPages } from '../../api/pagination';
 import { createNodeJob, type NodeCommand } from '../operations/createNodeJob';
-import { operationStates, pending, submit, waitForOperation, type NodeIdentity } from '../operations/nodeOperations';
+import { operationLabel, pending, submit, waitForOperation, type NodeIdentity } from '../operations/nodeOperations';
 import { matchingRegistries, type Registry } from '../registries/registryScope';
 import { ConfigMapping, mappingChanges } from './ConfigMapping';
 import type { Container, ContainerEdit, ContainerResources, EditConfig } from './container';
@@ -11,13 +15,13 @@ import styles from './ContainerEditor.module.css';
 type Result = { container?: Container; edit_config?: EditConfig; resource_observed_at?: string };
 type Preview = { command: NodeCommand; impact: string; changes: string[] };
 const units = [
-  { key: 'nano_cpus', label: 'CPU 上限（核）', unit: 1e9, minimum: 1e7, maximum: 1e15, step: 'any' },
-  { key: 'memory_bytes', label: '内存上限（MiB）', unit: 2 ** 20, minimum: 6 * 2 ** 20, maximum: 2 ** 50, step: 'any' },
-  { key: 'pids', label: 'PID 上限', unit: 1, minimum: 1, maximum: 2 ** 31 - 1, step: '1' },
+  { key: 'nano_cpus', label: 'inventory.cpuLimit', unit: 1e9, minimum: 1e7, maximum: 1e15, step: 'any' },
+  { key: 'memory_bytes', label: 'inventory.memoryLimit', unit: 2 ** 20, minimum: 6 * 2 ** 20, maximum: 2 ** 50, step: 'any' },
+  { key: 'pids', label: 'inventory.pidLimit', unit: 1, minimum: 1, maximum: 2 ** 31 - 1, step: '1' },
 ] as const;
 const namePattern = '[A-Za-z0-9][A-Za-z0-9_.\\-]*';
 const collectionLabels = {
-  ports: '端口映射', volumes: '命名卷', networks: '网络',
+  ports: 'inventory.ports', volumes: 'inventory.volumes', networks: 'compose.network',
 } as const;
 
 function portReference(port: NonNullable<Container['ports']>[number]) {
@@ -47,7 +51,7 @@ export function ContainerEditor(props: {
   const [image, setImage] = createSignal('');
   const [registryID, setRegistryID] = createSignal('');
   const [restart, setRestart] = createSignal('');
-  const [issue, setIssue] = createSignal('');
+  const [issue, setIssue] = createFeedback();
   const [preview, setPreview] = createSignal<Preview>();
   const [dirty, setDirty] = createSignal(false);
   const [done, setDone] = createSignal<string>();
@@ -75,7 +79,7 @@ export function ContainerEditor(props: {
   async function load() {
     if (!props.target || reading() || job.blocked() || !props.management || !props.supports('container.inspect') ||
       !props.recreate && !props.supports('container.edit-config')) return;
-    if (dirty() && !window.confirm('丢弃修改并重新读取容器配置？')) return;
+    if (dirty() && !window.confirm(t('inventory.reloadConfig'))) return;
     const node = props.node;
     const target = props.target;
     const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(90000)]);
@@ -85,14 +89,14 @@ export function ContainerEditor(props: {
     try {
       const read = async (action: string) => {
         const result = await waitForOperation(node, await submit<Result>(node, { action, target }, signal), signal);
-        if (result.state !== 'succeeded') throw new Error(result.error || '未能读取容器配置。');
+        if (result.state !== 'succeeded') throw new Error(result.error || t('inventory.cannotRead'));
         return result.result;
       };
       const container = (await read('container.inspect'))?.container;
-      if (!container || container.full_id !== target) throw new Error('节点未返回当前容器。');
-      if (container.compose_project) throw new Error('请从所属 Compose 项目维护此容器。');
+      if (!container || container.full_id !== target) throw new Error(t('inventory.noCurrent'));
+      if (container.compose_project) throw new Error(t('inventory.composeOwned'));
       const configuration = props.recreate ? undefined : (await read('container.edit-config'))?.edit_config;
-      if (!props.recreate && !configuration) throw new Error('节点未返回可编辑配置。');
+      if (!props.recreate && !configuration) throw new Error(t('inventory.noEditable'));
       if (signal.aborted || node.generation !== props.node.generation) return;
       setItem(container);
       setConfig(configuration);
@@ -102,17 +106,17 @@ export function ContainerEditor(props: {
       setDirty(false);
     } catch (cause) {
       if (lifetime.signal.aborted) return;
-      setIssue(describeError(cause));
+      setIssue(() => describeError(cause));
       if (cause instanceof APIError && cause.status === 401) await props.confirmSession();
     } finally {
       if (!lifetime.signal.aborted) setReading(false);
     }
   }
 
-  createEffect(on(() => [props.management, props.node.generation], () => {
+  createEffect(() => [props.management, props.node.generation], () => {
     if (props.management && props.node.generation && !item()) void load();
-  }));
-  onMount(() => {
+  });
+  onSettled(() => {
     void readPages<Registry>('/api/v1/registries', lifetime.signal).then(entries => {
       if (!lifetime.signal.aborted) setRegistries(entries);
     }).catch(async cause => {
@@ -122,7 +126,7 @@ export function ContainerEditor(props: {
       if (dirty() && !job.busy()) { event.preventDefault(); event.returnValue = ''; }
     }, { signal: lifetime.signal });
     window.addEventListener('moori:leave-view', event => {
-      if (dirty() && !window.confirm('离开页面会丢弃容器配置草稿。继续离开？')) event.preventDefault();
+      if (dirty() && !window.confirm(t('inventory.leaveConfig'))) event.preventDefault();
     }, { signal: lifetime.signal });
   });
 
@@ -136,7 +140,7 @@ export function ContainerEditor(props: {
     const current = item();
     if (props.recreate) {
       setPreview({ command: { action: 'container.replace', target: props.target, edit: {} },
-        impact: '按当前镜像和配置重建容器，替换可写层。运行中的服务可能短暂中断。', changes: [] });
+        impact: t('inventory.rebuildImpact'), changes: [] });
       return;
     }
     const edit: ContainerEdit = {};
@@ -148,28 +152,28 @@ export function ContainerEditor(props: {
     const changes: string[] = [];
     try {
       if ((creating || rename) && !/^[A-Za-z0-9][A-Za-z0-9_.-]{1,127}$/.test(name)) {
-        throw new Error('容器名称须为 2 至 128 个字符，并以字母或数字开头。');
+        throw new Error(t('inventory.nameRule'));
       }
       if (creating || requestedImage !== initialImage()) {
-        if (!requestedImage) throw new Error('请输入镜像名称、摘要或本地镜像 ID。');
+        if (!requestedImage) throw new Error(t('inventory.imageRule'));
         edit.image = requestedImage;
         if (scope) edit.pull_scope = { registry_id: scope.id };
-        changes.push('镜像 ' + requestedImage);
+        changes.push(t('inventory.image') + " " + requestedImage);
       }
       const restartPolicy = field('restart');
       const retries = field('restart-retries');
       const policy = restartPolicy === 'on-failure' && retries ? restartPolicy + ':' + retries : restartPolicy;
       if (policy && policy !== current?.restart_policy) {
         edit.restart = policy;
-        changes.push('重启策略 ' + policy);
+        changes.push(t('compose.restartPolicy') + " " + policy);
       }
       const lists = containerLists(current);
       for (const key of Object.keys(collectionLabels) as (keyof typeof collectionLabels)[]) {
         const values = field(key).split(/\r?\n/).map(row => row.trim()).filter(Boolean);
-        if (new Set(values).size !== values.length) throw new Error(collectionLabels[key] + '存在重复记录。');
+        if (new Set(values).size !== values.length) throw new Error(formatMessage('inventory.duplicateItems', { field: t(collectionLabels[key]) }));
         if (JSON.stringify(values) !== JSON.stringify(lists[key])) {
           edit[key] = values;
-          changes.push(collectionLabels[key] + ' ' + (values.join(' · ') || '清空'));
+          changes.push(t(collectionLabels[key]) + ' ' + (values.join(' · ') || t('inventory.clear')));
         }
       }
       const resources: ContainerResources = {};
@@ -177,33 +181,33 @@ export function ContainerEditor(props: {
         const value = Math.round(Number(field(spec.key)) * spec.unit);
         if (value === limits[spec.key]) continue;
         if (!Number.isSafeInteger(value) || value < 0 || value > spec.maximum || value > 0 && value < spec.minimum) {
-          throw new Error(spec.label + '超出允许范围。');
+          throw new Error(formatMessage('inventory.rangeError', { field: t(spec.label) }));
         }
         resources[spec.key] = value;
-        changes.push(spec.label + ' ' + (value ? value / spec.unit : '不限'));
+        changes.push(t(spec.label) + ' ' + (value ? value / spec.unit : t('inventory.unlimited')));
       }
       if (Object.keys(resources).length) edit.resources = resources;
       for (const kind of ['environment', 'labels'] as const) {
         const mapping = mappingChanges(data, kind, config()?.[kind]);
         if (Object.keys(mapping).length) {
           edit[kind] = mapping;
-          changes.push((kind === 'environment' ? '环境变量 ' : '标签 ') + Object.keys(mapping).join('、'));
+          changes.push((kind === 'environment' ? t('inventory.env') + " " : t('inventory.labels') + " ") + Object.keys(mapping).join(t('common.listSeparator')));
         }
       }
       const editing = !!Object.keys(edit).length;
-      if (!creating && !rename && !editing) throw new Error('请修改至少一项配置。');
+      if (!creating && !rename && !editing) throw new Error(t('inventory.noChanges'));
       const live = !creating && !rename && edit.resources && Object.keys(edit).length === 1 &&
         resources.nano_cpus !== 0 && resources.memory_bytes !== 0 && !(config()?.legacy_cpu && resources.nano_cpus !== undefined);
       const command: NodeCommand = creating ? { action: 'container.create', name, edit } :
         rename ? { action: 'container.rename', target: props.target, expected_name: current?.name, name, ...(editing ? { edit } : {}) } :
         live ? { action: 'container.resources', target: props.target, resources } : { action: 'container.replace', target: props.target, edit };
-      if (!props.supports(command.action)) throw new Error('当前 Agent 尚未上报此操作的能力。');
-      if (rename) changes.unshift('名称 ' + current?.name + ' → ' + name + '，部署绑定将随容器更新');
-      if (creating) changes.unshift('新容器 ' + name);
-      setPreview({ command, changes, impact: creating ? '在当前节点创建并启动容器。' :
-        live || rename && !editing ? '原地生效，保留容器实例及可写层。' : '重建会替换容器可写层，服务可能短暂中断。' });
+      if (!props.supports(command.action)) throw new Error(t('inventory.unsupported'));
+      if (rename) changes.unshift(t('inventory.name') + " " + current?.name + ' → ' + name + t('inventory.bindingFollows'));
+      if (creating) changes.unshift(t('inventory.newContainer') + " " + name);
+      setPreview({ command, changes, impact: creating ? t('inventory.createImpact') :
+        live || rename && !editing ? t('inventory.inPlace') : t('inventory.rebuildWarning') });
     } catch (cause) {
-      setIssue(describeError(cause));
+      setIssue(() => describeError(cause));
     }
   };
 
@@ -219,74 +223,74 @@ export function ContainerEditor(props: {
     }, creating ? 960000 : 240000);
   }
 
-  return <section class="panel" aria-label="容器维护配置">
-    <a href={back()} onClick={event => props.navigate(event, back())}>{props.target ? '返回容器详情' : '返回容器列表'}</a>
-    <h2>{creating ? '创建容器' : props.recreate ? '重新部署容器' : '维护配置 · ' + (item()?.name || props.target?.slice(0, 12))}</h2>
+  return <section class="panel" aria-label={t('inventory.maintenance')}>
+    <a href={back()} onClick={event => props.navigate(event, back())}>{props.target ? t('monitor.backContainer') : t('inventory.backContainers')}</a>
+    <h2>{creating ? t('inventory.createContainer') : props.recreate ? t('inventory.redeployContainer') : t('inventory.settingsPrefix') + " " + (item()?.name || props.target?.slice(0, 12))}</h2>
     <Show when={!creating && !done()}>
-      <button type="button" onClick={() => void load()} disabled={reading() || job.blocked()}>重新读取配置</button>
+      <button type="button" onClick={() => void load()} disabled={reading() || job.blocked()}>{t('inventory.reload')}</button>
     </Show>
-    <Show when={issue()}><p role="alert" class="error">{issue()}</p></Show>
-    <Show when={!props.management && !reading()}><p class="muted">当前节点暂不可执行容器操作。</p></Show>
-    <Show when={reading()}><p role="status">正在读取容器配置…</p></Show>
-    <Show when={done()}>{destination => <p role="status">节点已完成操作。 <a href={destination()}
-      onClick={event => props.navigate(event, destination())}>查看容器</a></p>}</Show>
+    <Show when={issue()}><Notice>{issue()}</Notice></Show>
+    <Show when={!props.management && !reading()}><p class="muted">{t('inventory.cannotExecute')}</p></Show>
+    <Show when={reading()}><p role="status">{t('inventory.loadingConfig')}</p></Show>
+    <Show when={done()}>{destination => <p role="status">{t('inventory.completed')} <a href={destination()}
+      onClick={event => props.navigate(event, destination())}>{t('inventory.viewContainer')}</a></p>}</Show>
     <Show when={ready() && !reading() && !done()}>
       <form class={styles.form} method="post" onSubmit={validate} onInput={changed} onChange={changed}>
         <Show when={!props.recreate}>
           <fieldset class={styles.group} disabled={job.blocked()}>
-            <legend>基础配置</legend>
-            <label>容器名称<input name="name" value={item()?.name || ''} required maxlength="128"
+            <legend>{t('inventory.basics')}</legend>
+            <label>{t('pipeline.containerName')}<input name="name" defaultValue={item()?.name || ''} required maxlength="128"
               pattern={namePattern} readonly={!creating && !props.supports('container.rename')} /></label>
-            <label>镜像<input name="image" required maxlength="512" list="container-editor-images" value={image()}
+            <label>{t('inventory.image')}<input name="image" required maxlength="512" list="container-editor-images" value={image()}
               onInput={event => { setImage(event.currentTarget.value); setRegistryID(''); }} /></label>
             <datalist id="container-editor-images"><For each={props.images}>{value => <option value={value} />}</For></datalist>
             <Show when={scopes().length}>
-              <label>共享仓库凭证<select value={registryID()} onChange={event => setRegistryID(event.currentTarget.value)}>
-                <option value="">按镜像路径匹配</option>
+              <label>{t('pipeline.sharedCredential')}<select value={registryID()} onChange={event => setRegistryID(event.currentTarget.value)}>
+                <option value="">{t('inventory.matchPath')}</option>
                 <For each={scopes()}>{scope => <option value={scope.id}>{scope.name}{scope.repository_prefix ? ' · ' + scope.repository_prefix : ''}</option>}</For>
               </select></label>
             </Show>
-            <label>重启策略<select name="restart" value={restart()} onChange={event => setRestart(event.currentTarget.value)}>
-              <option value="">{creating ? '使用 Docker 默认值' : '沿用当前策略'}</option>
-              <option value="no">不自动重启</option><option value="always">总是重启</option>
-              <option value="unless-stopped">除非手动停止</option><option value="on-failure">仅失败时重启</option>
+            <label>{t('compose.restartPolicy')}<select name="restart" value={restart()} onChange={event => setRestart(event.currentTarget.value)}>
+              <option value="">{creating ? t('inventory.dockerDefault') : t('inventory.keepPolicy')}</option>
+              <option value="no">{t('inventory.neverRestart')}</option><option value="always">{t('inventory.alwaysRestart')}</option>
+              <option value="unless-stopped">{t('inventory.unlessStopped')}</option><option value="on-failure">{t('inventory.onFailure')}</option>
             </select></label>
-            <Show when={restart() === 'on-failure'}><label>失败重试次数<input name="restart-retries" type="number" min="0" max="2147483647"
-              step="1" value={item()?.restart_policy?.split(':')[1] || ''} placeholder="不限" /></label></Show>
+            <Show when={restart() === 'on-failure'}><label>{t('inventory.retryCount')}<input name="restart-retries" type="number" min="0" max="2147483647"
+              step="1" defaultValue={item()?.restart_policy?.split(':')[1] || ''} placeholder={t('inventory.unlimited')} /></label></Show>
           </fieldset>
           <fieldset class={styles.group} disabled={job.blocked()}>
-            <legend>资源限制</legend><p class="muted">留空或填 0 表示不限。CPU 最小 0.01 核，内存最小 6 MiB。</p>
-            <For each={units}>{spec => <label>{spec.label}<input name={spec.key} type="number" min="0" max={spec.maximum / spec.unit}
-              step={spec.step} value={initialResources()[spec.key] ? initialResources()[spec.key]! / spec.unit : ''} /></label>}</For>
+            <legend>{t('inventory.resources')}</legend><p class="muted">{t('inventory.resourceHint')}</p>
+            <For each={units}>{spec => <label>{t(spec.label)}<input name={spec.key} type="number" min="0" max={spec.maximum / spec.unit}
+              step={spec.step} defaultValue={initialResources()[spec.key] ? initialResources()[spec.key]! / spec.unit : ''} /></label>}</For>
           </fieldset>
           <fieldset class={styles.group} disabled={job.blocked()}>
-            <legend>端口、存储与网络</legend>
-            <label>端口映射，每行一条<textarea name="ports" rows="3" value={containerLists(item()).ports.join('\n')} placeholder="8080:80/tcp" /></label>
-            <label>命名卷，每行一条<textarea name="volumes" rows="3" value={containerLists(item()).volumes.join('\n')} placeholder="app-data:/data:ro" /></label>
-            <Show when={props.volumes.length}><p class="muted">节点卷 {props.volumes.join('、')}</p></Show>
-            <Show when={boundPaths().length}><p>宿主机绑定目录仅供查看。需重建时，请先迁移至命名卷。</p>
+            <legend>{t('inventory.connectivity')}</legend>
+            <label>{t('compose.portsPerLine')}<textarea name="ports" rows="3" defaultValue={containerLists(item()).ports.join('\n')} placeholder="8080:80/tcp" /></label>
+            <label>{t('inventory.volumePerLine')}<textarea name="volumes" rows="3" defaultValue={containerLists(item()).volumes.join('\n')} placeholder="app-data:/data:ro" /></label>
+            <Show when={props.volumes.length}><p class="muted">{t('inventory.nodeVolumes')} {props.volumes.join(t('common.listSeparator'))}</p></Show>
+            <Show when={boundPaths().length}><p>{t('inventory.bindHint')}</p>
               <ul><For each={boundPaths()}>{mount => <li><code>{mount.source}</code> → <code>{mount.destination}</code></li>}</For></ul>
             </Show>
-            <label>网络名称，每行一条<textarea name="networks" rows="3" value={containerLists(item()).networks.join('\n')} placeholder="app-network" /></label>
-            <Show when={props.networks.length}><p class="muted">节点网络 {props.networks.join('、')}</p></Show>
+            <label>{t('inventory.networkPerLine')}<textarea name="networks" rows="3" defaultValue={containerLists(item()).networks.join('\n')} placeholder="app-network" /></label>
+            <Show when={props.networks.length}><p class="muted">{t('inventory.nodeNetworks')} {props.networks.join(t('common.listSeparator'))}</p></Show>
           </fieldset>
           <fieldset disabled={job.blocked()} class={styles.mappings}>
             <ConfigMapping kind="environment" current={config()?.environment} changed={changed} />
             <ConfigMapping kind="labels" current={config()?.labels} changed={changed} />
           </fieldset>
         </Show>
-        <button class="primary" type="submit" disabled={job.blocked()}>{props.recreate ? '预览重建' : creating ? '预览部署' : '预览变更'}</button>
+        <button class="primary" type="submit" disabled={job.blocked()}>{props.recreate ? t('inventory.previewRecreate') : creating ? t('inventory.previewDeploy') : t('inventory.previewChanges')}</button>
       </form>
     </Show>
     <Show when={preview()}>{value => <section class={styles.preview}>
-      <h3>配置预览</h3><p>{value().impact}</p>
+      <h3>{t('compose.preview')}</h3><p>{value().impact}</p>
       <ul><For each={value().changes}>{change => <li>{change}</li>}</For></ul>
-      <button type="button" class="primary" onClick={apply}>确认执行</button>
+      <button type="button" class="primary" onClick={apply}>{t('inventory.confirmRun')}</button>
     </section>}</Show>
-    <Show when={job.operation()}>{operation => <p role="status">{operationStates[operation().state]} · <a href={props.root + '/operations/' + operation().id}
+    <Show when={job.operation()}>{operation => <p role="status">{operationLabel(operation().state)} · <a href={props.root + '/operations/' + operation().id}
       onClick={event => props.navigate(event, props.root + '/operations/' + operation().id)}>{operation().id}</a>
-      <Show when={!job.busy() && pending(operation())}><button type="button" onClick={job.resume}>继续查询</button></Show>
+      <Show when={!job.busy() && pending(operation())}><button type="button" onClick={job.resume}>{t('compose.resume')}</button></Show>
     </p>}</Show>
-    <Show when={job.error()}><p role="alert" class="error">{job.error()}</p></Show>
+    <Show when={job.error()}><Notice>{job.error()}</Notice></Show>
   </section>;
 }

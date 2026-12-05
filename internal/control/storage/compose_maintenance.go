@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/maxtanforge/go-frame/database"
+
 	"github.com/maxtanforge/moori/internal/core/release"
 )
 
@@ -53,7 +55,7 @@ func (s *Store) FindManagedCompose(ctx context.Context, token, agent, name strin
 	return source, nil
 }
 
-func findManagedComposeTarget(ctx context.Context, q queryRows, agent, name string) (ComposeMaintenanceSource, error) {
+func findManagedComposeTarget(ctx context.Context, q database.Executor, agent, name string) (ComposeMaintenanceSource, error) {
 	if len(name) != len("moori-")+32 || !strings.HasPrefix(name, "moori-") {
 		return ComposeMaintenanceSource{}, sql.ErrNoRows
 	}

@@ -50,7 +50,7 @@ export function removeToken(id: string, record: boolean) {
   return request<void>(tokenPath(id) + (record ? '/record' : ''), { method: 'DELETE' });
 }
 
-export const pipelinePath = '/ui/pipelines';
+export const pipelinePath = '/pipelines';
 export const targetsAPI = '/api/v1/ci/targets';
 export const environmentAPI = (target: string) => targetsAPI + '/' + encodeURIComponent(target);
 type EnvironmentIdentity = Pick<Environment, 'project' | 'target'>;

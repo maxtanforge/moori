@@ -158,6 +158,7 @@ func testBrowserSession(t *testing.T, viaProxy bool) {
 	}
 	mux := http.NewServeMux()
 	mountLegacyFixture(mux)
+	mountSolid(mux, false)
 	authority, err := nodeidentity.LoadAuthority(filepath.Join(t.TempDir(), "authority"))
 	if err != nil {
 		t.Fatal(err)
@@ -459,7 +460,7 @@ func TestBrowserSolidAccount(t *testing.T) {
 	Mount(mux)
 	human.Mount(mux, store, human.ViewOptions{})
 	probe := httptest.NewRecorder()
-	mux.ServeHTTP(probe, httptest.NewRequest(http.MethodGet, "/ui/account", nil))
+	mux.ServeHTTP(probe, httptest.NewRequest(http.MethodGet, "/account", nil))
 	if probe.Code == http.StatusServiceUnavailable && os.Getenv("MOORI_BROWSER_REQUIRE_SOLID") == "" {
 		t.Skip("build the SolidJS bundle to exercise the account page")
 	}

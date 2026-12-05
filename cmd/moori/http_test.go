@@ -103,6 +103,40 @@ func TestServeHTTPWithoutCertificates(t *testing.T) {
 			if response.StatusCode != 200 {
 				t.Fatalf("health %d", response.StatusCode)
 			}
+			for _, path := range []string{"/api/healthz", "/api/readyz", "/api/livez"} {
+				probe, err := client.Get("http://" + address + path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				probe.Body.Close()
+				if probe.StatusCode != http.StatusOK || probe.Header.Get("X-Trace-ID") == "" {
+					t.Fatalf("probe %s: status %d, trace %q", path, probe.StatusCode, probe.Header.Get("X-Trace-ID"))
+				}
+			}
+			for _, check := range []struct {
+				method, path string
+				status       int
+			}{
+				{"POST", "/api/v1/deployments", http.StatusUnauthorized},
+				{"GET", "/api/v1/deployments/dep-test", http.StatusUnauthorized},
+				{"POST", "/api/v1/deployments/dep-test/cancel", http.StatusUnauthorized},
+				{"GET", "/api/v1/deployments/dep-test/logs", http.StatusUnauthorized},
+				{"POST", "/api/v1/releases", http.StatusUnauthorized},
+				{"PUT", "/api/v1/deployments/dep-test", http.StatusMethodNotAllowed},
+			} {
+				req, err := http.NewRequestWithContext(ctx, check.method, "http://"+address+check.path, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp, err := client.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp.Body.Close()
+				if resp.StatusCode != check.status || resp.Header.Get("X-Trace-ID") == "" {
+					t.Fatalf("%s %s: status %d, trace %q", check.method, check.path, resp.StatusCode, resp.Header.Get("X-Trace-ID"))
+				}
+			}
 			for _, path := range []string{"/agent/v1/connect", "/agent/v1/exec-stream", "/agent/v1/log-stream/next", "/agent/v1/operations/id/registry", "/v1/enroll"} {
 				reply, err := client.Get("http://" + address + path)
 				if err != nil {

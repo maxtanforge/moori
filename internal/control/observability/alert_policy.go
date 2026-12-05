@@ -2,19 +2,20 @@ package observability
 
 import (
 	"errors"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/maxtanforge/go-frame/config"
 )
 
 const alertRecoveryMargin = 5
 
 // Policy controls sustained resource alerts and whether transitions are queued for delivery.
 type Policy struct {
-	CPUPercent    int
-	MemoryPercent int
-	SustainedFor  time.Duration
-	Notify        bool
+	CPUPercent    int           `env:"MOORI_ALERT_CPU_PERCENT"`
+	MemoryPercent int           `env:"MOORI_ALERT_MEMORY_PERCENT"`
+	SustainedFor  time.Duration `env:"MOORI_ALERT_SUSTAINED_FOR"`
+	Notify        bool          `config:"-"`
 }
 
 // DefaultPolicy uses 90 percent CPU and memory utilization for at least two minutes.
@@ -24,30 +25,22 @@ func DefaultPolicy() Policy {
 
 // PolicyFromEnv reads optional administrator overrides.
 func PolicyFromEnv(getenv func(string) string) (Policy, error) {
-	policy := DefaultPolicy()
-	for _, setting := range []struct {
-		env   string
-		value *int
-	}{
-		{"MOORI_ALERT_CPU_PERCENT", &policy.CPUPercent},
-		{"MOORI_ALERT_MEMORY_PERCENT", &policy.MemoryPercent},
-	} {
-		value := strings.TrimSpace(getenv(setting.env))
-		if value == "" {
-			continue
-		}
-		percent, err := strconv.Atoi(value)
-		if err != nil || percent < 1 || percent > 100 {
-			return Policy{}, errors.New(setting.env + " must be a whole percent from 1 to 100")
-		}
-		*setting.value = percent
+	overrides := config.Source{Name: "environment", Lookup: func(key string) (string, bool) {
+		value := strings.TrimSpace(getenv(key))
+		return value, value != ""
+	}}
+	result, err := config.Decode(DefaultPolicy(), overrides)
+	if err != nil {
+		return Policy{}, err
 	}
-	if value := strings.TrimSpace(getenv("MOORI_ALERT_SUSTAINED_FOR")); value != "" {
-		duration, err := time.ParseDuration(value)
-		if err != nil || duration < time.Second || duration > time.Hour {
-			return Policy{}, errors.New("MOORI_ALERT_SUSTAINED_FOR must be a duration between 1s and 1h")
-		}
-		policy.SustainedFor = duration
+	policy := result.Value
+	switch {
+	case policy.CPUPercent < 1 || policy.CPUPercent > 100:
+		return Policy{}, errors.New("MOORI_ALERT_CPU_PERCENT must be a whole percent from 1 to 100")
+	case policy.MemoryPercent < 1 || policy.MemoryPercent > 100:
+		return Policy{}, errors.New("MOORI_ALERT_MEMORY_PERCENT must be a whole percent from 1 to 100")
+	case policy.SustainedFor < time.Second || policy.SustainedFor > time.Hour:
+		return Policy{}, errors.New("MOORI_ALERT_SUSTAINED_FOR must be a duration between 1s and 1h")
 	}
 	return policy, nil
 }

@@ -1,9 +1,10 @@
-.facts, .keyValues { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); gap: 10px; margin: 8px 0; }
-.facts div, .keyValues div, .mounts li { overflow-wrap: anywhere; }
-.facts dt, .keyValues dt { color: var(--muted); }
-.facts dd, .keyValues dd { margin: 0; }
-.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 12px 0; }
-.progress, .configuration { border-top: 1px solid var(--line); padding-top: 12px; }
-.dialog { max-width: min(560px, 100% - 32px); width: 100%; border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; }
-.dialog::backdrop { background: #142136a0; }
-.danger { color: white; background: var(--danger); border-color: var(--danger); }
+@layer features {
+  .facts, .keyValues { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); gap: var(--space-10); margin: var(--space-8) 0; }
+  .facts div, .keyValues div, .mounts li { overflow-wrap: anywhere; }
+  .facts dt, .keyValues dt { color: var(--color-muted); }
+  .facts dd, .keyValues dd { margin: 0; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-12); margin: var(--space-12) 0; }
+  .progress, .configuration { border-top: 1px solid var(--color-line); padding-top: var(--space-12); }
+  .dialog { max-width: min(560px, 100% - 32px); width: 100%; border: 1px solid var(--color-line); border-radius: var(--radius-panel); padding: var(--space-20); }
+  .danger { color: var(--color-on-dark); background: var(--color-danger); border-color: var(--color-danger); }
+}

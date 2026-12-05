@@ -4,8 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"io"
-	"mime"
 	"net/http"
 	"strconv"
 
@@ -94,32 +92,6 @@ func (h *handler) renderComposeTemplate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	acceptedDeployment(w, id, nil)
-}
-
-func decodeTemplate(w http.ResponseWriter, r *http.Request, body any) bool {
-	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || media != "application/json" {
-		http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
-		return false
-	}
-	// The compiler separately limits decoded Compose to 256 KiB. JSON
-	// escaping can expand the input by up to six bytes per source byte.
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(body); err != nil {
-		var size *http.MaxBytesError
-		if errors.As(err, &size) {
-			http.Error(w, "Compose template request is too large", http.StatusRequestEntityTooLarge)
-		} else {
-			http.Error(w, "invalid JSON request", http.StatusBadRequest)
-		}
-		return false
-	}
-	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
-		http.Error(w, "expected one JSON request", http.StatusBadRequest)
-		return false
-	}
-	return true
 }
 
 func writeTemplateError(w http.ResponseWriter, err error) {

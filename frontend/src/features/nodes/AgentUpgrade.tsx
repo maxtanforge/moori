@@ -1,4 +1,9 @@
-import { For, Show, createEffect, createSignal, on, onCleanup, onMount, type JSX } from 'solid-js';
+import { createFeedback } from '../../i18n/feedback';
+import type { MessageKey } from '../../i18n/messages/zh-CN';
+import { dateFormatter, formatMessage, t, translateCode } from '../../i18n/locales';
+import { Notice } from '../../ui/components/Notice';
+import type { JSX } from '@solidjs/web';
+import { For, Show, createEffect, createSignal, onCleanup, onSettled } from 'solid-js';
 import { APIError, describeError, request } from '../../api/client';
 import type { NodeIdentity } from '../operations/nodeOperations';
 import styles from './AgentUpgrade.module.css';
@@ -14,13 +19,13 @@ type Task = {
 };
 type Status = { installation?: Install; task?: Task };
 const terminal = new Set(['rolled_back', 'committed', 'failed', 'canceled', 'resolved']);
-const labels: Record<string, string> = {
-  waiting: '等待节点空闲', preparing: '准备升级', switching: '正在切换容器', verifying: '等待新版 Agent 确认',
-  rolling_back: '正在回退', rolled_back: '已回退', committed: '已升级', failed: '升级失败',
-  manual: '待人工恢复', canceled: '已取消', resolved: '已人工核实',
+const labels: Record<string, MessageKey> = {
+  waiting: 'upgrade.waiting', preparing: 'upgrade.preparing', switching: 'upgrade.switching', verifying: 'upgrade.verifying',
+  rolling_back: 'upgrade.rollingBack', rolled_back: 'upgrade.rolledBack', committed: 'upgrade.committed', failed: 'upgrade.failed',
+  manual: 'upgrade.manual', canceled: 'deploy.canceled', resolved: 'upgrade.resolved',
 };
-const modes: Record<string, string> = { docker: '独立容器', compose: '受管 Compose', 'external-compose': '外部 Compose' };
-const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+const modes: Record<string, MessageKey> = { docker: 'pipeline.standalone', compose: 'upgrade.managedCompose', 'external-compose': 'upgrade.externalCompose' };
+const date = dateFormatter({ dateStyle: 'medium', timeStyle: 'short' });
 const matchedInstance = (install: Install, task: Task) =>
   (install.version === task.source_version && install.image_digest === task.source_image) ||
   (install.version === task.target_version && install.image_digest === task.target_image);
@@ -36,8 +41,8 @@ function workflowURL(install: Install) {
 
 function instructions(install?: Install) {
   return install?.install_mode?.includes('compose') ?
-    '在基础设施仓库更新 Agent 镜像摘要，通过独立执行器沿用原 Compose 项目、配置和数据卷发布，再核对节点重新连接时上报的版本。' :
-    '在宿主机核对 Agent 的启动参数和数据卷，更新容器至固定镜像摘要，再确认原节点和凭证代次重新上线。';
+    t('upgrade.externalInstructions') :
+    t('upgrade.hostInstructions');
 }
 
 export function AgentUpgrade(props: {
@@ -47,8 +52,8 @@ export function AgentUpgrade(props: {
   const [info, setInfo] = createSignal<Status>();
   const [loading, setLoading] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
-  const [issue, setIssue] = createSignal('');
-  const [notice, setNotice] = createSignal('');
+  const [issue, setIssue] = createFeedback();
+  const [notice, setNotice] = createFeedback();
   const [clock, setClock] = createSignal(Date.now());
   const lifetime = new AbortController();
   onCleanup(() => lifetime.abort());
@@ -76,7 +81,7 @@ export function AgentUpgrade(props: {
 
   async function failure(cause: unknown) {
     if (lifetime.signal.aborted) return;
-    setIssue(describeError(cause));
+    setIssue(() => describeError(cause));
     if (cause instanceof APIError && cause.status === 401) await props.confirmSession();
   }
 
@@ -99,8 +104,8 @@ export function AgentUpgrade(props: {
     }
   }
 
-  createEffect(on(() => [props.node.generation, props.task], () => void refresh(true)));
-  onMount(() => {
+  createEffect(() => [props.node.generation, props.task], () => void refresh(true));
+  onSettled(() => {
     const variableRefresh = setInterval(() => {
       setClock(Date.now());
       if (active() && !document.hidden && !loading() && !saving()) void refresh();
@@ -116,10 +121,10 @@ export function AgentUpgrade(props: {
     const version = String(data.get('version') || '').trim();
     const image = String(data.get('image') || '').trim();
     if (!/^[^\s@]+@sha256:[a-f0-9]{64}$/.test(image) || image.split('@')[0] !== original.image_digest.split('@')[0]) {
-      setIssue('请输入当前仓库中的固定镜像摘要。');
+      setIssue(() => t('upgrade.digestRequired'));
       return;
     }
-    if (!window.confirm('把 Agent 从 ' + original.version + ' 升级到 ' + version + '？切换期间节点会短暂断开。')) return;
+    if (!window.confirm(formatMessage('upgrade.switchPrompt', { from: original.version, to: version }))) return;
     const body = { source_id: original.container_id, version, image };
     const previous = task()?.id;
     setSaving(true);
@@ -138,7 +143,7 @@ export function AgentUpgrade(props: {
       }
       if (lifetime.signal.aborted) return;
       setInfo({ installation: original, task: accepted });
-      setNotice('升级任务已受理。');
+      setNotice(() => t('upgrade.accepted'));
     } catch (cause) {
       await failure(cause);
     } finally {
@@ -150,8 +155,8 @@ export function AgentUpgrade(props: {
     const current = task();
     const instance = install();
     if (!current || saving() || (action === 'resolve' ? !canResolve() : current.state !== 'waiting')) return;
-    if (!window.confirm(action === 'cancel' ? '确认取消等待中的升级任务？' :
-      '已在宿主机确认容器 ' + instance!.container_id + ' 正在运行 ' + instance!.version + ' 并完成恢复检查？')) return;
+    if (!window.confirm(action === 'cancel' ? t('upgrade.cancelPrompt') :
+      formatMessage('upgrade.resolvePrompt', { id: instance!.container_id, version: instance!.version }))) return;
     setSaving(true);
     setIssue('');
     try {
@@ -167,54 +172,54 @@ export function AgentUpgrade(props: {
     }
   }
 
-  return <section class="panel" aria-label="Agent 升级">
+  return <section class="panel" aria-label={t('inventory.agentUpgrade')}>
     <div class={styles.heading}>
-      <h2>{props.task ? 'Agent 升级记录' : 'Agent 升级'}</h2>
-      <button type="button" disabled={loading() || saving()} onClick={() => void refresh()}>刷新</button>
+      <h2>{props.task ? t('upgrade.history') : t('inventory.agentUpgrade')}</h2>
+      <button type="button" disabled={loading() || saving()} onClick={() => void refresh()}>{t('pipeline.refresh')}</button>
     </div>
-    <Show when={issue()}><p role="alert" class="error">{issue()}</p></Show>
+    <Show when={issue()}><Notice>{issue()}</Notice></Show>
     <Show when={notice()}><p role="status">{notice()}</p></Show>
-    <Show when={install()} fallback={<p role="status">{loading() ? '正在读取 Agent 安装信息…' : '当前凭证代次尚无 Agent 安装信息。'}</p>}>{report =>
+    <Show when={install()} fallback={<p role="status">{loading() ? t('upgrade.loading') : t('upgrade.noReport')}</p>}>{report =>
       <dl class={styles.facts}>
-        <div><dt>安装方式</dt><dd>{modes[report().install_mode] || '其他'}</dd></div>
-        <div><dt>Agent 版本</dt><dd>{report().version || '未上报'}</dd></div>
-        <div><dt>当前镜像</dt><dd><code>{report().image_digest}</code></dd></div>
-        <div><dt>容器 ID</dt><dd><code>{report().container_id}</code></dd></div>
-        <div><dt>最近实例上报</dt><dd>{date.format(new Date(report().seen_ms))}</dd></div>
+        <div><dt>{t('upgrade.installMode')}</dt><dd>{translateCode(modes, report().install_mode, t('upgrade.other'))}</dd></div>
+        <div><dt>{t('upgrade.version')}</dt><dd>{report().version || t('upgrade.notReported')}</dd></div>
+        <div><dt>{t('upgrade.image')}</dt><dd><code>{report().image_digest}</code></dd></div>
+        <div><dt>{t('inventory.containerId')}</dt><dd><code>{report().container_id}</code></dd></div>
+        <div><dt>{t('upgrade.lastReport')}</dt><dd>{date.format(new Date(report().seen_ms))}</dd></div>
       </dl>
     }</Show>
     <Show when={task()}>{current => <div class={styles.task}>
-      <h3>{labels[current().state] || current().state}</h3>
+      <h3>{translateCode(labels, current().state)}</h3>
       <dl class={styles.facts}>
-        <div><dt>任务</dt><dd><a href={detailLink(current().id)} onClick={event => props.navigate(event, detailLink(current().id))}>{current().id}</a></dd></div>
-        <div><dt>版本变化</dt><dd>{current().source_version} → {current().target_version}</dd></div>
-        <div><dt>目标镜像</dt><dd><code>{current().target_image}</code></dd></div>
-        <div><dt>最后更新</dt><dd>{date.format(new Date(current().updated_ms))}</dd></div>
+        <div><dt>{t('upgrade.task')}</dt><dd><a href={detailLink(current().id)} onClick={event => props.navigate(event, detailLink(current().id))}>{current().id}</a></dd></div>
+        <div><dt>{t('upgrade.versionChange')}</dt><dd>{current().source_version} → {current().target_version}</dd></div>
+        <div><dt>{t('upgrade.targetImage')}</dt><dd><code>{current().target_image}</code></dd></div>
+        <div><dt>{t('upgrade.updated')}</dt><dd>{date.format(new Date(current().updated_ms))}</dd></div>
       </dl>
       <Show when={current().history?.length}><ol><For each={current().history}>{step =>
-        <li>{labels[step.state] || step.state} · {date.format(new Date(step.at_ms))}</li>
+        <li>{translateCode(labels, step.state)} · {date.format(new Date(step.at_ms))}</li>
       }</For></ol></Show>
       <Show when={current().reason}><p>{current().reason}</p></Show>
-      <Show when={current().state === 'waiting'}><button type="button" disabled={saving()} onClick={() => void update('cancel')}>取消升级</button></Show>
+      <Show when={current().state === 'waiting'}><button type="button" disabled={saving()} onClick={() => void update('cancel')}>{t('upgrade.cancel')}</button></Show>
       <Show when={current().state === 'manual'}>
         <p>{instructions(install())}</p>
-        <button type="button" disabled={!canResolve() || saving()} onClick={() => void update('resolve')}>确认已核实的运行实例</button>
+        <button type="button" disabled={!canResolve() || saving()} onClick={() => void update('resolve')}>{t('upgrade.resolve')}</button>
       </Show>
       <Show when={current().state === 'committed' && current().candidate && current().candidate === install()?.container_id}>
-        <a href={props.root + '/containers/' + current().candidate} onClick={event => props.navigate(event, props.root + '/containers/' + current().candidate)}>查看新容器</a>
+        <a href={props.root + '/containers/' + current().candidate} onClick={event => props.navigate(event, props.root + '/containers/' + current().candidate)}>{t('upgrade.viewContainer')}</a>
       </Show>
     </div>}</Show>
     <Show when={!props.task && !active() && install()}>{report =>
       <Show when={capable()} fallback={<>
         <p>{instructions(report())}</p>
-        <Show when={workflowURL(report())}>{url => <a href={url()} target="_blank" rel="noopener noreferrer">查看升级流水线</a>}</Show>
+        <Show when={workflowURL(report())}>{url => <a href={url()} target="_blank" rel="noopener noreferrer">{t('upgrade.pipeline')}</a>}</Show>
       </>}>
         <form class={styles.form} method="post" onSubmit={start}>
-          <Show when={!scopeValid()}><p role="alert" class="error">此链接指向旧的 Agent 实例。请从当前节点重新打开升级页。</p></Show>
-          <label>目标版本<input name="version" maxlength="100" required /></label>
-          <label>同仓库镜像摘要<input name="image" maxlength="512" required placeholder={report().image_digest.split('@')[0] + '@sha256:…'} /></label>
-          <button type="submit" class="primary" disabled={!scopeValid() || !fresh() || saving()}>确认升级</button>
-          <Show when={!fresh()}><p class="muted">正在等待 Agent 上报当前运行实例。</p></Show>
+          <Show when={!scopeValid()}><Notice>{t('upgrade.oldInstance')}</Notice></Show>
+          <label>{t('upgrade.targetVersion')}<input name="version" maxlength="100" required /></label>
+          <label>{t('upgrade.sameRegistry')}<input name="image" maxlength="512" required placeholder={report().image_digest.split('@')[0] + '@sha256:…'} /></label>
+          <button type="submit" class="primary" disabled={!scopeValid() || !fresh() || saving()}>{t('upgrade.confirm')}</button>
+          <Show when={!fresh()}><p class="muted">{t('upgrade.awaitReport')}</p></Show>
         </form>
       </Show>
     }</Show>

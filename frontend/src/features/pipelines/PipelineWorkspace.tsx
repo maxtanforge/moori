@@ -1,16 +1,22 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
+import { createFeedback } from '../../i18n/feedback';
+import { TableRegion } from '../../ui/components/TableRegion';
+import { Modal } from '../../ui/components/Modal';
+import { dateFormatter, formatMessage, t } from '../../i18n/locales';
+import { Notice } from '../../ui/components/Notice';
+import type { JSX } from '@solidjs/web';
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onSettled } from 'solid-js';
 import { APIError, describeError } from '../../api/client';
 import { environmentLink, issueToken, list, removeToken, saveGrant, saveNodeGrant, type Environment, type EnvironmentRoute, type NodeChoice, type Token } from './data';
 import { PipelineEditor } from './PipelineEditor';
 import { PipelineEnvironment } from './PipelineEnvironment';
 import styles from './PipelineWorkspace.module.css';
 
-const durations = [[24, '1 天'], [168, '7 天'], [720, '30 天'], [2160, '90 天'], [8760, '1 年'], [17520, '2 年'], [26280, '3 年']] as const;
-const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+const durations = [[24, 'pipeline.duration1d'], [168, 'pipeline.duration7d'], [720, 'pipeline.duration30d'], [2160, 'pipeline.duration90d'], [8760, 'pipeline.duration1y'], [17520, 'pipeline.duration2y'], [26280, 'pipeline.duration3y']] as const;
+const date = dateFormatter({ dateStyle: 'medium', timeStyle: 'short' });
 const expired = (token: Token) => Date.parse(token.expires_at) <= Date.now();
 
 function nodeRows(nodes: NodeChoice[], token: Token, local: boolean) {
-  const current = local ? [{ id: 'local', display_name: '本机 Docker', generation: 1 }, ...nodes] : nodes;
+  const current = local ? [{ id: 'local', display_name: t('pipeline.localDocker'), generation: 1 }, ...nodes] : nodes;
   const rows = current.map(node => ({ ...node, current: true, authorized: token.node_grants?.some(
     grant => grant.node === node.id && grant.generation === node.generation,
   ) || false }));
@@ -32,11 +38,11 @@ export function PipelineWorkspace(props: {
   const [tokens, setTokens] = createSignal<Token[]>([]);
   const [nodes, setNodes] = createSignal<NodeChoice[]>([]);
   const [nodeToken, setNodeToken] = createSignal('');
-  const [query, setQuery] = createSignal(location.pathname === '/ui/pipelines' ? new URLSearchParams(location.search).get('project') || '' : '');
+  const [query, setQuery] = createSignal(location.pathname === '/pipelines' ? new URLSearchParams(location.search).get('project') || '' : '');
   const [loading, setLoading] = createSignal(true);
   const [saving, setSaving] = createSignal(false);
-  const [failure, setFailure] = createSignal('');
-  const [feedback, setFeedback] = createSignal('');
+  const [failure, setFailure] = createFeedback();
+  const [feedback, setFeedback] = createFeedback();
   const [secret, setSecret] = createSignal('');
   const [grantToken, setGrantToken] = createSignal('');
   const [grantTarget, setGrantTarget] = createSignal('');
@@ -47,7 +53,7 @@ export function PipelineWorkspace(props: {
   const selectedToken = createMemo(() => tokens().find(token => token.id === grantToken()));
   const filteredTargets = createMemo(() => targets().filter(target =>
     `${target.project} ${target.target} ${target.node}`.toLowerCase().includes(query().trim().toLowerCase())));
-  const editableNodes = () => props.localExecution ? [{ id: 'local', generation: 1, display_name: '本机 Docker' }, ...nodes()] : nodes();
+  const editableNodes = () => props.localExecution ? [{ id: 'local', generation: 1, display_name: t('pipeline.localDocker') }, ...nodes()] : nodes();
   const routedEnvironment = () => {
     const route = props.route;
     if (!route || route.mode === 'create') return;
@@ -59,7 +65,7 @@ export function PipelineWorkspace(props: {
 
   async function report(error: unknown) {
     if (disposed) return;
-    setFailure(describeError(error));
+    setFailure(() => describeError(error));
     if (error instanceof APIError && error.status === 401) await props.confirmSession();
   }
 
@@ -85,7 +91,7 @@ export function PipelineWorkspace(props: {
     }
   }
 
-  async function update(work: () => Promise<string>) {
+  async function update(work: () => Promise<() => string>) {
     if (saving()) return;
     setSaving(true);
     read?.abort();
@@ -104,16 +110,16 @@ export function PipelineWorkspace(props: {
     }
   }
 
-  function selectEnvironment(instance: string) {
+  function selectEnvironment(instance: string, token = selectedToken()) {
     setGrantTarget(instance);
-    const grant = selectedToken()?.grants?.find(item => item.instance_id === instance);
+    const grant = token?.grants?.find(item => item.instance_id === instance);
     setPermission(grant ? grant.allow_publish ? 'publish' : 'deploy' : 'none');
   }
 
   function editAccess(token: Token) {
     setNodeToken('');
     setGrantToken(token.id);
-    selectEnvironment(targets()[0]?.instance_id || '');
+    selectEnvironment(targets()[0]?.instance_id || '', token);
     queueMicrotask(() => document.getElementById('grant-environment')?.focus());
   }
 
@@ -127,26 +133,27 @@ export function PipelineWorkspace(props: {
         setSecret(result.token);
         form.reset();
       }
-      return `已签发令牌 ${result.id}。`;
+      return () => formatMessage('pipeline.issued', { id: result.id });
     });
   };
 
   const submitAccess: JSX.EventHandler<HTMLFormElement, SubmitEvent> = event => {
     event.preventDefault();
-    const target = selectedTarget();
+    const fields = new FormData(event.currentTarget);
+    const target = targets().find(item => item.instance_id === fields.get('environment'));
     const token = selectedToken();
-    const next = permission();
+    const next = String(fields.get('permission'));
     if (!target || !token || token.revoked || expired(token)) return;
     void update(async () => {
       await saveGrant(token.id, target, next);
-      return `已保存 ${target.project} / ${target.target} 的授权。`;
+      return () => formatMessage('pipeline.savedFor', { project: target.project, target: target.target });
     });
   };
 
-  createEffect(() => {
+  createEffect(() => props.tab, () => {
     if (props.tab !== 'tokens') setSecret('');
   });
-  onMount(() => void refresh());
+  onSettled(() => void refresh());
   onCleanup(() => {
     disposed = true;
     read?.abort();
@@ -155,21 +162,21 @@ export function PipelineWorkspace(props: {
   return <>
     <Show when={props.tab === 'targets' && props.route} keyed>{route =>
       <Show when={route.mode !== 'create'} fallback={
-        <Show when={!loading()} fallback={<p role="status">正在读取部署环境与节点…</p>}>
+        <Show when={!loading()} fallback={<p role="status">{t('pipeline.loadingNodes')}</p>}>
           <PipelineEditor environments={targets()} nodes={editableNodes()} go={props.go}
             confirmSession={props.confirmSession} changed={environmentSaved} />
         </Show>
       }>
         <Show when={routedEnvironment()} fallback={
-          <section class="panel"><p role="status">{loading() ? '正在读取部署环境…' : failure() || '未找到此部署环境。'}</p>
-            <a href="/ui/pipelines" onClick={event => props.navigate(event, '/ui/pipelines')}>返回部署环境</a></section>
+          <section class="panel"><p role="status">{loading() ? t('pipeline.loadingTargets') : failure() || t('pipeline.missingTarget')}</p>
+            <a href="/pipelines" onClick={event => props.navigate(event, '/pipelines')}>{t('pipeline.back')}</a></section>
         }>{item =>
           <Show when={route.mode === 'edit' && !item().declaration_source} fallback={
             <PipelineEnvironment target={item()} tokens={tokens()} go={props.go} navigate={props.navigate}
               confirmSession={props.confirmSession} refreshed={refresh} removed={() => {
                 const id = item().instance_id;
                 setTargets(old => old.filter(entry => entry.instance_id !== id));
-                props.go('/ui/pipelines', true);
+                props.go('/pipelines', true);
                 void refresh();
               }} />
           }>
@@ -181,36 +188,36 @@ export function PipelineWorkspace(props: {
     }</Show>
     <Show when={props.tab !== 'targets' || !props.route}>
     <div class={styles.heading}>
-      <div><h1>{props.tab === 'targets' ? '部署环境' : '流水线令牌'}</h1>
-        <p class="muted">{props.tab === 'targets' ? '查看应用与 Docker 节点的绑定，以及可部署到该环境的令牌。' : '签发令牌并按部署环境授予权限。'}</p>
+      <div><h1>{props.tab === 'targets' ? t('pipeline.environments') : t('pipeline.pipelineTokens')}</h1>
+        <p class="muted">{props.tab === 'targets' ? t('pipeline.bindingsHelp') : t('pipeline.tokenHelp')}</p>
       </div>
-      <button onClick={() => void refresh()} disabled={loading() || saving()}>刷新</button>
+      <button onClick={() => void refresh()} disabled={loading() || saving()}>{t('pipeline.refresh')}</button>
     </div>
-    <Show when={failure()}><p class="error" role="alert">{failure()}</p></Show>
-    <p class={styles.feedback} role="status">{loading() ? '正在读取流水线数据…' : feedback()}</p>
+    <Show when={failure()}><Notice>{failure()}</Notice></Show>
+    <p class={styles.feedback} role="status">{loading() ? t('pipeline.loadingData') : feedback()}</p>
 
     <Show when={props.tab === 'targets'}>
       <section class="panel">
         <div class={styles.toolbar}>
-          <label>搜索环境<input type="search" value={query()} onInput={e => setQuery(e.currentTarget.value)} placeholder="应用、环境、节点" /></label>
+          <label>{t('pipeline.search')}<input type="search" value={query()} onInput={e => setQuery(e.currentTarget.value)} placeholder={t('pipeline.searchHint')} /></label>
           <div class={styles.fields}>
-            <a href="/ui/pipelines/workflow" onClick={event => props.navigate(event, '/ui/pipelines/workflow')}>从流水线声明环境</a>
-            <a href="/ui/pipelines/new" onClick={event => props.navigate(event, '/ui/pipelines/new')}>添加部署环境</a>
+            <a href="/pipelines/workflow" onClick={event => props.navigate(event, '/pipelines/workflow')}>{t('pipeline.declaration')}</a>
+            <a href="/pipelines/new" onClick={event => props.navigate(event, '/pipelines/new')}>{t('pipeline.add')}</a>
           </div>
         </div>
-        <div class={styles.tableRegion} tabindex="0" role="region" aria-label="部署环境列表">
-          <table><thead><tr><th>环境</th><th>类型</th><th>节点</th><th>授权令牌</th></tr></thead>
-            <tbody><For each={filteredTargets()} fallback={<tr><td colspan="4">{loading() ? '正在加载…' : '没有匹配的部署环境。'}</td></tr>}>
+        <TableRegion class={styles.tableRegion} label={t('pipeline.targetList')}>
+          <table><thead><tr><th>{t('pipeline.environment')}</th><th>{t('pipeline.type')}</th><th>{t('pipeline.node')}</th><th>{t('pipeline.authorizedTokens')}</th></tr></thead>
+            <tbody><For each={filteredTargets()} fallback={<tr><td colspan="4">{loading() ? t('pipeline.loading') : t('pipeline.noMatch')}</td></tr>}>
               {target => <tr>
                 <td><a href={environmentLink(target)} onClick={event => props.navigate(event, environmentLink(target))}>{target.project} / {target.target}</a></td>
-                <td>{target.kind === 'compose' ? 'Compose' : '独立容器'}</td>
-                <td>{target.node || '未绑定'}</td>
+                <td>{target.kind === 'compose' ? 'Compose' : t('pipeline.standalone')}</td>
+                <td>{target.node || t('pipeline.unbound')}</td>
                 <td>{tokens().filter(token => !token.revoked && !expired(token) &&
                   token.grants?.some(grant => grant.instance_id === target.instance_id)).length}</td>
               </tr>}
             </For></tbody>
           </table>
-        </div>
+        </TableRegion>
       </section>
     </Show>
 
@@ -219,85 +226,86 @@ export function PipelineWorkspace(props: {
         <details open={tokens().length === 0 || !!secret()} onToggle={event => {
           if (!event.currentTarget.open) setSecret('');
         }}>
-          <summary>签发令牌</summary>
+          <summary>{t('pipeline.issue')}</summary>
           <form class={styles.fields} onSubmit={submitToken}>
-            <label>令牌 ID<input name="id" required maxlength="128" /></label>
-            <label>有效期<select name="ttl"><For each={durations}>{([value, label]) => <option value={value}>{label}</option>}</For></select></label>
-            <button class="primary" disabled={saving()}>签发令牌</button>
+            <label>{t('pipeline.tokenId')}<input name="id" required maxlength="128" /></label>
+            <label>{t('pipeline.ttl')}<select name="ttl"><For each={durations}>{([value, label]) => <option value={value}>{t(label)}</option>}</For></select></label>
+            <button class="primary" disabled={saving()}>{t('pipeline.issue')}</button>
           </form>
           <Show when={secret()}>
             <div class={styles.secret}>
-              <label>令牌仅显示一次，请保存到 CI 的 Secret 中
+              <label>{t('pipeline.oneTimeSecret')}
                 <input readonly value={secret()} onFocus={event => event.currentTarget.select()} />
               </label>
-              <button onClick={() => setSecret('')}>清除显示</button>
+              <button onClick={() => setSecret('')}>{t('pipeline.hideSecret')}</button>
             </div>
           </Show>
         </details>
       </section>
 
       <section class="panel">
-        <h2>令牌列表</h2>
-        <div class={styles.tableRegion} tabindex="0" role="region" aria-label="令牌列表">
-          <table><thead><tr><th>令牌</th><th>状态</th><th>环境授权</th><th>过期时间</th><th>操作</th></tr></thead>
-            <tbody><For each={tokens()} fallback={<tr><td colspan="5">{loading() ? '正在加载…' : '暂无流水线令牌。'}</td></tr>}>
+        <h2>{t('pipeline.tokens')}</h2>
+        <TableRegion class={styles.tableRegion} label={t('pipeline.tokens')}>
+          <table><thead><tr><th>{t('pipeline.token')}</th><th>{t('pipeline.status')}</th><th>{t('pipeline.access')}</th><th>{t('pipeline.expiry')}</th><th>{t('pipeline.actions')}</th></tr></thead>
+            <tbody><For each={tokens()} fallback={<tr><td colspan="5">{loading() ? t('pipeline.loading') : t('pipeline.noTokens')}</td></tr>}>
               {token => <tr>
-                <td>{token.id}<Show when={token.node_grants?.length}><small>节点授权 {token.node_grants.length} 个</small></Show></td>
-                <td><span class={token.revoked || expired(token) ? styles.inactive : styles.active}>{token.revoked ? '已撤销' : expired(token) ? '已过期' : '有效'}</span></td>
-                <td>{token.grants?.map(grant => `${grant.project} / ${grant.target}（${grant.allow_publish ? '发布与部署' : '部署'}）`).join('、') || '未授权'}</td>
+                <td>{token.id}<Show when={token.node_grants?.length}><small>{formatMessage('pipeline.nodeGrants', { count: token.node_grants.length })}</small></Show></td>
+                <td><span class={token.revoked || expired(token) ? styles.inactive : styles.active}>{token.revoked ? t('pipeline.revoked') : expired(token) ? t('pipeline.expired') : t('pipeline.valid')}</span></td>
+                <td>{token.grants?.map(grant => formatMessage('pipeline.grantSummary', { project: grant.project, target: grant.target, permission: grant.allow_publish ? t('pipeline.publish') : t('pipeline.deploy') })).join(t('common.listSeparator')) || t('pipeline.ungranted')}</td>
                 <td>{date.format(new Date(token.expires_at))}</td>
                 <td class={styles.actions}>
                   <Show when={!token.revoked && !expired(token)}>
-                    <button type="button" disabled={!targets().length || saving()} onClick={() => editAccess(token)}>配置授权</button>
-                    <button type="button" disabled={saving()} onClick={() => { setGrantToken(''); setNodeToken(token.id); }}>节点授权</button>
+                    <button type="button" disabled={!targets().length || saving()} onClick={() => editAccess(token)}>{t('pipeline.grant')}</button>
+                    <button type="button" disabled={saving()} onClick={() => { setGrantToken(''); setNodeToken(token.id); }}>{t('pipeline.grantNode')}</button>
                   </Show>
-                  <button type="button" disabled={saving()} onClick={() => setConfirm(token)}>{token.revoked ? '删除记录' : '撤销'}</button>
+                  <button type="button" disabled={saving()} onClick={() => setConfirm(token)}>{token.revoked ? t('pipeline.removeRecord') : t('pipeline.revoke')}</button>
                 </td>
               </tr>}
             </For></tbody>
           </table>
-        </div>
+        </TableRegion>
       </section>
 
       <Show when={selectedToken()}>{token => <section class="panel">
-        <h2>配置环境授权 · {token().id}</h2>
+        <h2>{t('pipeline.configureAccess')} · {token().id}</h2>
         <form class={styles.fields} onSubmit={submitAccess}>
-          <label>部署环境<select id="grant-environment" value={grantTarget()} onChange={event => selectEnvironment(event.currentTarget.value)} disabled={saving()} required>
+          <label>{t('pipeline.environments')}<select id="grant-environment" name="environment" value={grantTarget()} onChange={event => selectEnvironment(event.currentTarget.value)} disabled={saving()} required>
             <For each={targets()}>{target => <option value={target.instance_id}>{target.project} / {target.target}</option>}</For>
           </select></label>
-          <label>权限<select value={permission()} onChange={event => setPermission(event.currentTarget.value)} disabled={saving()}>
-            <option value="none">无授权</option><option value="deploy">部署</option>
-            <Show when={selectedTarget()?.kind === 'compose'}><option value="publish">发布与部署</option></Show>
+          <label>{t('pipeline.permission')}<select name="permission" value={permission()} onChange={event => setPermission(event.currentTarget.value)} disabled={saving()}>
+            <option value="none">{t('pipeline.none')}</option><option value="deploy">{t('pipeline.deploy')}</option>
+            <Show when={selectedTarget()?.kind === 'compose'}><option value="publish">{t('pipeline.publish')}</option></Show>
           </select></label>
-          <button class="primary" disabled={!selectedTarget() || saving() || token().revoked}>保存环境授权</button>
-          <button type="button" disabled={saving()} onClick={() => setGrantToken('')}>关闭</button>
+          <button class="primary" disabled={!selectedTarget() || saving() || token().revoked}>{t('pipeline.saveGrant')}</button>
+          <button type="button" disabled={saving()} onClick={() => setGrantToken('')}>{t('pipeline.close')}</button>
         </form>
-        <p class="muted">解除授权会取消此令牌在该环境中仍在排队的发布。</p>
+        <p class="muted">{t('pipeline.warnRevoke')}</p>
       </section>}</Show>
 
       <Show when={selectedNodeToken()}>{token => <section class="panel">
-        <h2>配置节点授权 · {token().id}</h2>
-        <p class="muted">节点授权允许流水线申报该节点上的部署目标。请只向受信任的流水线授权。</p>
-        <div class={styles.tableRegion} tabindex="0" role="region" aria-label="节点授权">
-          <table><thead><tr><th>节点</th><th>代次</th><th>操作</th></tr></thead>
+        <h2>{t('pipeline.configureNodeAccess')} · {token().id}</h2>
+        <p class="muted">{t('pipeline.nodeAccessHint')}</p>
+        <TableRegion class={styles.tableRegion} label={t('pipeline.grantNode')}>
+          <table><thead><tr><th>{t('pipeline.node')}</th><th>{t('pipeline.generationHeading')}</th><th>{t('pipeline.actions')}</th></tr></thead>
             <tbody><For each={nodeRows(nodes(), token(), props.localExecution)}>{node => <tr>
               <td>{node.display_name || node.id}</td><td>{node.generation}</td>
               <td><button disabled={saving() || token().revoked || (!node.authorized && !node.current)}
                 onClick={() => void update(async () => {
                   await saveNodeGrant(token().id, node.id, node.generation, !node.authorized);
-                  return node.authorized ? '已解除节点授权。' : '已授予节点权限。';
-                })}>{node.authorized ? '解除授权' : '授予权限'}</button></td>
+                  return () => node.authorized ? t('pipeline.nodeRevoked') : t('pipeline.nodeGranted');
+                })}>{node.authorized ? t('pipeline.revokeAccess') : t('pipeline.giveAccess')}</button></td>
             </tr>}</For></tbody>
           </table>
-        </div>
-        <button type="button" disabled={saving()} onClick={() => setNodeToken('')}>关闭</button>
+        </TableRegion>
+        <button type="button" disabled={saving()} onClick={() => setNodeToken('')}>{t('pipeline.close')}</button>
       </section>}</Show>
 
-      <Show when={confirm()}>{token => <section class="panel">
-        <h2>{token().revoked ? '删除令牌记录' : '撤销令牌'} · {token().id}</h2>
-        <p class="muted">{token().revoked ? '删除已撤销令牌的管理记录。' : '撤销后，外部流水线无法再使用这枚令牌。'}</p>
+      <Show when={confirm()}>{token => <Modal open heading="token-confirmation" pending={saving()} dismiss={() => setConfirm(undefined)}>
+        <h2 id="token-confirmation">{token().revoked ? t('pipeline.removeToken') : t('pipeline.revokeToken')} · {token().id}</h2>
+        <p class="muted">{token().revoked ? t('pipeline.removeHelp') : t('pipeline.revokeHelp')}</p>
         <div class={styles.actions}>
-          <button disabled={saving()} onClick={() => setConfirm(undefined)}>取消</button>
+          <Show when={failure()}><Notice>{failure()}</Notice></Show>
+          <button type="button" autofocus disabled={saving()} onClick={() => setConfirm(undefined)}>{t('pipeline.cancel')}</button>
           <button class={styles.danger} disabled={saving()} onClick={() => void update(async () => {
             const value = token();
             await removeToken(value.id, value.revoked);
@@ -305,10 +313,10 @@ export function PipelineWorkspace(props: {
             if (grantToken() === value.id) setGrantToken('');
             if (nodeToken() === value.id) setNodeToken('');
             setSecret('');
-            return value.revoked ? '已删除令牌记录。' : '已撤销令牌。';
-          })}>{token().revoked ? '确认删除' : '确认撤销'}</button>
+            return () => value.revoked ? t('pipeline.deletedToken') : t('pipeline.revokedToken');
+          })}>{token().revoked ? t('pipeline.confirmDelete') : t('pipeline.confirmRevoke')}</button>
         </div>
-      </section>}</Show>
+      </Modal>}</Show>
     </Show>
     </Show>
   </>;

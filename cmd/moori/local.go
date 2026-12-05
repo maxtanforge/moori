@@ -16,7 +16,7 @@ import (
 	"github.com/maxtanforge/moori/internal/core/release"
 )
 
-const controlUsage = "usage: moori <command> [options]\ncommands: retire-local-execution, issue-agent-credential, revoke-agent-credential, abandon-deployment, assign-target, serve, register-target, register-container-target, publish-release, publish-template, issue-ci-token, revoke-ci-token, create-user, grant-platform-admin, revoke-platform-admin, cancel-deployment, rollback-deployment, migrate-db, backup-db, verify-backup, prepare-restore, restore-status, restore-inventory, restore-release-target, agent-health, init-secret-key, put-secret, revoke-secret, set-target-secrets"
+const controlUsage = "usage: moori <command> [options]\ncommands: version, retire-local-execution, issue-agent-credential, revoke-agent-credential, abandon-deployment, assign-target, serve, register-target, register-container-target, publish-release, publish-template, issue-ci-token, revoke-ci-token, create-user, grant-platform-admin, revoke-platform-admin, cancel-deployment, rollback-deployment, migrate-db, backup-db, verify-backup, prepare-restore, restore-status, restore-inventory, restore-release-target, agent-health, init-secret-key, put-secret, revoke-secret, set-target-secrets"
 
 func localCommand(ctx context.Context, command string, args []string) error {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)

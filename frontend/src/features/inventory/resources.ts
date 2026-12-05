@@ -1,3 +1,8 @@
+export const sections = ['overview', 'containers', 'compose', 'images', 'networks', 'volumes', 'host', 'monitor', 'operations', 'upgrades'] as const;
+export type Section = typeof sections[number];
+
+import { locale } from '../../i18n/locales';
+
 export type Image = { id: string; full_id?: string; tags?: string[]; digests?: string[]; container_count?: number; size: number };
 export type Compose = { name: string; services?: string[] };
 export type Network = {
@@ -33,5 +38,5 @@ export function formatBytes(value?: number) {
   if (value === undefined) return '—';
   const unit = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
   const scale = value > 0 ? Math.min(Math.floor(Math.log(value) / Math.log(1024)), unit.length - 1) : 0;
-  return `${(value / 1024 ** scale).toLocaleString('zh-CN', { maximumFractionDigits: 1 })} ${unit[scale]}`;
+  return `${(value / 1024 ** scale).toLocaleString(locale(), { maximumFractionDigits: 1 })} ${unit[scale]}`;
 }

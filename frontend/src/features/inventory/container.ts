@@ -1,3 +1,5 @@
+import { t, translateCode } from '../../i18n/locales';
+
 export type ContainerMount = {
   type: string; name?: string; source?: string; destination?: string; read_only: boolean;
 };
@@ -20,10 +22,10 @@ export type EditConfig = {
   environment?: Record<string, string | null>; labels?: Record<string, string>; resources?: ContainerResources; legacy_cpu?: boolean;
 };
 
-const states: Record<string, string> = {
-  running: '运行中', exited: '已停止', created: '已创建', restarting: '重启中', paused: '已暂停', dead: '异常退出',
-};
-const checks: Record<string, string> = { healthy: '健康', unhealthy: '不健康', starting: '检查中' };
+const states = {
+  running: 'inventory.running', exited: 'inventory.exited', created: 'inventory.created', restarting: 'inventory.restarting', paused: 'inventory.paused', dead: 'inventory.dead',
+} as const;
+const checks = { healthy: 'inventory.healthy', unhealthy: 'inventory.unhealthy', starting: 'inventory.starting' } as const;
 
-export const containerState = (item: Container) => states[item.state] || item.state || '未知';
-export const containerHealth = (item: Container) => item.state === 'running' ? checks[item.health || ''] || '—' : '—';
+export const containerState = (item: Container) => translateCode(states, item.state, item.state || t('common.unknown'));
+export const containerHealth = (item: Container) => item.state === 'running' ? translateCode(checks, item.health || '', '—') : '—';

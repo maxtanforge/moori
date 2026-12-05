@@ -30,7 +30,9 @@ func mountAgentTransport(ctx context.Context, public *http.ServeMux, store *stor
 	inner := http.NewServeMux()
 	inner.Handle("POST "+nodeidentity.EnrollPath, authority.Enroll(store, storage.ErrForbidden))
 	inner.Handle("/agent/", dispatch.RequirePairedNode(store, services))
-	public.Handle("GET "+nodetunnel.Path, nodetunnel.Handler(ctx, authority.TLSConfig(), inner))
+	tunnel := nodetunnel.Handler(ctx, authority.TLSConfig(), inner)
+	public.Handle("GET "+nodetunnel.Path, tunnel)
+	public.Handle("GET /agent/v1/tunnel", tunnel)
 	public.Handle("GET /agent/", http.NotFoundHandler())
 	public.Handle("GET "+nodeidentity.EnrollPath, http.NotFoundHandler())
 }

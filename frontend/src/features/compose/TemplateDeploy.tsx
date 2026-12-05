@@ -1,4 +1,8 @@
-import { For, Show, createEffect, createSignal, on, onCleanup, onMount, type JSX } from 'solid-js';
+import { createFeedback } from '../../i18n/feedback';
+import { formatMessage, t } from '../../i18n/locales';
+import { Notice } from '../../ui/components/Notice';
+import type { JSX } from '@solidjs/web';
+import { For, Show, createEffect, createSignal, onCleanup, onSettled } from 'solid-js';
 import { APIError, describeError, request } from '../../api/client';
 import { readPages } from '../../api/pagination';
 import { projectAPI, projectLink, requestKey, type CatalogItem, type Project } from '../deployments/project';
@@ -27,8 +31,8 @@ export function TemplateDeploy(props: {
   const [catalog, setCatalog] = createSignal<ResourceCatalog>();
   const [loadingResources, setLoadingResources] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
-  const [issue, setIssue] = createSignal('');
-  const [bindingIssue, setBindingIssue] = createSignal('');
+  const [issue, setIssue] = createFeedback();
+  const [bindingIssue, setBindingIssue] = createFeedback();
   const [preview, setPreview] = createSignal<{ body: Body; result: Preview; key: string }>();
   const lifecycle = new AbortController();
   onCleanup(() => lifecycle.abort());
@@ -50,7 +54,7 @@ export function TemplateDeploy(props: {
     if (cause instanceof APIError && cause.status === 401) await props.confirmSession();
   }
 
-  onMount(() => {
+  onSettled(() => {
     void readPages<Project>('/api/v1/projects', lifecycle.signal).then(items => {
       if (lifecycle.signal.aborted) return;
       setProjects(items);
@@ -58,7 +62,7 @@ export function TemplateDeploy(props: {
     }).catch(cause => report(cause));
   });
 
-  createEffect(on(project, current => {
+  createEffect(project, current => {
     setTargets([]);
     setTarget('');
     invalidate();
@@ -72,9 +76,9 @@ export function TemplateDeploy(props: {
       setTargets(valid);
       if (valid.length === 1) setTarget(valid[0].id);
     }).catch(cause => { if (!signal.aborted) void report(cause); });
-  }));
+  });
 
-  createEffect(on(() => [project(), target()] as const, ([selectedProject, selectedTarget]) => {
+  createEffect(() => [project(), target()] as const, ([selectedProject, selectedTarget]) => {
     setNode(undefined);
     setCatalog(undefined);
     setBindingIssue('');
@@ -91,14 +95,14 @@ export function TemplateDeploy(props: {
         if (signal.aborted) return;
         setNode(identity);
         if (!adoptedNodeAvailable()) {
-          setBindingIssue('请选择绑定到原节点及凭证代次的部署目标。');
+          setBindingIssue(() => t('compose.chooseOriginalNode'));
           return;
         }
         if (!resources()) return;
         const inventory = await request<Inventory>('/api/v1/nodes/' + encodeURIComponent(identity.agent) + '/resources', { signal });
         if (signal.aborted) return;
         if (inventory.generation !== identity.generation || !inventory.overview?.available) {
-          setBindingIssue('当前没有可用的节点卷和网络快照。');
+          setBindingIssue(() => t('compose.noInventory'));
           return;
         }
         setCatalog({
@@ -112,7 +116,7 @@ export function TemplateDeploy(props: {
         if (!controller.signal.aborted && !lifecycle.signal.aborted) setLoadingResources(false);
       }
     })();
-  }));
+  });
 
   const validate: JSX.EventHandler<HTMLFormElement, SubmitEvent> = async event => {
     event.preventDefault();
@@ -121,7 +125,7 @@ export function TemplateDeploy(props: {
     const field = (name: string) => String(form.get(name) || '');
     for (const kind of ['volumes', 'networks'] as const) {
       if ((params[kind] || []).some((item, index) => (item.required || props.adoption?.[kind]?.[item.key]) && !field(kind + index))) {
-        setIssue('请先核对并选择模板需要的节点资源。');
+        setIssue(() => t('compose.checkResources'));
         return;
       }
     }
@@ -148,7 +152,7 @@ export function TemplateDeploy(props: {
     try {
       const result = await request<Preview>(endpoint + '/preview', { method: 'POST', body, signal: lifecycle.signal });
       if (lifecycle.signal.aborted || editing !== revision) return;
-      if (!result.snapshot_digest) throw new Error('预览未返回部署摘要，请重新校验。');
+      if (!result.snapshot_digest) throw new Error(t('compose.noDigest'));
       setPreview({ body, result, key: requestKey() });
     } catch (cause) {
       await report(cause);
@@ -171,28 +175,28 @@ export function TemplateDeploy(props: {
     } catch (cause) {
       if (cause instanceof APIError && cause.status === 409) {
         setPreview(undefined);
-        setIssue('目标节点或配置已变化，请重新核对部署目标和配置。');
+        setIssue(() => t('compose.targetChanged'));
       } else await report(cause);
     } finally {
       if (!lifecycle.signal.aborted) setBusy(false);
     }
   }
 
-  return <section class="panel" aria-label="部署 Compose 模板">
-    <h2>{props.item.name} · 部署版本 {props.version.version}</h2>
+  return <section class="panel" aria-label={t('compose.deployTemplate')}>
+    <h2>{props.item.name} {t('compose.deployVersionSuffix')} {props.version.version}</h2>
     <form class={styles.form} method="post" onSubmit={validate} onInput={invalidate} onChange={invalidate}>
       <div class={styles.toolbar}>
-        <label>项目<select name="project" required value={project()} disabled={busy()} onChange={event => setProject(event.currentTarget.value)}>
-          <option value="">请选择项目</option><For each={projects()}>{item => <option value={item.id}>{item.id}</option>}</For>
+        <label>{t('deploy.project')}<select name="project" required value={project()} disabled={busy()} onChange={event => setProject(event.currentTarget.value)}>
+          <option value="">{t('compose.chooseProject')}</option><For each={projects()}>{item => <option value={item.id}>{item.id}</option>}</For>
         </select></label>
-        <label>部署目标<select name="target" required value={target()} disabled={busy()} onChange={event => setTarget(event.currentTarget.value)}>
-          <option value="">请选择目标</option><For each={targets()}>{item => <option value={item.id}>{item.id}</option>}</For>
+        <label>{t('deploy.deploymentTarget')}<select name="target" required value={target()} disabled={busy()} onChange={event => setTarget(event.currentTarget.value)}>
+          <option value="">{t('compose.chooseTarget')}</option><For each={targets()}>{item => <option value={item.id}>{item.id}</option>}</For>
         </select></label>
       </div>
-      <Show when={node()}>{bound => <p>执行节点 {bound().agent} · 第 {bound().generation} 代</p>}</Show>
-      <Show when={bindingIssue()}><p role="alert" class="error">{bindingIssue()}</p></Show>
+      <Show when={node()}>{bound => <p>{t('pipeline.executor')} {bound().agent} · {formatMessage('pipeline.nodeGeneration', { generation: bound().generation })}</p>}</Show>
+      <Show when={bindingIssue()}><Notice>{bindingIssue()}</Notice></Show>
       <For each={params.ports}>{(item, index) =>
-        <label>{item.service} 的端口映射<input name={'port' + index()} value={item.value || ''} maxlength="128" disabled={busy()} /></label>
+        <label>{item.service} {t('compose.portMapping')}<input name={'port' + index()} defaultValue={item.value || ''} maxlength="128" disabled={busy()} /></label>
       }</For>
       <For each={params.environment}>{(item, index) =>
         <label>{item.service} · {item.key}<input name={'env' + index()} maxlength="4096" autocomplete="off" disabled={busy()} /></label>
@@ -201,24 +205,24 @@ export function TemplateDeploy(props: {
         const names = () => catalog()?.[kind] || [];
         const expected = props.adoption?.[kind]?.[item.key] || '';
         const required = item.required || !!expected;
-        return <label>{kind === 'volumes' ? '已有卷' : '已有网络'} · {item.key}
+        return <label>{kind === 'volumes' ? t('compose.existingVolume') : t('compose.existingNetwork')} · {item.key}
           <select name={kind + index()} required={required} disabled={busy() || !catalog()}
             value={names().includes(expected) ? expected : ''}>
-            <option value="">{required ? '请选择节点资源' : '使用 Compose 声明'}</option>
+            <option value="">{required ? t('compose.chooseResource') : t('compose.declaredResource')}</option>
             <For each={names()}>{name => <option value={name}>{name}</option>}</For>
           </select>
         </label>;
       }}</For>}</For>
       <Show when={props.version.secretServices && Object.keys(props.version.secretServices).length}>
-        <p class="muted">模板需要应用密钥。请确保部署目标已绑定对应的密钥版本。</p>
+        <p class="muted">{t('compose.secretsRequired')}</p>
       </Show>
-      <button class="primary" type="submit" disabled={busy() || !project() || !target() || !adoptedNodeAvailable() || loadingResources()}>校验并预览</button>
+      <button class="primary" type="submit" disabled={busy() || !project() || !target() || !adoptedNodeAvailable() || loadingResources()}>{t('compose.validate')}</button>
     </form>
-    <Show when={issue()}><p class="error" role="alert">{issue()}</p></Show>
+    <Show when={issue()}><Notice>{issue()}</Notice></Show>
     <Show when={preview()}>{draft => <div class={styles.preview}>
-      <h3>部署预览</h3><p>部署摘要 <code>{draft().result.snapshot_digest}</code></p>
+      <h3>{t('compose.deploymentPreview')}</h3><p>{t('deploy.digest')} <code>{draft().result.snapshot_digest}</code></p>
       <pre class={styles.code} tabindex="0">{draft().result.compose}</pre>
-      <button class="primary" type="button" disabled={busy()} onClick={() => void deploy()}>确认部署</button>
+      <button class="primary" type="button" disabled={busy()} onClick={() => void deploy()}>{t('compose.confirmDeploy')}</button>
     </div>}</Show>
   </section>;
 }

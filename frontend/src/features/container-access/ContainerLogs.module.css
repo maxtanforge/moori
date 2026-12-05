@@ -1,4 +1,6 @@
-.toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin: 12px 0; }
-.check { display: flex; align-items: center; gap: 4px; }
-.output { max-height: min(64vh, 44rem); overflow: auto; background: #10151c; color: #dce3ea; border-radius: var(--radius); padding: 12px; min-height: 10rem; tab-size: 4; }
-@media (max-width: 640px) { .toolbar label:first-child { width: 100%; } .output { white-space: pre-wrap; overflow-wrap: anywhere; } }
+@layer features {
+  .toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-8) var(--space-12); margin: var(--space-12) 0; }
+  .check { display: flex; align-items: center; gap: var(--space-4); }
+  .output { max-height: min(64vh, 44rem); overflow: auto; background: var(--color-terminal-bg); color: var(--color-subtle-border); border-radius: var(--radius-panel); padding: var(--space-12); min-height: 10rem; tab-size: 4; }
+  @media (max-width: 640px) { .toolbar label:first-child { width: 100%; } .output { white-space: pre-wrap; overflow-wrap: anywhere; } }
+}

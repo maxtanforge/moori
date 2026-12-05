@@ -1,8 +1,15 @@
-import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup, type JSX } from 'solid-js';
+import { createFeedback } from '../../i18n/feedback';
+import { TableRegion } from '../../ui/components/TableRegion';
+import type { MessageKey } from '../../i18n/messages/zh-CN';
+import { t, formatMessage } from '../../i18n/locales';
+import { Modal } from '../../ui/components/Modal';
+import { Notice } from '../../ui/components/Notice';
+import type { JSX } from '@solidjs/web';
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { APIError, describeError, request } from '../../api/client';
 import { readPages } from '../../api/pagination';
 import { createNodeJob, type NodeCommand } from '../operations/createNodeJob';
-import { operationStates, pending, submit, waitForOperation, type NodeIdentity } from '../operations/nodeOperations';
+import { operationLabel, pending, submit, waitForOperation, type NodeIdentity } from '../operations/nodeOperations';
 import { matchingRegistries, type Registry } from '../registries/registryScope';
 import { containerState, type Container } from './container';
 import { builtInNetworks, digestID, formatBytes, fullID, imageKey, managedCompose, networkKey, type Change, type Compose, type Image, type Network, type ResourceResult, type ResourceSection, type Volume } from './resources';
@@ -11,7 +18,7 @@ import { VolumeGrants } from './VolumeGrants';
 import { ImageTools } from './ImageTools';
 import styles from './ResourceWorkspace.module.css';
 
-const labels: Record<ResourceSection, string> = { images: '镜像', networks: '网络', volumes: '卷', compose: 'Compose 项目' };
+const labels: Record<ResourceSection, MessageKey> = { images: 'inventory.image', networks: 'compose.network', volumes: 'compose.volume', compose: 'inventory.composeProject' };
 
 type Row = { key: string; name: string; cells: string[]; blocked: string; removal?: NodeCommand };
 type Draft = { title: string; note?: string; mounts?: string[]; create?: 'network' | 'volume' | 'image'; command?: NodeCommand };
@@ -26,7 +33,7 @@ export function ResourceWorkspace(props: {
   const [query, setQuery] = createSignal('');
   const [draft, setDraft] = createSignal<Draft>();
   const [inspection, setInspection] = createSignal<ResourceResult>();
-  const [inspectionError, setInspectionError] = createSignal('');
+  const [inspectionError, setInspectionError] = createFeedback();
   const [inspecting, setInspecting] = createSignal(false);
   const [registries, setRegistries] = createSignal<Registry[]>([]);
   const [registryMessage, setRegistryMessage] = createSignal('');
@@ -35,14 +42,12 @@ export function ResourceWorkspace(props: {
   const [choice, setChoice] = createSignal('');
   const [tmpfs, setTmpfs] = createSignal(false);
   const [peer, setPeer] = createSignal('');
-  const [formError, setFormError] = createSignal('');
+  const [formError, setFormError] = createFeedback();
   const [managedLink, setManagedLink] = createSignal('');
-  const [managedIssue, setManagedIssue] = createSignal('');
+  const [managedIssue, setManagedIssue] = createFeedback();
   const job = createNodeJob<ResourceResult>(() => props.node, props.confirmSession);
   const lifetime = new AbortController();
   onCleanup(() => lifetime.abort());
-  let dialog: HTMLDialogElement | undefined;
-  let opener: HTMLElement | null;
   let registryRead: AbortController | undefined;
   let inspectRead: AbortController | undefined;
 
@@ -60,29 +65,29 @@ export function ResourceWorkspace(props: {
         const key = imageKey(item);
         const count = item.container_count;
         const used = props.containers.some(container => container.image_id === key);
-        const status = used || count ? `使用中${count ? '（' + count + '）' : ''}` : count === 0 ? '未使用' : '未确认';
-        const blocked = used || count ? '有容器正在引用此镜像。' :
-          count === undefined ? '镜像使用状态未确认。' :
-          (item.tags?.length || 0) > 1 ? '请先移除多余的标签。' : '';
+        const status = used || count ? (count ? formatMessage('inventory.inUseCount', { count }) : t('inventory.inUse')) : count === 0 ? t('inventory.unused') : t('inventory.unconfirmed');
+        const blocked = used || count ? t('inventory.imageInUse') :
+          count === undefined ? t('inventory.imageUnknown') :
+          (item.tags?.length || 0) > 1 ? t('inventory.extraTags') : '';
         return { key, name: item.tags?.[0] || item.id, cells: [status, formatBytes(item.size)], blocked,
           removal: digestID.test(key) ? { action: 'image.delete', image_id: key } : undefined };
       });
       case 'networks': return props.networks.map(item => {
         const key = networkKey(item);
         const blocked = item.protected || builtInNetworks.has(item.name) || item.scope !== 'local' || item.driver !== 'bridge' ?
-          '只有自定义本地 Bridge 网络可以修改。' : attachedTo(item).length ? '仍有容器接入此网络。' : '';
-        return { key, name: item.name, cells: [item.driver, item.subnets?.join('、') || '—'], blocked,
+          t('inventory.bridgeOnly') : attachedTo(item).length ? t('inventory.networkInUse') : '';
+        return { key, name: item.name, cells: [item.driver, item.subnets?.join(t('common.listSeparator')) || '—'], blocked,
           removal: fullID.test(key) ? { action: 'network.delete', target: key } : undefined };
       });
       case 'volumes': return props.volumes.map(item => ({
         key: item.name, name: item.name, cells: [item.tmpfs ? 'tmpfs' : item.driver, item.ref_count?.toString() || '—', formatBytes(item.capacity_bytes)],
-        blocked: item.scope && item.scope !== 'local' ? '只有本地卷可以删除。' :
-          item.ref_count || usesVolume(item) ? '仍有容器挂载此卷。' : '',
+        blocked: item.scope && item.scope !== 'local' ? t('inventory.localVolumesOnly') :
+          item.ref_count || usesVolume(item) ? t('inventory.volumeInUse') : '',
         removal: { action: 'volume.delete', target: item.name },
       }));
       case 'compose': return props.compose.map(item => ({
-        key: item.name, name: item.name, cells: [item.services?.join('、') || '—'],
-        blocked: managedCompose.test(item.name) ? '此项目由 Moori 部署管理，请通过对应部署操作。' : '',
+        key: item.name, name: item.name, cells: [item.services?.join(t('common.listSeparator')) || '—'],
+        blocked: managedCompose.test(item.name) ? t('inventory.managedProject') : '',
         removal: { action: 'compose.remove', target: item.name },
       }));
     }
@@ -96,8 +101,8 @@ export function ResourceWorkspace(props: {
   const selectedImage = () => props.images.find(item => imageKey(item) === props.resource);
   const selectedNetwork = () => props.networks.find(item => networkKey(item) === props.resource);
   const services = () => props.containers.filter(item => item.compose_project === props.resource);
-  const columns = () => props.section === 'images' ? ['使用状态', '大小'] : props.section === 'volumes' ?
-    ['驱动', '引用', '容量上限'] : props.section === 'networks' ? ['驱动', '子网'] : ['服务'];
+  const columns = () => props.section === 'images' ? [t('inventory.usage'), t('inventory.size')] : props.section === 'volumes' ?
+    [t('inventory.driver'), t('inventory.references'), t('inventory.capacity')] : props.section === 'networks' ? [t('inventory.driver'), t('inventory.subnet')] : [t('compose.service')];
 
   const matches = createMemo(() => matchingRegistries(registries(), image()));
   const preferredRegistry = () => {
@@ -118,19 +123,22 @@ export function ResourceWorkspace(props: {
 
   function open(value: Draft) {
     if (job.blocked()) return;
-    opener = document.activeElement as HTMLElement | null;
     job.clear();
     setDraft(value);
     setFormError('');
     setTmpfs(false);
-    dialog?.showModal();
+  }
+
+  function close() {
+    registryRead?.abort();
+    setDraft(undefined);
   }
 
   function openPull() {
     setImage('');
     setChoice('');
     setRegistryMessage('');
-    open({ title: '拉取镜像', create: 'image', note: '拉取任务在节点执行，可通过操作记录跟踪进度。' });
+    open({ title: t('inventory.pullImage'), create: 'image', note: t('inventory.pullTracking') });
     registryRead?.abort();
     const controller = new AbortController();
     registryRead = controller;
@@ -140,17 +148,17 @@ export function ResourceWorkspace(props: {
     }).catch(async error => {
       if (controller.signal.aborted || lifetime.signal.aborted) return;
       setRegistries([]);
-      setRegistryMessage('读取共享仓库失败，主服务将按镜像地址匹配可用凭证。');
+      setRegistryMessage(t('inventory.sharedRegistryFailure'));
       if (error instanceof APIError && error.status === 401) await props.confirmSession();
     }).finally(() => { if (!controller.signal.aborted) setRegistryLoading(false); });
   }
 
   function openRemove(row: Row) {
     if (!row.removal || effectiveBlock(row) || !enabled(row.removal.action)) return;
-    open({ title: '删除' + labels[props.section] + ' · ' + row.name, command: row.removal,
+    open({ title: formatMessage('inventory.deleteNamed', { resource: t(labels[props.section]), name: row.name }), command: row.removal,
       mounts: props.section === 'compose' ? [...new Set(props.containers.filter(item => item.compose_project === row.key).flatMap(item => item.mounts || []).map(mount => mount.name || mount.source).filter((value): value is string => !!value))] : undefined,
-      note: props.section === 'compose' ? '停止并删除项目容器。挂载卷、镜像、网络和 Compose 源文件保留。' :
-        props.section === 'volumes' ? '卷及其数据将永久删除。Docker 会重新检查挂载。' : 'Docker 会重新检查资源占用，再执行删除。',
+      note: props.section === 'compose' ? t('inventory.removeProjectImpact') :
+        props.section === 'volumes' ? t('inventory.removeVolumeImpact') : t('inventory.removeResourceImpact'),
     });
   }
 
@@ -168,21 +176,19 @@ export function ResourceWorkspace(props: {
     try {
       const initial = await submit<ResourceResult>(props.node, { action, target: selected }, signal);
       const result = await waitForOperation(props.node, initial, signal);
-      if (result.state !== 'succeeded') throw new Error(result.error || '无法读取资源。');
+      if (result.state !== 'succeeded') throw new Error(result.error || t('inventory.readFailed'));
       signal.throwIfAborted();
       setInspection(result.result);
     } catch (error) {
       if (controller.signal.aborted || lifetime.signal.aborted) return;
-      setInspectionError(describeError(error));
+      setInspectionError(() => describeError(error));
       if (error instanceof APIError && error.status === 401) await props.confirmSession();
     } finally {
       if (inspectRead === controller && !controller.signal.aborted) setInspecting(false);
     }
   }
 
-  createEffect(() => {
-    const resource = props.resource;
-    props.node.generation;
+  createEffect(() => [props.resource, props.node.generation, props.section] as const, ([resource]) => {
     inspectRead?.abort();
     setInspection(undefined);
     setInspectionError('');
@@ -240,7 +246,7 @@ export function ResourceWorkspace(props: {
       if (!lifetime.signal.aborted && props.resource === name) setManagedLink(projectLink(source.project, source.deployment));
     } catch (cause) {
       if (lifetime.signal.aborted || props.resource !== name) return;
-      setManagedIssue(describeError(cause));
+      setManagedIssue(() => describeError(cause));
       if (cause instanceof APIError && cause.status === 401) await props.confirmSession();
     }
   }
@@ -252,7 +258,7 @@ export function ResourceWorkspace(props: {
     if (value.command?.action.endsWith('.delete') || value.command?.action === 'compose.remove') {
       const row = rows().find(row => row.removal?.target === value.command?.target && row.removal?.image_id === value.command?.image_id);
       if (!row || effectiveBlock(row)) {
-        setFormError(row ? effectiveBlock(row) : '此资源已不在当前列表中。');
+        setFormError(row ? effectiveBlock(row) : t('inventory.gone'));
         return;
       }
     }
@@ -263,14 +269,14 @@ export function ResourceWorkspace(props: {
     if (value.create === 'volume') command = { action: 'volume.create', name, ...(tmpfs() ? { tmpfs_size_mib: Number(fields.get('size')) } : {}) };
     if (value.create === 'image') {
       if (matches().length && !registry()) {
-        setFormError('请选择共享仓库。');
+        setFormError(() => t('inventory.requireRegistry'));
         return;
       }
       command = { action: 'image.pull', image: image().trim(), ...(registry() ? { registry_id: registry() } : {}) };
     }
     if (!command || !enabled(command.action)) return;
     const confirmed = command;
-    dialog?.close();
+    close();
     void job.execute(confirmed, result => changed(confirmed, result),
       confirmed.action === 'image.pull' ? 21600000 : 240000);
   };
@@ -285,64 +291,64 @@ export function ResourceWorkspace(props: {
     const item = selectedNetwork();
     const container = networkPeers().find(entry => entry.full_id === peer());
     if (!item?.id || !networkMutable() || !container || peerAttached() === connect) return;
-    open({ title: connect ? '接入容器' : '断开容器', note: container.name + ' · ' + item.name,
+    open({ title: connect ? t('inventory.attach') : t('inventory.detach'), note: container.name + ' · ' + item.name,
       command: { action: connect ? 'network.connect' : 'network.disconnect', target: item.id, container: container.full_id },
     });
   };
   const effectiveBlock = (row: Row) => {
-    if (props.resource === row.key && (inspection()?.network?.ref_count || inspection()?.volume?.ref_count)) return '仍有容器引用此资源。';
+    if (props.resource === row.key && (inspection()?.network?.ref_count || inspection()?.volume?.ref_count)) return t('inventory.resourceInUse');
     return row.blocked;
   };
 
   const removeControl = (row: Row) => <Show when={row.removal}>
     <button class={styles.danger} type="button" disabled={!!effectiveBlock(row) || !enabled(row.removal!.action) || job.blocked()}
-      aria-label={'删除 ' + row.name} title={effectiveBlock(row) || undefined} onClick={() => openRemove(row)}>删除</button>
+      aria-label={t('inventory.delete') + " " + row.name} title={effectiveBlock(row) || undefined} onClick={() => openRemove(row)}>{t('inventory.delete')}</button>
   </Show>;
 
-  return <section class="panel" aria-label={labels[props.section]}>
+  return <section class="panel" aria-label={t(labels[props.section])}>
     <Show when={!props.resource} fallback={<>
-      <a href={path()} onClick={event => props.navigate(event, path())}>返回{labels[props.section]}列表</a>
-      <Show when={selected()} fallback={<p role="status">当前快照中没有此资源。</p>}>
+      <a href={path()} onClick={event => props.navigate(event, path())}>{formatMessage('inventory.backList', { resource: t(labels[props.section]) })}</a>
+      <Show when={selected()} fallback={<p role="status">{t('inventory.noResource')}</p>}>
         {row => <>
           <div class={styles.heading}><h2>{row().name}</h2>{removeControl(row())}</div>
           <Show when={effectiveBlock(row())}><p class="muted">{effectiveBlock(row())}</p></Show>
           <dl class={styles.facts}>
             <For each={columns()}>{(label, index) => <div><dt>{label}</dt><dd>{row().cells[index()]}</dd></div>}</For>
-            <div><dt>标识</dt><dd><code>{row().key}</code></dd></div>
+            <div><dt>{t('inventory.identifier')}</dt><dd><code>{row().key}</code></dd></div>
           </dl>
           <Switch>
             <Match when={props.section === 'images'}>
               <ImageTools image={selectedImage()} node={props.node} root={props.root} supports={enabled}
                 changed={changed} navigate={props.navigate} confirmSession={props.confirmSession} />
-              <Show when={selectedImage()?.digests?.length}><h3>镜像摘要</h3>
+              <Show when={selectedImage()?.digests?.length}><h3>{t('compose.imageDigest')}</h3>
                 <ul><For each={selectedImage()?.digests}>{digest => <li><code>{digest}</code></li>}</For></ul>
               </Show>
             </Match>
             <Match when={props.section === 'compose'}>
-              <h3>项目容器</h3>
-              <ul class={styles.services}><For each={services()} fallback={<li>当前快照没有项目容器。</li>}>{item => <li>
+              <h3>{t('inventory.projectContainers')}</h3>
+              <ul class={styles.services}><For each={services()} fallback={<li>{t('inventory.noProjectContainers')}</li>}>{item => <li>
                 <span>{item.compose_service || item.name} · {containerState(item)}</span>
                 <Show when={item.full_id && fullID.test(item.full_id)}>
                   <a href={props.root + '/containers/' + item.full_id + '/logs'}
-                    onClick={event => props.navigate(event, props.root + '/containers/' + item.full_id + '/logs')}>查看日志</a>
+                    onClick={event => props.navigate(event, props.root + '/containers/' + item.full_id + '/logs')}>{t('deploy.viewLogs')}</a>
                 </Show>
               </li>}</For></ul>
               <Show when={managedCompose.test(row().key)}>
-                <button type="button" onClick={() => void readManaged(row().key)}>查找受管部署</button>
+                <button type="button" onClick={() => void readManaged(row().key)}>{t('inventory.findDeployment')}</button>
                 <a href={path() + '/' + encodeURIComponent(row().key) + '/deployments'}
-                  onClick={event => props.navigate(event, path() + '/' + encodeURIComponent(row().key) + '/deployments')}>部署记录</a>
-                <Show when={managedIssue()}><p role="alert" class="error">{managedIssue()}</p></Show>
-                <Show when={managedLink()}>{path => <a href={path()} onClick={event => props.navigate(event, path())}>查看受管部署</a>}</Show>
+                  onClick={event => props.navigate(event, path() + '/' + encodeURIComponent(row().key) + '/deployments')}>{t('deploy.history')}</a>
+                <Show when={managedIssue()}><Notice>{managedIssue()}</Notice></Show>
+                <Show when={managedLink()}>{path => <a href={path()} onClick={event => props.navigate(event, path())}>{t('inventory.openDeployment')}</a>}</Show>
               </Show>
               <Show when={!managedCompose.test(row().key)}>
-                <a href={resourceLink(row().key) + '/edit'} onClick={event => props.navigate(event, resourceLink(row().key) + '/edit')}>维护 Compose 项目</a>
+                <a href={resourceLink(row().key) + '/edit'} onClick={event => props.navigate(event, resourceLink(row().key) + '/edit')}>{t('inventory.manageCompose')}</a>
               </Show>
             </Match>
             <Match when={props.section === 'networks' || props.section === 'volumes'}>
-              <div class={styles.heading}><h3>关联容器</h3><button type="button" disabled={inspecting() || !enabled(props.section === 'networks' ? 'network.inspect' : 'volume.inspect')} onClick={() => void inspect()}>重新检查</button></div>
-              <Show when={inspectionError()}><p class="error" role="alert">{inspectionError()}</p></Show>
-              <Show when={inspection()} fallback={<p class="muted">{inspecting() ? '正在检查资源…' : '等待节点返回关联信息。'}</p>}>
-                <ul><For each={inspection()?.network?.references || inspection()?.volume?.references} fallback={<li>没有容器引用。</li>}>{item => <li>
+              <div class={styles.heading}><h3>{t('inventory.linkedContainers')}</h3><button type="button" disabled={inspecting() || !enabled(props.section === 'networks' ? 'network.inspect' : 'volume.inspect')} onClick={() => void inspect()}>{t('inventory.recheck')}</button></div>
+              <Show when={inspectionError()}><Notice>{inspectionError()}</Notice></Show>
+              <Show when={inspection()} fallback={<p class="muted">{inspecting() ? t('inventory.inspecting') : t('inventory.waitingReferences')}</p>}>
+                <ul><For each={inspection()?.network?.references || inspection()?.volume?.references} fallback={<li>{t('inventory.noReferences')}</li>}>{item => <li>
                   <Show when={fullID.test(item.id)} fallback={item.name || item.id}>
                     <a href={props.root + '/containers/' + item.id} onClick={event => props.navigate(event, props.root + '/containers/' + item.id)}>{item.name || item.id}</a>
                   </Show>
@@ -354,12 +360,12 @@ export function ResourceWorkspace(props: {
               }</Show>
               <Show when={networkMutable() && networkPeers().length}>
                 <div class={styles.toolbar}>
-                  <label>独立容器<select value={peer()} onChange={event => setPeer(event.currentTarget.value)}>
-                    <option value="">请选择容器</option><For each={networkPeers()}>{item => <option value={item.full_id}>{item.name}</option>}</For>
+                  <label>{t('pipeline.standalone')}<select value={peer()} onChange={event => setPeer(event.currentTarget.value)}>
+                    <option value="">{t('inventory.chooseContainer')}</option><For each={networkPeers()}>{item => <option value={item.full_id}>{item.name}</option>}</For>
                   </select></label>
                   <Show when={peer()}><Show when={peerAttached()}
-                    fallback={<button type="button" disabled={!enabled('network.connect') || job.blocked()} onClick={() => launchPeer(true)}>接入</button>}>
-                    <button type="button" disabled={!enabled('network.disconnect') || job.blocked()} onClick={() => launchPeer(false)}>断开</button>
+                    fallback={<button type="button" disabled={!enabled('network.connect') || job.blocked()} onClick={() => launchPeer(true)}>{t('inventory.connect')}</button>}>
+                    <button type="button" disabled={!enabled('network.disconnect') || job.blocked()} onClick={() => launchPeer(false)}>{t('inventory.disconnect')}</button>
                   </Show></Show>
                 </div>
               </Show>
@@ -369,72 +375,68 @@ export function ResourceWorkspace(props: {
       </Show>
     </>}>
       <div class={styles.toolbar}>
-        <label>搜索{labels[props.section]}<input type="search" value={query()} onInput={event => setQuery(event.currentTarget.value)} /></label>
+        <label>{formatMessage('inventory.searchResource', { resource: t(labels[props.section]) })}<input type="search" value={query()} onInput={event => setQuery(event.currentTarget.value)} /></label>
         <Switch>
           <Match when={props.section === 'images'}>
-            <button class="primary" disabled={!enabled('image.pull') || job.blocked()} onClick={openPull}>拉取镜像</button>
+            <button class="primary" disabled={!enabled('image.pull') || job.blocked()} onClick={openPull}>{t('inventory.pullImage')}</button>
             <ImageTools node={props.node} root={props.root} supports={enabled}
               changed={changed} navigate={props.navigate} confirmSession={props.confirmSession} />
           </Match>
-          <Match when={props.section === 'volumes'}><button class="primary" disabled={!enabled('volume.create') || job.blocked()} onClick={() => open({ title: '创建卷', create: 'volume' })}>创建卷</button></Match>
-          <Match when={props.section === 'networks'}><button class="primary" disabled={!enabled('network.create') || job.blocked()} onClick={() => open({ title: '创建 Bridge 网络', create: 'network' })}>创建网络</button></Match>
-          <Match when={props.section === 'compose'}><a href={path() + '/new/create'} onClick={event => props.navigate(event, path() + '/new/create')}>创建 Compose 项目</a></Match>
+          <Match when={props.section === 'volumes'}><button class="primary" disabled={!enabled('volume.create') || job.blocked()} onClick={() => open({ title: t('inventory.createVolume'), create: 'volume' })}>{t('inventory.createVolume')}</button></Match>
+          <Match when={props.section === 'networks'}><button class="primary" disabled={!enabled('network.create') || job.blocked()} onClick={() => open({ title: t('inventory.createBridge'), create: 'network' })}>{t('inventory.createNetwork')}</button></Match>
+          <Match when={props.section === 'compose'}><a href={path() + '/new/create'} onClick={event => props.navigate(event, path() + '/new/create')}>{t('compose.newProject')}</a></Match>
         </Switch>
       </div>
-      <div class={styles.table} tabindex="0" role="region" aria-label={labels[props.section] + '列表'}>
-        <table><thead><tr><th>{labels[props.section]}</th><For each={columns()}>{heading => <th>{heading}</th>}</For><th>操作</th></tr></thead>
-          <tbody><For each={filters()} fallback={<tr><td colspan={columns().length + 2}>没有匹配的资源。</td></tr>}>
+      <TableRegion class={styles.table} label={formatMessage('inventory.resourceList', { resource: t(labels[props.section]) })}>
+        <table><thead><tr><th>{t(labels[props.section])}</th><For each={columns()}>{heading => <th>{heading}</th>}</For><th>{t('pipeline.actions')}</th></tr></thead>
+          <tbody><For each={filters()} fallback={<tr><td colspan={columns().length + 2}>{t('inventory.noResources')}</td></tr>}>
             {row => <tr>
               <td><a href={resourceLink(row.key)} onClick={event => props.navigate(event, resourceLink(row.key))}>{row.name}</a></td>
               <For each={row.cells}>{cell => <td>{cell}</td>}</For><td>{removeControl(row)}</td>
             </tr>}
           </For></tbody>
         </table>
-      </div>
+      </TableRegion>
     </Show>
     <Show when={job.operation()}>{op => <div class={styles.job} role="status">
-      <span>{operationStates[op().state]} {op().waiting_reason}</span>
-      <a href={props.root + '/operations/' + op().id} onClick={event => props.navigate(event, props.root + '/operations/' + op().id)}>查看任务 <code>{op().id}</code></a>
-      <Show when={pending(op()) && !job.busy()}><button type="button" onClick={job.resume}>继续查询</button></Show>
+      <span>{operationLabel(op().state)} {op().waiting_reason}</span>
+      <a href={props.root + '/operations/' + op().id} onClick={event => props.navigate(event, props.root + '/operations/' + op().id)}>{t('inventory.viewOperation')} <code>{op().id}</code></a>
+      <Show when={pending(op()) && !job.busy()}><button type="button" onClick={job.resume}>{t('compose.resume')}</button></Show>
     </div>}</Show>
-    <Show when={job.error()}><p class="error" role="alert">{job.error()}</p></Show>
-    <dialog ref={dialog} class={styles.dialog} aria-labelledby="resource-operation-heading" onClose={() => {
-      registryRead?.abort();
-      setDraft(undefined);
-      opener?.focus();
-    }}>
+    <Show when={job.error()}><Notice>{job.error()}</Notice></Show>
+    <Modal open={!!draft()} heading="resource-operation-heading" class={styles.dialog} dismiss={close}>
       <form onSubmit={send}>
         <h2 id="resource-operation-heading">{draft()?.title}</h2>
         <Show when={draft()?.note}><p>{draft()?.note}</p></Show>
-        <Show when={draft()?.mounts?.length}><ul><For each={draft()?.mounts}>{mount => <li><code>{mount}</code> · 保留</li>}</For></ul></Show>
+        <Show when={draft()?.mounts?.length}><ul><For each={draft()?.mounts}>{mount => <li><code>{mount}</code> {t('inventory.keepSuffix')}</li>}</For></ul></Show>
         <Show when={draft()?.create === 'image'}>
-          <label>镜像名称、标签或摘要<input required maxlength="512" placeholder="docker.io/library/nginx:stable" value={image()}
+          <label>{t('inventory.imageReference')}<input required maxlength="512" placeholder="docker.io/library/nginx:stable" value={image()}
             onInput={event => { setImage(event.currentTarget.value); setChoice(''); }} /></label>
           <Show when={registryMessage()}><p role="status" class="muted">{registryMessage()}</p></Show>
           <Show when={matches().length}>
-            <label>镜像仓库<select value={registry()} required onChange={event => setChoice(event.currentTarget.value)}>
-              <option value="">请选择共享仓库</option>
+            <label>{t('nav.registries')}<select value={registry()} required onChange={event => setChoice(event.currentTarget.value)}>
+              <option value="">{t('inventory.sharedRegistry')}</option>
               <For each={matches()}>{item => <option value={item.id}>{item.name} · {item.host}{item.repository_prefix ? '/' + item.repository_prefix : ''} · {item.id}</option>}</For>
             </select></label>
           </Show>
         </Show>
         <Show when={draft()?.create === 'network' || draft()?.create === 'volume'}>
-          <label>名称<input name="name" required maxlength="128" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" /></label>
+          <label>{t('inventory.name')}<input name="name" required maxlength="128" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" /></label>
         </Show>
         <Show when={draft()?.create === 'volume'}>
-          <label>类型<select value={tmpfs() ? 'tmpfs' : 'local'} onChange={event => setTmpfs(event.currentTarget.value === 'tmpfs')}>
-            <option value="local">本地持久卷</option><option value="tmpfs">tmpfs 临时内存卷</option>
+          <label>{t('pipeline.type')}<select value={tmpfs() ? 'tmpfs' : 'local'} onChange={event => setTmpfs(event.currentTarget.value === 'tmpfs')}>
+            <option value="local">{t('inventory.localVolume')}</option><option value="tmpfs">{t('inventory.memoryVolume')}</option>
           </select></label>
-          <Show when={tmpfs()}><label>容量上限（MiB）<input name="size" type="number" min="1" max="1048576" step="1" required /></label></Show>
+          <Show when={tmpfs()}><label>{t('inventory.sizeMiB')}<input name="size" type="number" min="1" max="1048576" step="1" required /></label></Show>
         </Show>
-        <Show when={formError()}><p class="error" role="alert">{formError()}</p></Show>
+        <Show when={formError()}><Notice>{formError()}</Notice></Show>
         <div class={styles.toolbar}>
-          <button type="button" autofocus onClick={() => dialog?.close()}>取消</button>
+          <button type="button" autofocus onClick={close}>{t('common.cancel')}</button>
           <button type="submit" class={draft()?.command?.action.endsWith('delete') || draft()?.command?.action === 'compose.remove' ? styles.danger : 'primary'}
-            disabled={registryLoading() && draft()?.create === 'image'}>{draft()?.create === 'image' ? '确认拉取' : draft()?.create ? '确认创建' :
-              draft()?.command?.action.startsWith('network.') && !draft()?.command?.action.endsWith('delete') ? '确认操作' : '确认删除'}</button>
+            disabled={registryLoading() && draft()?.create === 'image'}>{draft()?.create === 'image' ? t('inventory.confirmPull') : draft()?.create ? t('inventory.confirmCreate') :
+              draft()?.command?.action.startsWith('network.') && !draft()?.command?.action.endsWith('delete') ? t('inventory.confirmOperation') : t('pipeline.confirmDelete')}</button>
         </div>
       </form>
-    </dialog>
+    </Modal>
   </section>;
 }

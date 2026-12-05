@@ -11,7 +11,7 @@ const sessionTest = mode === 'direct-http' || mode === 'proxy-https';
 const hostArgs = sessionTest ?
   ['--no-proxy-server', '--host-resolver-rules=MAP moori-direct.test ' + pageURL.hostname] : [];
 if (hostArgs.length) pageURL.hostname = 'moori-direct.test';
-const child = spawn(binary, ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+const child = spawn(binary, ['--headless', '--accept-lang=zh-CN', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
   '--disable-background-networking', '--disable-features=OptimizationGuideModelDownloading,OptimizationHints,OptimizationGuideOnDeviceModel',
   '--ignore-certificate-errors', '--remote-debugging-port=0', '--user-data-dir=' + profile, ...hostArgs, 'about:blank'],
   {windowsHide: true, stdio: ['ignore', 'ignore', 'pipe']});
@@ -22,7 +22,10 @@ const pending = new Map();
 function send(method, params = {}, sessionId) {
   const id = ++serial;
   return new Promise((resolve, reject) => {
-    pending.set(id, {resolve, reject});
+    const deadline = new Error('Chromium did not answer ' + method);
+    const timer = setTimeout(() => { pending.delete(id); reject(deadline); }, 15000);
+    pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); },
+      reject: error => { clearTimeout(timer); reject(error); } });
     socket.send(JSON.stringify({id, method, params, sessionId}));
   });
 }
@@ -49,8 +52,9 @@ try {
     else call.resolve(message.result);
   });
   await once(socket, 'open');
-  const {targetId} = await send('Target.createTarget', {url:pageURL.href});
+  const {targetId} = await send('Target.createTarget', {url:'about:blank'});
   const {sessionId} = await send('Target.attachToTarget', {targetId, flatten: true});
+  await send('Page.navigate', {url:pageURL.href}, sessionId);
   const evaluate = async expression => {
     const response = await send('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true}, sessionId);
     if (response.exceptionDetails) throw new Error(JSON.stringify(response.exceptionDetails));
@@ -66,7 +70,12 @@ try {
   };
   const until = async (expression, attempts = 100) => {
     for (let i = 0; i < attempts; i++) {
-      if (await evaluate(expression)) return;
+      try {
+        if (await evaluate(expression)) return;
+      } catch (error) {
+        // A read polling for the next document can overlap a committed navigation.
+        if (!/Inspected target navigated or closed|Execution context was destroyed|Cannot find context with specified id/.test(error.message)) throw error;
+      }
       await delay(50);
     }
     throw new Error('timed out: ' + expression);
@@ -363,10 +372,10 @@ try {
     await until("document.getElementById('webhook-credential')");
     await evaluate("[...document.querySelectorAll('#settings-list button')].find(b=>b.textContent==='返回 Webhook 列表').click()");
     await until("document.getElementById('settings-list').textContent.includes('app / prod')");
-    const solidAvailable = await evaluate("fetch('/ui/pipelines/tokens').then(r => !r.redirected && r.ok)");
+    const solidAvailable = await evaluate("fetch('/pipelines/tokens').then(r => !r.redirected && r.ok)");
     if (solidAvailable) {
       const before = await evaluate("location.origin");
-      await send('Page.navigate', {url: before + '/ui/pipelines/tokens'}, sessionId);
+      await send('Page.navigate', {url: before + '/pipelines/tokens'}, sessionId);
       await until("document.querySelector('main h1')?.textContent === '流水线令牌' && document.querySelector('tbody tr')");
       await evaluate(`document.querySelector('details').open=true;
         const sign=document.querySelector('input[name=id]').form;
@@ -393,7 +402,7 @@ try {
           body:JSON.stringify({project:'app',target:'prod',image:'docker.io/library/nginx@sha256:'+'b'.repeat(64)})});
         return submit.status;
       })()`),202);
-      await evaluate("document.querySelector('nav a[href=\"/ui/pipelines\"]').click()");
+      await evaluate("document.querySelector('nav a[href=\"/pipelines\"]').click()");
       await until("[...document.querySelectorAll('tbody tr')].some(row=>row.textContent.includes('app / prod') && row.lastElementChild.textContent==='1')");
       await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true},sessionId);
       assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"),true);
@@ -403,11 +412,20 @@ try {
       await evaluate(`[...document.querySelectorAll('tbody tr')].find(row=>row.textContent.includes('solid-deploy'))
         .querySelector('button:last-child').click()`);
       await until("[...document.querySelectorAll('main button')].some(button=>button.textContent==='确认撤销')");
+      const chooseLanguage = async language => {
+        await evaluate("(() => { const select = document.querySelector('header select'); select.value=" + JSON.stringify(language) +
+          "; select.dispatchEvent(new Event('change',{bubbles:true})); })()");
+        await until('document.documentElement.lang === ' + JSON.stringify(language));
+      };
+      await chooseLanguage('en');
+      await until("document.querySelector('main h1')?.textContent === 'Pipeline tokens' && [...document.querySelectorAll('dialog[open] button')].some(b=>b.textContent==='Confirm revocation')");
+      assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"),true);
+      await chooseLanguage('zh-CN');
       await evaluate("[...document.querySelectorAll('main button')].find(button=>button.textContent==='确认撤销').click()");
       await until("[...document.querySelectorAll('tbody tr')].some(row=>row.textContent.includes('solid-deploy') && row.textContent.includes('已撤销'))");
-      await evaluate(`document.querySelector('nav a[href="/ui/pipelines"]').click()`);
-      await until(`document.querySelector('main a[href="/ui/pipelines/new"]')`);
-      await evaluate(`document.querySelector('main a[href="/ui/pipelines/new"]').click()`);
+      await evaluate(`document.querySelector('nav a[href="/pipelines"]').click()`);
+      await until(`document.querySelector('main a[href="/pipelines/new"]')`);
+      await evaluate(`document.querySelector('main a[href="/pipelines/new"]').click()`);
       await until("document.querySelector('main h1')?.textContent==='接入部署环境'");
       await evaluate(`const createEnv=document.querySelector('main form');
         createEnv.elements.project.value='pipeline-fixture';
@@ -444,14 +462,14 @@ try {
       await evaluate("[...document.querySelectorAll('main button')].find(b=>b.textContent==='删除接入').click()");
       await until("document.querySelector('dialog[open] h2')?.textContent.includes('ui-preview')");
       await evaluate("[...document.querySelectorAll('dialog[open] button')].find(b=>b.textContent==='确认删除接入').click()");
-      await until(`location.pathname==='/ui/pipelines' && !document.querySelector('main a[href$="/ui-preview"]')`);
+      await until(`location.pathname==='/pipelines' && !document.querySelector('main a[href$="/ui-preview"]')`);
       assert.equal(await evaluate("fetch('/api/v1/auth/me').then(r=>r.status)"),200);
-      await evaluate("document.querySelector('nav a[href=\"/ui/nodes\"]').click()");
+      await evaluate("document.querySelector('nav a[href=\"/nodes\"]').click()");
       await until("document.querySelector('main h1')?.textContent === 'Docker 节点' && document.querySelector('main li a')?.textContent === '本机 Docker'");
       assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"),true);
       const directoryTime = await evaluate('performance.timeOrigin');
       await send('Page.reload',{},sessionId);
-      await until(`performance.timeOrigin !== ${directoryTime} && location.pathname === '/ui/nodes' && document.querySelector('main li a')?.textContent === '本机 Docker'`);
+      await until(`performance.timeOrigin !== ${directoryTime} && location.pathname === '/nodes' && document.querySelector('main li a')?.textContent === '本机 Docker'`);
       await evaluate("document.querySelector('main li a').click()");
       await until("document.querySelector('nav[aria-label=节点资源]')");
       await evaluate("document.querySelector('nav[aria-label=节点资源] a[href$=\"/containers\"]').click()");
@@ -521,11 +539,15 @@ try {
         standalone.elements.name.value='solid-container';
         standalone.elements.image.value='sha256:'+'a'.repeat(64);
         standalone.elements.image.dispatchEvent(new Event('input',{bubbles:true}));
-        [...standalone.querySelectorAll('button')].find(b=>b.textContent==='添加变量').click();
-        standalone.querySelector('[name="environment.name"]').value='APP_MODE';
+        [...standalone.querySelectorAll('button')].find(b=>b.textContent==='添加变量').click();`);
+      await until("standalone.querySelector('[name=\"environment.name\"]')");
+      await evaluate(`standalone.querySelector('[name="environment.name"]').value='APP_MODE';
         standalone.querySelector('[name="environment.value"]').value='test';
         standalone.requestSubmit();`);
-      await until("document.querySelector('main').textContent.includes('环境变量 APP_MODE')");
+      await until("document.querySelector('main').textContent.includes('环境变量 APP_MODE')").catch(async error => {
+        const info = await evaluate(`({attached:standalone.isConnected, invalid:[...standalone.querySelectorAll(':invalid')].map(e=>e.name), required:[...standalone.querySelectorAll('[required]')].map(e=>[e.name,!!e.value]), alerts:[...document.querySelectorAll('main [role=alert]')].map(e=>e.textContent)})`);
+        throw new Error(error.message+' '+JSON.stringify(info));
+      });
       await evaluate("[...document.querySelectorAll('main button')].find(b=>b.textContent==='确认执行').click()");
       await until("document.querySelector('main').textContent.includes('节点已完成操作。')");
       await evaluate("document.querySelector('nav[aria-label=节点资源] a[href$=containers]').click()");
@@ -597,10 +619,11 @@ try {
         editor.dispatchEvent(new Event('input',{bubbles:true}));
         editor.form.requestSubmit();`);
       await until("document.querySelector('main h3')?.textContent==='配置预览'");
-      await evaluate("document.querySelector('main input[type=checkbox]').click(); [...document.querySelectorAll('main button')].find(b=>b.textContent==='保存并部署').click()");
+      await evaluate("document.querySelector('main input[type=checkbox]').click()");
+      await evaluate("[...document.querySelectorAll('main button')].find(b=>b.textContent==='保存并部署').click()");
       await until("[...document.querySelectorAll('main [role=status]')].some(p=>p.textContent.includes('源文件已保存，部署完成。'))");
       assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"),true);
-      await evaluate(`document.querySelector('nav a[href="/ui/registries"]').click()`);
+      await evaluate(`document.querySelector('nav a[href="/registries"]').click()`);
       await until(`document.querySelector('section[aria-label="发现的镜像仓库"] li code')?.textContent==='registry.fixture.test'`);
       await evaluate(`document.querySelector('section[aria-label="发现的镜像仓库"] li button').click()`);
       await evaluate(`const registry=document.querySelector('dialog[open] form');
@@ -621,13 +644,13 @@ try {
       await until(`document.querySelector('section[aria-label="镜像仓库列表"] li')?.textContent.includes('已停用')`);
       assert.equal(await evaluate("fetch('/api/v1/auth/me').then(r=>r.status)"),200);
       assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"),true);
-      await evaluate(`document.querySelector('nav a[href="/ui/nodes"]').click()`);
+      await evaluate(`document.querySelector('nav a[href="/nodes"]').click()`);
       await until("[...document.querySelectorAll('main button')].some(b=>b.textContent==='接入 Agent')");
       await evaluate("[...document.querySelectorAll('main button')].find(b=>b.textContent==='接入 Agent').click()");
       await evaluate("const enroll=document.querySelector('dialog[open] form'); enroll.elements.id.value='solid-agent'; enroll.requestSubmit()");
       await until("document.querySelector('dialog[open] input[autocomplete=off][readonly]')?.value.length > 32");
       assert.equal(await evaluate("document.querySelector('dialog[open] input[readonly]').value"),
-        (mode === 'proxy-https' ? 'wss://' : 'ws://') + pageURL.host + '/agent/v1/tunnel');
+        (mode === 'proxy-https' ? 'wss://' : 'ws://') + pageURL.host + '/api/agent/v1/tunnel');
       await evaluate("[...document.querySelectorAll('dialog[open] button')].find(b=>b.textContent==='已保存').click()");
       await until(`document.querySelector('main li a[href*="/solid-agent/"]') && !document.querySelector('dialog input[readonly]')`);
       assert.equal(await evaluate("fetch('/_test/solid-agent-version',{method:'POST'}).then(r=>r.status)"),204);
@@ -655,13 +678,13 @@ try {
         [...document.querySelectorAll('main button')].find(b=>b.textContent==='取消升级').click();
         window.confirm=confirmCancel;`);
       await until(`document.querySelector('section[aria-label="Agent 升级"] h3')?.textContent==='已取消'`);
-      await evaluate(`document.querySelector('nav a[href="/ui/nodes"]').click()`);
+      await evaluate(`document.querySelector('nav a[href="/nodes"]').click()`);
       await until(`document.querySelector('main li a[href*="/solid-agent/"]')`);
       await evaluate(`document.querySelector('main li a[href*="/solid-agent/"]').closest('li').querySelector('button:last-child').click()`);
       await until("document.querySelector('dialog[open] h2')?.textContent.includes('移除 Agent')");
       await evaluate("document.querySelector('dialog[open] form').requestSubmit()");
       await until(`!document.querySelector('main li a[href*="/solid-agent/"]') && document.querySelector('main').textContent.includes('Agent 已移除。')`);
-      await evaluate(`document.querySelector('nav a[href="/ui/projects"]').click()`);
+      await evaluate(`document.querySelector('nav a[href="/projects"]').click()`);
       await until("document.querySelector('main h1')?.textContent==='项目部署'");
       await evaluate("[...document.querySelectorAll('main button')].find(b=>b.textContent==='创建部署目标').click()");
       await until("document.querySelector('select[name=node] option[value=local]')");
@@ -670,9 +693,9 @@ try {
         target.elements.target.value='fixture-app';
         target.elements.node.value='local';
         target.requestSubmit();`);
-      await until("location.pathname==='/ui/projects/solid-project' && document.querySelector('select[name=target] option[value=fixture-app]')");
+      await until("location.pathname==='/projects/solid-project' && document.querySelector('select[name=target] option[value=fixture-app]')");
       assert.equal(await evaluate("fetch('/_test/solid-project-release',{method:'POST'}).then(r=>r.status)"),204);
-      await send('Page.navigate',{url: new URL('/ui/projects/solid-project',pageURL).href},sessionId);
+      await send('Page.navigate',{url: new URL('/projects/solid-project',pageURL).href},sessionId);
       await until("document.querySelector('select[name=release] option[value=v1]')");
       await evaluate("document.querySelector('select[name=release]').form.requestSubmit()");
       await until("location.pathname.includes('/deployments/') && [...document.querySelectorAll('main h2')].some(h=>h.textContent==='等待执行')");
@@ -680,9 +703,9 @@ try {
       await until("document.querySelector('dialog[open] h2')?.textContent==='取消部署'");
       await evaluate("const cancel=document.querySelector('dialog[open] form'); cancel.elements.note.value='Fixture cancellation'; cancel.requestSubmit()");
       await until("[...document.querySelectorAll('main h2')].some(h=>h.textContent==='已取消')");
-      await evaluate(`document.querySelector('nav a[href="/ui/templates"]').click()`);
-      await until(`document.querySelector('main a[href="/ui/templates/new"]')`);
-      await evaluate(`document.querySelector('main a[href="/ui/templates/new"]').click()`);
+      await evaluate(`document.querySelector('nav a[href="/templates"]').click()`);
+      await until(`document.querySelector('main a[href="/templates/new"]')`);
+      await evaluate(`document.querySelector('main a[href="/templates/new"]').click()`);
       await until("document.querySelector('main form [name=name]')");
       await evaluate(`const template=document.querySelector('main form');
         template.elements.name.value='Fixture template';
@@ -713,7 +736,7 @@ try {
       await until("document.querySelector('main pre')?.textContent.includes('APP_MODE')");
       await evaluate("[...document.querySelectorAll('main button')].find(b=>b.textContent==='确认部署').click()");
       await until(`location.pathname.includes('/deployments/') && !location.pathname.includes('${templateDeploymentID}') && [...document.querySelectorAll('main h2')].some(h=>h.textContent==='等待执行')`);
-      await evaluate(`document.querySelector('nav a[href="/ui/users"]').click()`);
+      await evaluate(`document.querySelector('nav a[href="/users"]').click()`);
       await until("document.querySelector('main li strong')?.textContent==='admin' && [...document.querySelectorAll('main button')].some(b=>b.textContent==='新建用户' && !b.disabled)");
       await evaluate("[...document.querySelectorAll('main button')].find(b=>b.textContent==='新建用户').click()");
       await until("document.querySelector('dialog[open] form [name=username]')");
@@ -730,9 +753,9 @@ try {
         resetUser.elements.confirmation.value=resetUser.elements.password.value;
         resetUser.requestSubmit();`);
       await until("document.querySelector('main').textContent.includes('密码已重置。') && !document.querySelector('dialog[open]')");
-      await evaluate(`document.querySelector('nav a[href="/ui/audit"]').click()`);
+      await evaluate(`document.querySelector('nav a[href="/audit"]').click()`);
       await until("document.querySelector('main tbody')?.textContent.includes('重置密码')");
-      await evaluate(`document.querySelector('nav a[href="/ui/alerts"]').click()`);
+      await evaluate(`document.querySelector('nav a[href="/alerts"]').click()`);
       await until("document.querySelector('input[name=cpu_percent]')");
       await evaluate(`const threshold=document.querySelector('input[name=cpu_percent]');
         threshold.value='71';
@@ -748,13 +771,13 @@ try {
       await until("document.querySelector('dialog[open] h2')?.textContent==='删除通知目标'");
       await evaluate("document.querySelector('dialog[open] form').requestSubmit()");
       await until("document.querySelector('main').textContent.includes('通知目标已删除。') && !document.querySelector('main li code')");
-      await evaluate(`document.querySelector('nav a[href="/ui/webhooks"]').click()`);
-      await until(`document.querySelector('main a[href="/ui/webhooks/new"]')`);
+      await evaluate(`document.querySelector('nav a[href="/webhooks"]').click()`);
+      await until(`document.querySelector('main a[href="/webhooks/new"]')`);
       await until(`document.querySelector('button[aria-label="撤销 Webhook · frontend-next"]')`);
       await evaluate(`document.querySelector('button[aria-label="撤销 Webhook · frontend-next"]').click()`);
       await evaluate("[...document.querySelectorAll('dialog[open] button')].find(b=>b.textContent==='确认撤销').click()");
       await until(`!document.querySelector('button[aria-label="撤销 Webhook · frontend-next"]')`);
-      await evaluate(`document.querySelector('main a[href="/ui/webhooks/new"]').click()`);
+      await evaluate(`document.querySelector('main a[href="/webhooks/new"]').click()`);
       await until("document.querySelector('select[name=node] option[value=local]')");
       await evaluate(`const newHook=document.querySelector('main form');
         newHook.elements.node.value='local';
@@ -776,7 +799,7 @@ try {
       await evaluate("[...document.querySelectorAll('dialog[open] button')].find(b=>b.textContent==='确认撤销').click()");
       await until(`!document.querySelector('dialog[open]') && ![...document.querySelectorAll('main li')].some(row=>row.textContent.includes('${hookID}'))`);
       assert.equal(await evaluate("fetch('/api/v1/auth/me').then(r=>r.status)"),200);
-      await send('Page.navigate',{url: new URL('/ui/projects/solid-project',pageURL).href},sessionId);
+      await send('Page.navigate',{url: new URL('/projects/solid-project',pageURL).href},sessionId);
       await until("[...document.querySelectorAll('main summary')].some(el=>el.textContent==='项目成员')");
       await evaluate("[...document.querySelectorAll('main summary')].find(el=>el.textContent==='项目成员').parentElement.open=true");
       await until("document.querySelector('main details input[name=username]')");
@@ -800,6 +823,16 @@ try {
   } else if (mode === 'solid-account') {
     await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true},sessionId);
     await until("document.querySelector('main h1')?.textContent==='创建管理员'");
+    await evaluate(`const language = document.querySelector('header select');
+      document.querySelector('input[name=username]').value='draft-admin';
+      language.value='en'; language.dispatchEvent(new Event('change',{bubbles:true}));`);
+    await until("document.documentElement.lang==='en' && document.querySelector('main h1')?.textContent==='Create administrator'");
+    assert.equal(await evaluate("document.querySelector('input[name=username]').value"),'draft-admin');
+    await send('Page.reload',{},sessionId);
+    await until("document.documentElement.lang==='en' && document.querySelector('main h1')?.textContent==='Create administrator'");
+    await evaluate(`const restoredLanguage = document.querySelector('header select');
+      restoredLanguage.value='zh-CN'; restoredLanguage.dispatchEvent(new Event('change',{bubbles:true}));`);
+    await until("document.documentElement.lang==='zh-CN' && document.querySelector('main h1')?.textContent==='创建管理员'");
     await evaluate(`const setup=document.querySelector('main form');
       setup.elements.username.value='first-admin';
       setup.elements.password.value='fixture passphrase 1';
@@ -807,15 +840,15 @@ try {
       setup.requestSubmit();`);
     await until("document.querySelector('[role=alert]')?.textContent.includes('两次密码')");
     await evaluate("setup.elements.confirmation.value=setup.elements.password.value; setup.requestSubmit()");
-    await until("document.querySelector('#console-nav a[aria-current=page]')?.pathname==='/ui/nodes'");
+    await until("document.querySelector('#console-nav a[aria-current=page]')?.pathname==='/nodes'");
     assert.equal(await evaluate("getComputedStyle(document.querySelector('#console-nav')).display"),'none');
     assert.ok(await evaluate("document.querySelector('.menu-toggle').getBoundingClientRect().height >= 44"));
     await evaluate("document.querySelector('.menu-toggle').click()");
     assert.equal(await evaluate("document.querySelector('.menu-toggle').getAttribute('aria-expanded')"),'true');
     assert.ok(await evaluate("[...document.querySelectorAll('#console-nav a')].every(a=>a.getBoundingClientRect().height>=44)"));
     await screenshot('solid-navigation-mobile');
-    await evaluate("document.querySelector('#console-nav a[href=\\\"/ui/projects\\\"]').click()");
-    await until("location.pathname==='/ui/projects' && getComputedStyle(document.querySelector('#console-nav')).display==='none'");
+    await evaluate("document.querySelector('#console-nav a[href=\\\"/projects\\\"]').click()");
+    await until("location.pathname==='/projects' && getComputedStyle(document.querySelector('#console-nav')).display==='none'");
     assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth"));
     await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
     assert.ok(await evaluate("document.querySelector('#console-nav').getBoundingClientRect().width >= 216 && document.querySelector('main').getBoundingClientRect().left >= document.querySelector('#console-nav').getBoundingClientRect().right"));

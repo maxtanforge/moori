@@ -1,4 +1,8 @@
-import { For, Show, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
+import { createFeedback } from '../../i18n/feedback';
+import { t } from '../../i18n/locales';
+import { Notice } from '../../ui/components/Notice';
+import type { JSX } from '@solidjs/web';
+import { For, Show, createSignal, onCleanup, onSettled } from 'solid-js';
 import { APIError, describeError, request } from '../../api/client';
 import { projectAPI, projectLink, requestKey } from '../deployments/project';
 import type { DeploymentNode } from './template';
@@ -19,10 +23,10 @@ export function ManagedComposeEditor(props: {
   const [compose, setCompose] = createSignal('');
   const [mode, setMode] = createSignal<'service' | 'definition'>('service');
   const [service, setService] = createSignal('');
-  const [dirty, setDirty] = createSignal(false);
+  let dirty = false;
   const [loading, setLoading] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
-  const [issue, setIssue] = createSignal('');
+  const [issue, setIssue] = createFeedback();
   const [plan, setPlan] = createSignal<{ before: Input; preview: Plan; key: string }>();
   const lifetime = new AbortController();
   onCleanup(() => lifetime.abort());
@@ -32,13 +36,13 @@ export function ManagedComposeEditor(props: {
 
   async function report(cause: unknown) {
     if (lifetime.signal.aborted) return;
-    setIssue(describeError(cause));
+    setIssue(() => describeError(cause));
     if (cause instanceof APIError && cause.status === 401) await props.confirmSession();
   }
 
   async function read() {
     if (loading() || busy()) return;
-    if (dirty() && !window.confirm('丢弃草稿并重新读取部署快照？')) return;
+    if (dirty && !window.confirm(t('compose.reloadSnapshot'))) return;
     setLoading(true);
     setIssue('');
     setPlan(undefined);
@@ -46,12 +50,12 @@ export function ManagedComposeEditor(props: {
       const response = await request<Source>(endpoint, { signal: lifetime.signal });
       if (lifetime.signal.aborted) return;
       const definition = response.snapshot?.compose;
-      if (response.state !== 'succeeded' || !definition?.services) throw new Error('没有可用的成功部署快照。');
+      if (response.state !== 'succeeded' || !definition?.services) throw new Error(t('compose.missingSnapshot'));
       setSource(response);
       setDraft(structuredClone(definition));
       setCompose(JSON.stringify(definition, null, 2));
       setService(Object.keys(definition.services)[0] || '');
-      setDirty(false);
+      dirty = false;
     } catch (cause) {
       await report(cause);
     } finally {
@@ -59,18 +63,18 @@ export function ManagedComposeEditor(props: {
     }
   }
 
-  onMount(() => {
+  onSettled(() => {
     void read();
     window.addEventListener('beforeunload', event => {
-      if (dirty()) { event.preventDefault(); event.returnValue = ''; }
+      if (dirty) { event.preventDefault(); event.returnValue = ''; }
     }, { signal: lifetime.signal });
     window.addEventListener('moori:leave-view', event => {
-      if (dirty() && !window.confirm('离开页面会丢弃尚未提交的 Compose 修改。继续离开？')) event.preventDefault();
+      if (dirty && !window.confirm(t('compose.leaveUnsubmitted'))) event.preventDefault();
     }, { signal: lifetime.signal });
   });
 
   function change() {
-    setDirty(true);
+    dirty = true;
     setPlan(undefined);
     setIssue('');
   }
@@ -80,14 +84,14 @@ export function ManagedComposeEditor(props: {
     if (mode() === 'definition') return compose();
     const previous = draft();
     const current = selected();
-    if (!previous || !current) throw new Error('请选择要编辑的 Compose 服务。');
+    if (!previous || !current) throw new Error(t('compose.chooseService'));
     const text = (name: string) => String(form.get(name) || '');
     const mapping = (name: string) => {
       try {
         const value: unknown = JSON.parse(text(name) || '{}');
         if (!value || Array.isArray(value) || typeof value !== 'object') throw new Error();
         return value;
-      } catch { throw new Error(name + ' 请填写 JSON 对象。'); }
+      } catch { throw new Error(name + " " + t('compose.jsonRequired')); }
     };
     const values = (name: string) => text(name).split(/\r?\n/).map(value => value.trim()).filter(Boolean);
     const next = {
@@ -117,7 +121,7 @@ export function ManagedComposeEditor(props: {
     try {
       const content = collect(data);
       if (!props.recreate && (!content.trim() || new TextEncoder().encode(content).length > yamlLimit)) {
-        throw new Error('请输入 Compose 定义，内容上限为 256 KiB。');
+        throw new Error(t('compose.definitionLimit'));
       }
       const before: Input = { compose: content, force_recreate: props.recreate };
       const preview = await request<Plan>(endpoint + '/compose-preview', { method: 'POST', body: before, signal: lifetime.signal });
@@ -140,12 +144,12 @@ export function ManagedComposeEditor(props: {
         body: { ...value.before, node: value.preview.node, snapshot_digest: value.preview.snapshot_digest },
       });
       if (lifetime.signal.aborted) return;
-      setDirty(false);
+      dirty = false;
       props.go(projectLink(props.project, result.id));
     } catch (cause) {
       if (cause instanceof APIError && cause.status === 409) {
         setPlan(undefined);
-        setIssue('部署基线或目标节点已经变化。请返回部署记录核对最新成功版本。');
+        setIssue(() => t('compose.baselineChanged'));
       } else await report(cause);
     } finally {
       if (!lifetime.signal.aborted) setBusy(false);
@@ -156,22 +160,22 @@ export function ManagedComposeEditor(props: {
     return Array.isArray(value) ? value.join('\n') : value && typeof value === 'object' ? Object.keys(value).join('\n') : '';
   }
 
-  return <section class="panel" aria-label="受管 Compose 维护">
+  return <section class="panel" aria-label={t('compose.managedMaintenance')}>
     <header class={styles.heading}>
-      <h2>{props.recreate ? '重新部署 Compose' : '编辑受管 Compose'}</h2>
-      <a href={back} onClick={event => props.navigate(event, back)}>返回部署详情</a>
+      <h2>{props.recreate ? t('compose.redeploy') : t('compose.editManaged')}</h2>
+      <a href={back} onClick={event => props.navigate(event, back)}>{t('compose.backDeployment')}</a>
     </header>
-    <Show when={source()}>{current => <p>部署目标 {current().snapshot?.target} · 版本 {current().release}</p>}</Show>
-    <Show when={issue()}><p role="alert" class="error">{issue()}</p></Show>
-    <Show when={source()} fallback={<p role="status">{loading() ? '正在读取部署快照…' : '未找到可维护的部署快照。'}</p>}>
+    <Show when={source()}>{current => <p>{t('deploy.deploymentTarget')} {current().snapshot?.target} {t('compose.versionSuffix')} {current().release}</p>}</Show>
+    <Show when={issue()}><Notice>{issue()}</Notice></Show>
+    <Show when={source()} fallback={<p role="status">{loading() ? t('compose.loadingSnapshot') : t('compose.noEditableSnapshot')}</p>}>
       <form class={styles.form} method="post" onSubmit={validate} onInput={change}>
-        <Show when={!props.recreate} fallback={<p>使用当前 Compose 定义重新部署，运行中的服务可能短暂中断。</p>}>
-          <label>编辑方式<select value={mode()} disabled={busy()} onChange={event => {
+        <Show when={!props.recreate} fallback={<p>{t('compose.redeployImpact')}</p>}>
+          <label>{t('compose.editMode')}<select value={mode()} disabled={busy()} onChange={event => {
             const next = event.currentTarget.value as 'service' | 'definition';
             if (next === 'definition') {
               try { collect(new FormData(event.currentTarget.form!)); }
               catch (cause) {
-                setIssue(describeError(cause));
+                setIssue(() => describeError(cause));
                 event.currentTarget.value = mode();
                 return;
               }
@@ -183,7 +187,7 @@ export function ManagedComposeEditor(props: {
                 setDraft(parsed);
                 if (!parsed.services[service()]) setService(Object.keys(parsed.services)[0] || '');
               } catch {
-                setIssue('完整定义采用 YAML 时，请在完整定义模式下预览和部署。');
+                setIssue(() => t('compose.yamlMode'));
                 event.currentTarget.value = mode();
                 return;
               }
@@ -191,13 +195,13 @@ export function ManagedComposeEditor(props: {
             setMode(next);
             setPlan(undefined);
           }}>
-            <option value="service">按服务编辑</option><option value="definition">完整定义</option>
+            <option value="service">{t('compose.byService')}</option><option value="definition">{t('compose.fullDefinition')}</option>
           </select></label>
           <Show when={mode() === 'service'} fallback={
-            <label>完整 Compose 定义<textarea class={styles.yaml} rows="18" required value={compose()} disabled={busy()}
+            <label>{t('compose.fullCompose')}<textarea class={styles.yaml} rows="18" required value={compose()} disabled={busy()}
               onInput={event => setCompose(event.currentTarget.value)} /></label>
           }>
-            <label>服务<select value={service()} disabled={busy()} onChange={event => {
+            <label>{t('compose.service')}<select value={service()} disabled={busy()} onChange={event => {
               try {
                 const data = new FormData(event.currentTarget.form!);
                 collect(data);
@@ -205,31 +209,31 @@ export function ManagedComposeEditor(props: {
                 setPlan(undefined);
               } catch (cause) {
                 event.currentTarget.value = service();
-                setIssue(describeError(cause));
+                setIssue(() => describeError(cause));
               }
             }}><For each={Object.keys(draft()?.services || {})}>{name => <option value={name}>{name}</option>}</For></select></label>
             <Show when={selected()}>{current => <>
-              <label>镜像摘要<input name="image" value={String(current().image || '')} required maxlength="512" disabled={busy()} /></label>
-              <label>重启策略<input name="restart" value={String(current().restart || '')} placeholder="unless-stopped" disabled={busy()} /></label>
-              <label>端口映射，每行一条<textarea name="ports" rows="3" value={vertical(current().ports)} placeholder="8080:80/tcp" disabled={busy()} /></label>
-              <label>服务卷，每行一条<textarea name="volumes" rows="3" value={vertical(current().volumes)} placeholder="data:/data:ro" disabled={busy()} /></label>
-              <label>服务网络，每行一条<textarea name="networks" rows="3" value={vertical(current().networks)} placeholder="frontend" disabled={busy()} /></label>
-              <label>环境变量（JSON 对象）<textarea name="environment" rows="4" value={JSON.stringify(current().environment || {}, null, 2)} disabled={busy()} /></label>
-              <label>标签（JSON 对象）<textarea name="labels" rows="3" value={JSON.stringify(current().labels || {}, null, 2)} disabled={busy()} /></label>
-              <label>卷声明（JSON 对象）<textarea name="volumesDefinitions" rows="3" value={JSON.stringify(draft()?.volumes || {}, null, 2)} disabled={busy()} /></label>
-              <label>网络声明（JSON 对象）<textarea name="networksDefinitions" rows="3" value={JSON.stringify(draft()?.networks || {}, null, 2)} disabled={busy()} /></label>
+              <label>{t('compose.imageDigest')}<input name="image" defaultValue={String(current().image || '')} required maxlength="512" disabled={busy()} /></label>
+              <label>{t('compose.restartPolicy')}<input name="restart" defaultValue={String(current().restart || '')} placeholder="unless-stopped" disabled={busy()} /></label>
+              <label>{t('compose.portsPerLine')}<textarea name="ports" rows="3" defaultValue={vertical(current().ports)} placeholder="8080:80/tcp" disabled={busy()} /></label>
+              <label>{t('compose.volumesPerLine')}<textarea name="volumes" rows="3" defaultValue={vertical(current().volumes)} placeholder="data:/data:ro" disabled={busy()} /></label>
+              <label>{t('compose.networksPerLine')}<textarea name="networks" rows="3" defaultValue={vertical(current().networks)} placeholder="frontend" disabled={busy()} /></label>
+              <label>{t('compose.environmentJson')}<textarea name="environment" rows="4" defaultValue={JSON.stringify(current().environment || {}, null, 2)} disabled={busy()} /></label>
+              <label>{t('compose.labelsJson')}<textarea name="labels" rows="3" defaultValue={JSON.stringify(current().labels || {}, null, 2)} disabled={busy()} /></label>
+              <label>{t('compose.volumeDefinitions')}<textarea name="volumesDefinitions" rows="3" defaultValue={JSON.stringify(draft()?.volumes || {}, null, 2)} disabled={busy()} /></label>
+              <label>{t('compose.networkDefinitions')}<textarea name="networksDefinitions" rows="3" defaultValue={JSON.stringify(draft()?.networks || {}, null, 2)} disabled={busy()} /></label>
             </>}</Show>
           </Show>
         </Show>
-        <button class="primary" type="submit" disabled={busy() || loading()}>校验并预览</button>
+        <button class="primary" type="submit" disabled={busy() || loading()}>{t('compose.validate')}</button>
       </form>
     </Show>
     <Show when={plan()}>{value => <div class={styles.preview}>
-      <h3>部署预览</h3>
-      <p>执行节点 {value().preview.node.agent} · 目标 {value().preview.target}</p>
-      <dl class={styles.facts}><div><dt>部署摘要</dt><dd><code>{value().preview.snapshot_digest}</code></dd></div></dl>
-      <details><summary>查看将应用的 Compose 定义</summary><pre class={styles.code}>{value().preview.compose}</pre></details>
-      <button type="button" class="primary" disabled={busy()} onClick={() => void apply()}>确认部署</button>
+      <h3>{t('compose.deploymentPreview')}</h3>
+      <p>{t('pipeline.executor')} {value().preview.node.agent} {t('compose.targetSuffix')} {value().preview.target}</p>
+      <dl class={styles.facts}><div><dt>{t('deploy.digest')}</dt><dd><code>{value().preview.snapshot_digest}</code></dd></div></dl>
+      <details><summary>{t('compose.viewEffective')}</summary><pre class={styles.code}>{value().preview.compose}</pre></details>
+      <button type="button" class="primary" disabled={busy()} onClick={() => void apply()}>{t('compose.confirmDeploy')}</button>
     </div>}</Show>
   </section>;
 }

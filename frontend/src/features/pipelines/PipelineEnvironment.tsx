@@ -1,6 +1,10 @@
-import { For, Show, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
+import { createFeedback } from '../../i18n/feedback';
+import { dateFormatter, formatMessage, t } from '../../i18n/locales';
+import { Notice } from '../../ui/components/Notice';
+import type { JSX } from '@solidjs/web';
+import { For, Show, createSignal, onCleanup, onSettled } from 'solid-js';
 import { APIError, describeError, request } from '../../api/client';
-import { operationStates } from '../operations/nodeOperations';
+import { operationLabel } from '../operations/nodeOperations';
 import type { Container } from '../inventory/container';
 import { WorkflowGuide } from './WorkflowGuide';
 import { BindingReview } from './PipelineEditor';
@@ -12,7 +16,7 @@ type Run = {
   release?: string; commit?: string; image?: string; digest?: string;
   credential_id?: string; error?: string; images?: Record<string, string>; run_url?: string;
 };
-const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+const date = dateFormatter({ dateStyle: 'medium', timeStyle: 'short' });
 
 function safeURL(value?: string) {
   if (!value) return '';
@@ -28,7 +32,7 @@ function RunHistory(props: { endpoint: string; title: string; confirmSession: ()
   const [runs, setRuns] = createSignal<Run[]>([]);
   const [next, setNext] = createSignal('');
   const [loading, setLoading] = createSignal(false);
-  const [issue, setIssue] = createSignal('');
+  const [issue, setIssue] = createFeedback();
   const lifetime = new AbortController();
   onCleanup(() => lifetime.abort());
 
@@ -45,33 +49,33 @@ function RunHistory(props: { endpoint: string; title: string; confirmSession: ()
       setNext(page.next || '');
     } catch (cause) {
       if (lifetime.signal.aborted) return;
-      setIssue(describeError(cause));
+      setIssue(() => describeError(cause));
       if (cause instanceof APIError && cause.status === 401) await props.confirmSession();
     } finally {
       if (!lifetime.signal.aborted) setLoading(false);
     }
   }
 
-  onMount(() => void load());
+  onSettled(() => void load());
   return <div class={styles.history}>
-    <div class={styles.heading}><h2>{props.title}</h2><button type="button" disabled={loading()} onClick={() => void load()}>刷新记录</button></div>
-    <Show when={issue()}><p role="alert" class="error">{issue()}</p></Show>
-    <For each={runs()} fallback={<p role="status">{loading() ? '正在读取记录…' : '暂无发布记录。'}</p>}>{item =>
+    <div class={styles.heading}><h2>{props.title}</h2><button type="button" disabled={loading()} onClick={() => void load()}>{t('pipeline.refreshHistory')}</button></div>
+    <Show when={issue()}><Notice>{issue()}</Notice></Show>
+    <For each={runs()} fallback={<p role="status">{loading() ? t('pipeline.loadingHistory') : t('pipeline.emptyHistory')}</p>}>{item =>
       <details class={styles.run}>
-        <summary>{item.release || item.image || item.id} · {operationStates[item.state as keyof typeof operationStates] || item.state} · {date.format(new Date(item.created_at))}</summary>
+        <summary>{item.release || item.image || item.id} · {operationLabel(item.state)} · {date.format(new Date(item.created_at))}</summary>
         <dl class={styles.facts}>
-          <div><dt>任务标识</dt><dd><code>{item.id}</code></dd></div>
-          <div><dt>来源</dt><dd>{item.source}</dd></div>
-          <Show when={item.credential_id}><div><dt>令牌</dt><dd>{item.credential_id}</dd></div></Show>
-          <Show when={item.digest}><div><dt>摘要</dt><dd><code>{item.digest}</code></dd></div></Show>
-          <Show when={item.commit}><div><dt>提交</dt><dd><code>{item.commit}</code></dd></div></Show>
+          <div><dt>{t('pipeline.jobId')}</dt><dd><code>{item.id}</code></dd></div>
+          <div><dt>{t('pipeline.source')}</dt><dd>{item.source}</dd></div>
+          <Show when={item.credential_id}><div><dt>{t('pipeline.token')}</dt><dd>{item.credential_id}</dd></div></Show>
+          <Show when={item.digest}><div><dt>{t('pipeline.digest')}</dt><dd><code>{item.digest}</code></dd></div></Show>
+          <Show when={item.commit}><div><dt>{t('pipeline.commit')}</dt><dd><code>{item.commit}</code></dd></div></Show>
           <For each={Object.entries(item.images || {})}>{([service, image]) => <div><dt>{service}</dt><dd><code>{image}</code></dd></div>}</For>
         </dl>
         <Show when={item.error}><p class="error">{item.error}</p></Show>
-        <Show when={safeURL(item.run_url)}>{url => <a href={url()} target="_blank" rel="noopener noreferrer">查看流水线运行</a>}</Show>
+        <Show when={safeURL(item.run_url)}>{url => <a href={url()} target="_blank" rel="noopener noreferrer">{t('pipeline.openRun')}</a>}</Show>
       </details>
     }</For>
-    <Show when={next()}><button type="button" disabled={loading()} onClick={() => void load(next())}>加载更多记录</button></Show>
+    <Show when={next()}><button type="button" disabled={loading()} onClick={() => void load(next())}>{t('pipeline.moreHistory')}</button></Show>
   </div>;
 }
 
@@ -86,9 +90,9 @@ export function PipelineEnvironment(props: {
   const [token, setToken] = createSignal('');
   const [permission, setPermission] = createSignal('deploy');
   const [impact, setImpact] = createSignal<BindingImpact>();
-  const [issue, setIssue] = createSignal('');
+  const [issue, setIssue] = createFeedback();
   const [deleteError, setDeleteError] = createSignal('');
-  const [notice, setNotice] = createSignal('');
+  const [notice, setNotice] = createFeedback();
   const [containerRuns, setContainerRuns] = createSignal(false);
   const lifetime = new AbortController();
   onCleanup(() => lifetime.abort());
@@ -142,7 +146,7 @@ export function PipelineEnvironment(props: {
       await saveGrant(id, props.target, permission());
       if (lifetime.signal.aborted) return;
       setShowGrant(false);
-      setNotice('环境授权已保存。');
+      setNotice(() => t('pipeline.savedGrant'));
       await props.refreshed();
     } catch (cause) {
       await failure(cause, setIssue);
@@ -161,10 +165,10 @@ export function PipelineEnvironment(props: {
       if (lifetime.signal.aborted) return;
       const item = snapshot.overview?.containers?.find(container => container.name === target.container && !container.compose_project);
       if (snapshot.stale || snapshot.generation !== target.generation || !snapshot.overview?.available || !item?.full_id || !/^[a-f0-9]{64}$/.test(item.full_id)) {
-        setIssue('当前节点未报告此环境的容器。请刷新节点资源后重试。');
+        setIssue(() => t('pipeline.missingContainer'));
         return;
       }
-      props.go('/ui/nodes/' + encodeURIComponent(target.node) + '/containers/' + item.full_id + '/logs');
+      props.go('/nodes/' + encodeURIComponent(target.node) + '/containers/' + item.full_id + '/logs');
     } catch (cause) {
       await failure(cause, setIssue);
     }
@@ -172,52 +176,52 @@ export function PipelineEnvironment(props: {
 
   return <>
     <header class={styles.heading}>
-      <div><a href={pipelinePath} onClick={event => props.navigate(event, pipelinePath)}>返回部署环境</a>
+      <div><a href={pipelinePath} onClick={event => props.navigate(event, pipelinePath)}>{t('pipeline.back')}</a>
         <h1>{props.target.project} / {props.target.target}</h1></div>
       <div class={styles.actions}>
-        <Show when={!props.target.declaration_source}><a href={editPath()} onClick={event => props.navigate(event, editPath())}>编辑部署环境</a></Show>
+        <Show when={!props.target.declaration_source}><a href={editPath()} onClick={event => props.navigate(event, editPath())}>{t('pipeline.editEnv')}</a></Show>
         <button type="button" onClick={event => {
           opener = event.currentTarget; setImpact(undefined); setDeleteError(''); dialog?.showModal();
-        }}>删除接入</button>
+        }}>{t('pipeline.removeEnv')}</button>
       </div>
     </header>
     <section class="panel">
-      <h2>执行绑定</h2>
+      <h2>{t('pipeline.binding')}</h2>
       <dl class={styles.facts}>
-        <div><dt>部署方式</dt><dd>{standalone() ? '独立容器' : 'Compose'}</dd></div>
-        <div><dt>执行节点</dt><dd>{props.target.node || '未绑定'} · 第 {props.target.generation} 代</dd></div>
-        <Show when={props.target.assignment_mismatch}><div><dt>实际派发</dt><dd>{props.target.assigned_node || '未分配'} · 第 {props.target.assigned_generation} 代</dd></div></Show>
-        <Show when={props.target.declaration_source}><div><dt>声明来源</dt><dd>{props.target.declaration_source}</dd></div></Show>
-        <Show when={props.target.revision}><div><dt>修订</dt><dd>{props.target.revision}</dd></div></Show>
+        <div><dt>{t('pipeline.deploymentKind')}</dt><dd>{standalone() ? t('pipeline.standalone') : 'Compose'}</dd></div>
+        <div><dt>{t('pipeline.executor')}</dt><dd>{props.target.node || t('pipeline.unbound')} · {formatMessage('pipeline.nodeGeneration', { generation: props.target.generation ?? '—' })}</dd></div>
+        <Show when={props.target.assignment_mismatch}><div><dt>{t('pipeline.actualAssignment')}</dt><dd>{props.target.assigned_node || t('pipeline.unassigned')} · {formatMessage('pipeline.nodeGeneration', { generation: props.target.assigned_generation ?? '—' })}</dd></div></Show>
+        <Show when={props.target.declaration_source}><div><dt>{t('pipeline.declareSource')}</dt><dd>{props.target.declaration_source}</dd></div></Show>
+        <Show when={props.target.revision}><div><dt>{t('pipeline.revision')}</dt><dd>{props.target.revision}</dd></div></Show>
         <Show when={standalone()}>
-          <div><dt>容器</dt><dd>{props.target.container}</dd></div>
-          <div><dt>镜像仓库主机</dt><dd>{props.target.repository}</dd></div>
-          <div><dt>仓库凭证</dt><dd>{props.target.registry_id || '自动匹配'}</dd></div>
+          <div><dt>{t('pipeline.container')}</dt><dd>{props.target.container}</dd></div>
+          <div><dt>{t('pipeline.registryHost')}</dt><dd>{props.target.repository}</dd></div>
+          <div><dt>{t('pipeline.registryCredential')}</dt><dd>{props.target.registry_id || t('pipeline.automatic')}</dd></div>
         </Show>
       </dl>
     </section>
     <section class="panel">
       <div class={styles.heading}>
-        <h2>流水线令牌</h2>
+        <h2>{t('pipeline.pipelineTokens')}</h2>
         <div class={styles.actions}>
-          <a href={pipelinePath + '/tokens'} onClick={event => props.navigate(event, pipelinePath + '/tokens')}>管理令牌</a>
+          <a href={pipelinePath + '/tokens'} onClick={event => props.navigate(event, pipelinePath + '/tokens')}>{t('pipeline.manageTokens')}</a>
           <button type="button" disabled={!activeTokens().length}
-            onClick={() => { setShowGrant(!showGrant()); selectToken(''); }}>授权已有令牌</button>
+            onClick={() => { setShowGrant(!showGrant()); selectToken(''); }}>{t('pipeline.grantExisting')}</button>
         </div>
       </div>
       <ul><For each={activeTokens().filter(item => item.grants?.some(grant => grant.instance_id === props.target.instance_id))}
-        fallback={<li>此环境尚无可用令牌。</li>}>{item =>
-        <li><code>{item.id}</code> · {item.grants?.find(grant => grant.instance_id === props.target.instance_id)?.allow_publish ? '发布并部署' : '部署'}</li>
+        fallback={<li>{t('pipeline.noEnvironmentToken')}</li>}>{item =>
+        <li><code>{item.id}</code> · {item.grants?.find(grant => grant.instance_id === props.target.instance_id)?.allow_publish ? t('pipeline.publish') : t('pipeline.deploy')}</li>
       }</For></ul>
       <Show when={showGrant()}>
         <form class={styles.form} method="post" onSubmit={authorize}>
-          <label>令牌<select name="token" required value={token()} onChange={event => selectToken(event.currentTarget.value)}>
-            <option value="">选择流水线令牌</option><For each={activeTokens()}>{item => <option value={item.id}>{item.id}</option>}</For>
+          <label>{t('pipeline.token')}<select name="token" required value={token()} onChange={event => selectToken(event.currentTarget.value)}>
+            <option value="">{t('pipeline.chooseToken')}</option><For each={activeTokens()}>{item => <option value={item.id}>{item.id}</option>}</For>
           </select></label>
-          <label>权限<select name="permission" value={permission()} onChange={event => setPermission(event.currentTarget.value)}>
-            <option value="deploy">部署</option><Show when={!standalone()}><option value="publish">发布并部署</option></Show><option value="none">撤销授权</option>
+          <label>{t('pipeline.permission')}<select name="permission" value={permission()} onChange={event => setPermission(event.currentTarget.value)}>
+            <option value="deploy">{t('pipeline.deploy')}</option><Show when={!standalone()}><option value="publish">{t('pipeline.publish')}</option></Show><option value="none">{t('pipeline.withdrawAccess')}</option>
           </select></label>
-          <button type="submit" class="primary" disabled={authorizing()}>保存授权</button>
+          <button type="submit" class="primary" disabled={authorizing()}>{t('pipeline.saveGrant')}</button>
         </form>
       </Show>
       <Show when={notice()}><p role="status">{notice()}</p></Show>
@@ -227,27 +231,27 @@ export function PipelineEnvironment(props: {
     </section>
     <section class="panel">
       <Show when={standalone()}><div class={styles.actions}>
-        <button type="button" onClick={() => void viewLogs()}>当前容器日志</button>
-        <button type="button" onClick={() => setContainerRuns(!containerRuns())}>当前容器操作记录</button>
+        <button type="button" onClick={() => void viewLogs()}>{t('pipeline.containerLogs')}</button>
+        <button type="button" onClick={() => setContainerRuns(!containerRuns())}>{t('pipeline.containerRuns')}</button>
       </div></Show>
-      <Show when={issue()}><p role="alert" class="error">{issue()}</p></Show>
-      <RunHistory endpoint={path() + '/runs'} title="本环境发布记录" confirmSession={props.confirmSession} />
+      <Show when={issue()}><Notice>{issue()}</Notice></Show>
+      <RunHistory endpoint={path() + '/runs'} title={t('pipeline.releaseHistory')} confirmSession={props.confirmSession} />
       <Show when={containerRuns() && props.target.container}>
         <RunHistory endpoint={'/api/v1/nodes/' + encodeURIComponent(props.target.node) + '/container-deployment-runs/' +
           encodeURIComponent(props.target.container!) + '?generation=' + props.target.generation}
-          title="容器操作记录" confirmSession={props.confirmSession} />
+          title={t('pipeline.containerHistory')} confirmSession={props.confirmSession} />
       </Show>
     </section>
     <dialog ref={dialog} class={styles.dialog} aria-labelledby="delete-environment"
       onCancel={event => { if (removing()) event.preventDefault(); }}
       onClose={() => opener?.focus()}>
-      <h2 id="delete-environment">删除接入 · {props.target.project} / {props.target.target}</h2>
-      <p>此环境的版本、发布记录、模板、密钥配置与授权将永久删除。关联令牌和节点上的 Docker 资源保留。</p>
-      <Show when={deleteError()}><p role="alert" class="error">{deleteError()}</p></Show>
-      <Show when={impact()} fallback={<button type="button" class={styles.danger} disabled={removing()} onClick={() => void remove()}>确认删除接入</button>}>
-        {current => <BindingReview impact={current()} busy={removing()} label="确认处理并删除接入" confirm={decision => void remove(decision)} />}
+      <h2 id="delete-environment">{t('pipeline.removeEnv')} · {props.target.project} / {props.target.target}</h2>
+      <p>{t('pipeline.removeConsequences')}</p>
+      <Show when={deleteError()}><Notice>{deleteError()}</Notice></Show>
+      <Show when={impact()} fallback={<button type="button" class={styles.danger} disabled={removing()} onClick={() => void remove()}>{t('pipeline.confirmRemove')}</button>}>
+        {current => <BindingReview impact={current()} busy={removing()} label={t('pipeline.resolveAndRemove')} confirm={decision => void remove(decision)} />}
       </Show>
-      <button type="button" autofocus disabled={removing()} onClick={() => dialog?.close()}>取消</button>
+      <button type="button" autofocus disabled={removing()} onClick={() => dialog?.close()}>{t('pipeline.cancel')}</button>
     </dialog>
   </>;
 }

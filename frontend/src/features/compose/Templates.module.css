@@ -1,17 +1,19 @@
-.heading, .toolbar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
-.heading { justify-content: space-between; margin-bottom: 12px; }
-.form { display: grid; gap: 12px; max-width: 760px; }
-.form label { min-width: 0; }
-.form textarea { border: 1px solid var(--line); border-radius: 7px; padding: 8px; font: inherit; }
-.form button { justify-self: start; }
-.form details label { margin-block: 8px; }
-.code { overflow: auto; max-height: 42vh; padding: 12px; background: #142136; color: #f0f4f9; border-radius: 7px; }
-.yaml { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
-.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 8px; }
-.facts dd { margin: 0; overflow-wrap: anywhere; }
-.facts dt { color: var(--muted); }
-.versions { display: grid; padding-inline-start: 0; list-style: none; }
-.versions > li { border-top: 1px solid var(--line); padding: 8px 0; overflow-wrap: anywhere; }
-.versions > li > strong { display: block; }
-.versions ol { margin-top: 6px; display: grid; gap: 6px; }
-.preview { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; overflow-wrap: anywhere; }
+@layer features {
+  .heading, .toolbar { display: flex; flex-wrap: wrap; gap: var(--space-8) var(--space-12); align-items: center; }
+  .heading { justify-content: space-between; margin-bottom: var(--space-12); }
+  .form { display: grid; gap: var(--space-12); max-width: 760px; }
+  .form label { min-width: 0; }
+  .form textarea { border: 1px solid var(--color-line); border-radius: var(--radius-7); padding: var(--space-8); font: inherit; }
+  .form button { justify-self: start; }
+  .form details label { margin-block: var(--space-8); }
+  .code { overflow: auto; max-height: 42vh; padding: var(--space-12); background: var(--color-nav); color: var(--color-code-bg); border-radius: var(--radius-7); }
+  .yaml { font-family: ui-monospace, Consolas, monospace; font-size: var(--font-size-13); }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: var(--space-8); }
+  .facts dd { margin: 0; overflow-wrap: anywhere; }
+  .facts dt { color: var(--color-muted); }
+  .versions { display: grid; padding-inline-start: 0; list-style: none; }
+  .versions > li { border-top: 1px solid var(--color-line); padding: var(--space-8) 0; overflow-wrap: anywhere; }
+  .versions > li > strong { display: block; }
+  .versions ol { margin-top: var(--space-6); display: grid; gap: var(--space-6); }
+  .preview { border-top: 1px solid var(--color-line); margin-top: var(--space-12); padding-top: var(--space-12); overflow-wrap: anywhere; }
+}

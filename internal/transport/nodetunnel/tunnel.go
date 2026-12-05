@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	Path               = "/agent/v1/tunnel"
+	Path               = "/api/agent/v1/tunnel"
 	protocol           = "moori.tunnel.v1"
 	maxMessage         = 64 << 10
 	clientHelloTimeout = 3 * time.Second

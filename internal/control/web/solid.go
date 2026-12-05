@@ -38,14 +38,14 @@ func mountSolid(mux *http.ServeMux, root bool) {
 		mux.HandleFunc("GET /{$}", servePage)
 	}
 	for _, route := range []string{
-		"/ui/pipelines", "/ui/pipelines/tokens", "/ui/pipelines/new", "/ui/pipelines/workflow",
-		"/ui/nodes", "/ui/account", "/ui/users", "/ui/audit", "/ui/alerts", "/ui/webhooks",
-		"/ui/webhooks/new", "/ui/templates", "/ui/templates/new", "/ui/projects", "/ui/registries",
+		"/pipelines", "/pipelines/tokens", "/pipelines/new", "/pipelines/workflow",
+		"/nodes", "/account", "/users", "/audit", "/alerts", "/webhooks",
+		"/webhooks/new", "/templates", "/templates/new", "/projects", "/registries",
 	} {
 		mux.HandleFunc("GET "+route, servePage)
 	}
 	for _, suffix := range []string{"", "/edit"} {
-		mux.HandleFunc("GET /ui/pipelines/environments/{project}/{target}"+suffix, func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc("GET /pipelines/environments/{project}/{target}"+suffix, func(w http.ResponseWriter, r *http.Request) {
 			project, target := r.PathValue("project"), r.PathValue("target")
 			if !solidEnvironmentID.MatchString(project) || !solidEnvironmentID.MatchString(target) {
 				http.NotFound(w, r)
@@ -55,7 +55,7 @@ func mountSolid(mux *http.ServeMux, root bool) {
 		})
 	}
 	for _, part := range []string{"new", "{version}/deploy"} {
-		mux.HandleFunc("GET /ui/templates/{template}/versions/"+part, func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc("GET /templates/{template}/versions/"+part, func(w http.ResponseWriter, r *http.Request) {
 			id, version := r.PathValue("template"), r.PathValue("version")
 			if !solidTemplateID.MatchString(id) || (part != "new" && !solidGeneration.MatchString(version)) {
 				http.NotFound(w, r)
@@ -65,7 +65,7 @@ func mountSolid(mux *http.ServeMux, root bool) {
 		})
 	}
 	for _, suffix := range []string{"", "/deployments/{deployment}", "/deployments/{deployment}/logs", "/deployments/{deployment}/edit", "/deployments/{deployment}/redeploy"} {
-		mux.HandleFunc("GET /ui/projects/{project}"+suffix, func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc("GET /projects/{project}"+suffix, func(w http.ResponseWriter, r *http.Request) {
 			project, deployment := r.PathValue("project"), r.PathValue("deployment")
 			if !solidEnvironmentID.MatchString(project) || (suffix != "" && !solidEnvironmentID.MatchString(deployment)) {
 				http.NotFound(w, r)
@@ -74,7 +74,7 @@ func mountSolid(mux *http.ServeMux, root bool) {
 			servePage(w, r)
 		})
 	}
-	mux.HandleFunc("GET /ui/nodes/{id}/{view}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /nodes/{id}/{view}", func(w http.ResponseWriter, r *http.Request) {
 		id, view := r.PathValue("id"), r.PathValue("view")
 		switch view {
 		case "overview", "containers", "compose", "images", "networks", "volumes", "host", "monitor", "operations":
@@ -93,7 +93,7 @@ func mountSolid(mux *http.ServeMux, root bool) {
 		}
 		servePage(w, r)
 	})
-	mux.HandleFunc("GET /ui/nodes/{id}/containers/new", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /nodes/{id}/containers/new", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if !solidNodeID.MatchString(id) {
 			http.NotFound(w, r)
@@ -102,7 +102,7 @@ func mountSolid(mux *http.ServeMux, root bool) {
 		servePage(w, r)
 	})
 	for _, suffix := range []string{"", "/logs", "/term", "/monitor", "/specs", "/redeploy", "/deployments"} {
-		mux.HandleFunc("GET /ui/nodes/{id}/containers/{container}"+suffix, func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc("GET /nodes/{id}/containers/{container}"+suffix, func(w http.ResponseWriter, r *http.Request) {
 			id, target := r.PathValue("id"), r.PathValue("container")
 			if !solidNodeID.MatchString(id) || !solidContainerID.MatchString(target) {
 				http.NotFound(w, r)
@@ -111,7 +111,7 @@ func mountSolid(mux *http.ServeMux, root bool) {
 			servePage(w, r)
 		})
 	}
-	mux.HandleFunc("GET /ui/nodes/{id}/upgrades/{generation}/{task}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /nodes/{id}/upgrades/{generation}/{task}", func(w http.ResponseWriter, r *http.Request) {
 		id, generation, task := r.PathValue("id"), r.PathValue("generation"), r.PathValue("task")
 		if id == "local" || !solidNodeID.MatchString(id) || !solidGeneration.MatchString(generation) || !solidUpgradeID.MatchString(task) {
 			http.NotFound(w, r)
@@ -119,7 +119,7 @@ func mountSolid(mux *http.ServeMux, root bool) {
 		}
 		servePage(w, r)
 	})
-	mux.HandleFunc("GET /ui/nodes/{id}/operations/{operation}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /nodes/{id}/operations/{operation}", func(w http.ResponseWriter, r *http.Request) {
 		id, op := r.PathValue("id"), r.PathValue("operation")
 		if !solidNodeID.MatchString(id) || !solidOperationID.MatchString(op) {
 			http.NotFound(w, r)
@@ -150,11 +150,11 @@ func mountSolid(mux *http.ServeMux, root bool) {
 		}
 		servePage(w, r)
 	}
-	mux.HandleFunc("GET /ui/nodes/{id}/{group}/{key}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /nodes/{id}/{group}/{key}", func(w http.ResponseWriter, r *http.Request) {
 		serveResource(w, r, "")
 	})
 	for _, suffix := range []string{"/edit", "/create", "/deployments"} {
-		mux.HandleFunc("GET /ui/nodes/{id}/compose/{key}"+suffix, func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc("GET /nodes/{id}/compose/{key}"+suffix, func(w http.ResponseWriter, r *http.Request) {
 			r.SetPathValue("group", "compose")
 			serveResource(w, r, suffix)
 		})

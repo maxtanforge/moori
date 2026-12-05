@@ -1,7 +1,11 @@
-import { For, Show, createEffect, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
+import { createFeedback } from '../../i18n/feedback';
+import { t } from '../../i18n/locales';
+import { Notice } from '../../ui/components/Notice';
+import type { JSX } from '@solidjs/web';
+import { For, Show, createEffect, createSignal, onCleanup, onSettled } from 'solid-js';
 import { APIError, describeError } from '../../api/client';
 import { createNodeJob, type NodeCommand } from '../operations/createNodeJob';
-import { operationStates, pending, submit, waitForOperation, type NodeIdentity } from '../operations/nodeOperations';
+import { operationLabel, pending, submit, waitForOperation, type NodeIdentity } from '../operations/nodeOperations';
 import { composeNamePattern, managedCompose, type ComposeSource, type Image, type Volume, type Network, type ResourceResult } from '../inventory/resources';
 import type { Container } from '../inventory/container';
 import { AdoptCompose } from './AdoptCompose';
@@ -21,8 +25,8 @@ export function ComposeEditor(props: {
   const [file, setFile] = createSignal('');
   const [yaml, setYAML] = createSignal('');
   const [recreate, setRecreate] = createSignal(false);
-  const [notice, setNotice] = createSignal('');
-  const [issue, setIssue] = createSignal('');
+  const [notice, setNotice] = createFeedback();
+  const [issue, setIssue] = createFeedback();
   const [loading, setLoading] = createSignal(false);
   const [created, setCreated] = createSignal('');
   const [preview, setPreview] = createSignal<{
@@ -38,21 +42,21 @@ export function ComposeEditor(props: {
   const freshSource = () => sourceGeneration() === props.node.generation;
   const can = (action: string) => props.management && props.supports(action);
 
-  onMount(() => {
+  onSettled(() => {
     window.addEventListener('beforeunload', event => {
       if (!dirty() || job.busy()) return;
       event.preventDefault();
       event.returnValue = '';
     }, { signal: lifetime.signal });
     window.addEventListener('moori:leave-view', event => {
-      if (dirty() && !window.confirm('离开页面会丢弃尚未保存的 Compose 修改。继续离开？')) event.preventDefault();
+      if (dirty() && !window.confirm(t('compose.leaveDraft'))) event.preventDefault();
     }, { signal: lifetime.signal });
   });
 
   async function readSource() {
     const target = props.project;
     if (!target || loading() || job.blocked() || !can('compose.source-read')) return;
-    if (dirty() && !window.confirm('丢弃当前编辑并重新读取源文件？')) return;
+    if (dirty() && !window.confirm(t('compose.reloadDraft'))) return;
     setLoading(true);
     setIssue('');
     setNotice('');
@@ -63,17 +67,18 @@ export function ComposeEditor(props: {
       const result = await waitForOperation(node, await submit<ResourceResult>(node, {
         action: 'compose.source-read', target,
       }, signal), signal);
-      if (result.state !== 'succeeded') throw new Error(result.error || '节点未返回 Compose 源文件。');
+      if (result.state !== 'succeeded') throw new Error(result.error || t('compose.missingSource'));
       if (signal.aborted) return;
-      if (node.generation !== props.node.generation) throw new Error('节点身份已更新，请重新读取源文件。');
-      if (!result.result?.compose_source?.files?.length) throw new Error('节点未返回已授权的 Compose 源文件。');
+      if (node.generation !== props.node.generation) throw new Error(t('compose.nodeChanged'));
+      if (!result.result?.compose_source?.files?.length) throw new Error(t('compose.missingAuthorizedSource'));
       setSourceGeneration(node.generation);
       setSource(result.result.compose_source);
-      setFile(result.result?.compose_source?.files?.[0]?.path || '');
-      setYAML(current());
+      const first = result.result.compose_source.files[0];
+      setFile(first.path);
+      setYAML(normalized(first.content || ''));
     } catch (error) {
       if (lifetime.signal.aborted) return;
-      setIssue(describeError(error));
+      setIssue(() => describeError(error));
       if (error instanceof APIError && error.status === 401) await props.confirmSession();
     } finally {
       if (!lifetime.signal.aborted) setLoading(false);
@@ -81,7 +86,7 @@ export function ComposeEditor(props: {
   }
 
   let loaded = false;
-  createEffect(() => {
+  createEffect(() => props.project && can('compose.source-read'), () => {
     if (!loaded && props.project && can('compose.source-read')) {
       loaded = true;
       void readSource();
@@ -90,7 +95,7 @@ export function ComposeEditor(props: {
 
   function selectFile(path: string) {
     setFile(path);
-    setYAML(current());
+    setYAML(normalized(source()?.files?.find(entry => entry.path === path)?.content || ''));
     setPreview(undefined);
   }
 
@@ -100,15 +105,16 @@ export function ComposeEditor(props: {
     setIssue('');
     setNotice('');
     setPreview(undefined);
-    const name = project().trim();
-    const content = yaml();
+    const fields = new FormData(event.currentTarget);
+    const name = String(props.project || fields.get('project') || '').trim();
+    const content = String(fields.get('content') || '');
     if (!content.trim() || encoder.encode(content).length > 65536) {
-      setIssue('请输入有效的 Compose YAML，内容上限为 64 KiB。');
+      setIssue(() => t('compose.invalidYaml64'));
       return;
     }
     if (!props.project) {
       if (!composeNamePattern.test(name) || managedCompose.test(name)) {
-        setIssue('请输入有效的项目名称。Moori 管理项目名由系统分配。');
+        setIssue(() => t('compose.invalidProject'));
         return;
       }
       if (!can('compose.source-create')) return;
@@ -117,7 +123,7 @@ export function ComposeEditor(props: {
       }, () => {
         setCreated(name);
         props.changed();
-        setNotice('Compose 项目已创建并部署。');
+        setNotice(() => t('compose.created'));
       }, 960000);
       return;
     }
@@ -126,7 +132,7 @@ export function ComposeEditor(props: {
     const edit = { path: file(), revision, content };
     void job.execute({ action: 'compose.source-preview', target: name, compose_source: edit }, result => {
       if (result?.compose_source) setPreview({ command: edit, plan: result.compose_source });
-      else setIssue('节点未返回配置预览。');
+      else setIssue(() => t('compose.missingPreview'));
     });
   };
 
@@ -144,49 +150,49 @@ export function ComposeEditor(props: {
         setSource({ files, revision: next.revision });
       }
       setPreview(undefined);
-      setNotice(deploy ? '源文件已保存，部署完成。' : '源文件已保存。');
+      setNotice(deploy ? t('compose.savedDeployed') : t('compose.sourceSaved'));
       if (deploy) props.changed();
     }, deploy ? 240000 : 90000);
   }
 
-  return <section class="panel" aria-label="Compose 源文件">
-    <a href={back()} onClick={event => props.navigate(event, back())}>{props.project ? '返回 Compose 项目' : '返回 Compose 列表'}</a>
-    <h2>{props.project ? 'Compose 源文件 · ' + props.project : '创建 Compose 项目'}</h2>
+  return <section class="panel" aria-label={t('compose.sourceTitle')}>
+    <a href={back()} onClick={event => props.navigate(event, back())}>{props.project ? t('compose.backProject') : t('compose.backList')}</a>
+    <h2>{props.project ? t('compose.sourcePrefix') + " " + props.project : t('compose.newProject')}</h2>
     <Show when={props.project}>
-      <div class={styles.toolbar}><button type="button" disabled={!can('compose.source-read') || job.blocked() || loading()} onClick={() => void readSource()}>重新读取源文件</button></div>
+      <div class={styles.toolbar}><button type="button" disabled={!can('compose.source-read') || job.blocked() || loading()} onClick={() => void readSource()}>{t('compose.reloadSource')}</button></div>
     </Show>
-    <Show when={loading()}><p class="muted" role="status">正在读取源文件…</p></Show>
-    <Show when={props.project && !!source() && !freshSource()}><p role="alert" class="error">节点身份已更新，请重新读取源文件。</p></Show>
-    <Show when={issue()}><p class="error" role="alert">{issue()}</p></Show>
+    <Show when={loading()}><p class="muted" role="status">{t('compose.loadingSource')}</p></Show>
+    <Show when={props.project && !!source() && !freshSource()}><Notice>{t('compose.nodeChanged')}</Notice></Show>
+    <Show when={issue()}><Notice>{issue()}</Notice></Show>
     <Show when={notice()}><p role="status">{notice()}</p></Show>
     <Show when={created()}>{name => <a href={list + '/' + encodeURIComponent(name()) + '/edit'}
-      onClick={event => props.navigate(event, list + '/' + encodeURIComponent(name()) + '/edit')}>查看项目源文件</a>}</Show>
+      onClick={event => props.navigate(event, list + '/' + encodeURIComponent(name()) + '/edit')}>{t('compose.viewProjectSource')}</a>}</Show>
     <Show when={!created() && (!props.project || !!source()?.files?.length)}>
       <form onSubmit={validate}>
-        <Show when={props.project} fallback={<label>项目名称<input required maxlength="128" value={project()} disabled={job.blocked()}
+        <Show when={props.project} fallback={<label>{t('compose.projectName')}<input name="project" required maxlength="128" value={project()} disabled={job.blocked()}
           onInput={event => setProject(event.currentTarget.value)} placeholder="my-web" /></label>}>
-          <label>源文件<select value={file()} disabled={dirty() || job.blocked() || loading()} onChange={event => selectFile(event.currentTarget.value)}>
+          <label>{t('compose.source')}<select value={file()} disabled={dirty() || job.blocked() || loading()} onChange={event => selectFile(event.currentTarget.value)}>
             <For each={source()?.files}>{entry => <option value={entry.path}>{entry.path}</option>}</For>
           </select></label>
         </Show>
-        <label>Compose YAML<textarea class={styles.editor} rows="18" spellcheck={false} required value={yaml()} disabled={job.blocked() || loading()}
+        <label>Compose YAML<textarea name="content" class={styles.editor} rows="18" spellcheck={false} required value={yaml()} disabled={job.blocked() || loading()}
           onInput={event => { setYAML(event.currentTarget.value); setPreview(undefined); }} /></label>
         <div class={styles.toolbar}>
-          <Show when={props.project}><button type="button" disabled={!dirty() || job.blocked()} onClick={() => selectFile(file())}>恢复文件内容</button></Show>
+          <Show when={props.project}><button type="button" disabled={!dirty() || job.blocked()} onClick={() => selectFile(file())}>{t('compose.restoreFile')}</button></Show>
           <button class="primary" type="submit" disabled={job.blocked() || loading() || !can(props.project ? 'compose.source-preview' : 'compose.source-create') || !!props.project && !freshSource()}>
-            {props.project ? '校验并预览' : '创建并部署'}
+            {props.project ? t('compose.validate') : t('compose.createDeploy')}
           </button>
         </div>
       </form>
     </Show>
     <Show when={freshSource() && preview()}>{plan => <div class={styles.preview}>
-      <h3>配置预览</h3>
-      <p>当前服务 {plan().plan.before?.join('、') || '—'}</p>
-      <p>拟部署服务 {plan().plan.after?.join('、') || '—'}</p>
+      <h3>{t('compose.preview')}</h3>
+      <p>{t('compose.currentServices')} {plan().plan.before?.join(t('common.listSeparator')) || '—'}</p>
+      <p>{t('compose.plannedServices')} {plan().plan.after?.join(t('common.listSeparator')) || '—'}</p>
       <div class={styles.toolbar}>
-        <label class={styles.check}><input type="checkbox" checked={recreate()} onChange={event => setRecreate(event.currentTarget.checked)} /> 强制重建容器</label>
-        <button type="button" disabled={!can('compose.source-save') || job.blocked()} onClick={() => publish(false)}>保存到源文件</button>
-        <button type="button" class="primary" disabled={!can('compose.source-deploy') || job.blocked()} onClick={() => publish(true)}>保存并部署</button>
+        <label class={styles.check}><input type="checkbox" checked={recreate()} onChange={event => setRecreate(event.currentTarget.checked)} /> {t('compose.forceRecreate')}</label>
+        <button type="button" disabled={!can('compose.source-save') || job.blocked()} onClick={() => publish(false)}>{t('compose.saveSource')}</button>
+        <button type="button" class="primary" disabled={!can('compose.source-deploy') || job.blocked()} onClick={() => publish(true)}>{t('compose.saveDeploy')}</button>
       </div>
     </div>}</Show>
     <Show when={!!props.project && freshSource() && !dirty() && !job.blocked() && source()?.files?.length === 1 && source()?.files?.[0]} keyed>{sourceFile =>
@@ -195,10 +201,10 @@ export function ComposeEditor(props: {
         confirmSession={props.confirmSession} />
     }</Show>
     <Show when={job.operation()}>{op => <p role="status">
-      {operationStates[op().state]} · <a href={props.root + '/operations/' + op().id}
+      {operationLabel(op().state)} · <a href={props.root + '/operations/' + op().id}
         onClick={event => props.navigate(event, props.root + '/operations/' + op().id)}>{op().id}</a>
-      <Show when={pending(op()) && !job.busy()}><button type="button" onClick={job.resume}>继续查询</button></Show>
+      <Show when={pending(op()) && !job.busy()}><button type="button" onClick={job.resume}>{t('compose.resume')}</button></Show>
     </p>}</Show>
-    <Show when={job.error()}><p class="error" role="alert">{job.error()}</p></Show>
+    <Show when={job.error()}><Notice>{job.error()}</Notice></Show>
   </section>;
 }

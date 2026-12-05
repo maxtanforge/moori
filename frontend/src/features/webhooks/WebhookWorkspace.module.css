@@ -1,12 +1,13 @@
-.heading, .actions { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
-.heading { justify-content: space-between; margin-bottom: 12px; }
-.heading a { border-radius: 7px; padding: 7px 10px; text-decoration: none; }
-.list { padding: 0; list-style: none; }
-.list li { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-.list li > div:first-child { flex: 1 1 180px; }
-.list small { display: block; }
-.form { display: grid; gap: 12px; max-width: 640px; }
-.form button { justify-self: start; }
-.dialog { width: min(530px, 100% - 32px); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; overflow-wrap: anywhere; }
-.dialog::backdrop { background: #142136a0; }
-.dialog .actions { margin-top: 10px; }
+@layer features {
+  .heading, .actions { display: flex; flex-wrap: wrap; gap: var(--space-8) var(--space-12); align-items: center; }
+  .heading { justify-content: space-between; margin-bottom: var(--space-12); }
+  .heading a { border-radius: var(--radius-7); padding: var(--space-7) var(--space-10); text-decoration: none; }
+  .list { padding: 0; list-style: none; }
+  .list li { display: flex; flex-wrap: wrap; gap: var(--space-8) var(--space-16); align-items: center; padding: var(--space-8) 0; border-top: 1px solid var(--color-line); overflow-wrap: anywhere; }
+  .list li > div:first-child { flex: 1 1 180px; }
+  .list small { display: block; }
+  .form { display: grid; gap: var(--space-12); max-width: 640px; }
+  .form button { justify-self: start; }
+  .dialog { width: min(530px, 100% - 32px); border: 1px solid var(--color-line); border-radius: var(--radius-panel); padding: var(--space-18); overflow-wrap: anywhere; }
+  .dialog .actions { margin-top: var(--space-10); }
+}

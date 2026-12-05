@@ -1,4 +1,6 @@
-.editor { display: block; width: 100%; max-width: 100%; resize: vertical; min-height: 13rem; padding: 8px 10px; border: 1px solid #c5d0e0; border-radius: 7px; line-height: 1.5; font: 13px/1.55 ui-monospace, Consolas, monospace; }
-.toolbar, .check { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
-.toolbar { margin: 10px 0; }
-.preview { border-top: 1px solid var(--line); margin: 12px 0; padding-top: 12px; }
+@layer features {
+  .editor { display: block; width: 100%; max-width: 100%; resize: vertical; min-height: 13rem; padding: var(--space-8) var(--space-10); border: 1px solid var(--color-control-border); border-radius: var(--radius-7); line-height: 1.5; font: 13px/1.55 ui-monospace, Consolas, monospace; }
+  .toolbar, .check { display: flex; align-items: center; gap: var(--space-8) var(--space-12); flex-wrap: wrap; }
+  .toolbar { margin: var(--space-10) 0; }
+  .preview { border-top: 1px solid var(--color-line); margin: var(--space-12) 0; padding-top: var(--space-12); }
+}

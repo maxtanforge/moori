@@ -1,16 +1,19 @@
+import { createFeedback } from '../../i18n/feedback';
+import { t, formatMessage } from '../../i18n/locales';
+import { Notice } from '../../ui/components/Notice';
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
 import { APIError, describeError } from '../../api/client';
-import { operationStates, pending, submit, waitForOperation, type NodeIdentity, type Operation } from '../operations/nodeOperations';
+import { operationLabel, pending, submit, waitForOperation, type NodeIdentity, type Operation } from '../operations/nodeOperations';
 import { containerHealth, containerState, type Container } from './container';
 import styles from './ContainerDetails.module.css';
 
 const actions = [
-  { key: 'start', label: '启动', states: ['exited', 'created', 'dead'] },
-  { key: 'stop', label: '停止', states: ['running', 'paused', 'restarting'] },
-  { key: 'restart', label: '重启', states: ['running', 'restarting'] },
-  { key: 'pause', label: '暂停', states: ['running'] },
-  { key: 'resume', label: '恢复', states: ['paused'] },
-  { key: 'remove', label: '删除容器', states: ['exited', 'created', 'dead'] },
+  { key: 'start', label: 'inventory.start', states: ['exited', 'created', 'dead'] },
+  { key: 'stop', label: 'inventory.stop', states: ['running', 'paused', 'restarting'] },
+  { key: 'restart', label: 'inventory.restart', states: ['running', 'restarting'] },
+  { key: 'pause', label: 'inventory.pause', states: ['running'] },
+  { key: 'resume', label: 'inventory.resume', states: ['paused'] },
+  { key: 'remove', label: 'inventory.deleteContainer', states: ['exited', 'created', 'dead'] },
 ] as const;
 type Action = typeof actions[number];
 type Config = { environment: Record<string, string | null>; labels: Record<string, string> };
@@ -23,11 +26,11 @@ export function ContainerDetails(props: {
 }) {
   const [inspection, setInspection] = createSignal<Container>();
   const [configuration, setConfiguration] = createSignal<Config>();
-  const [configurationError, setConfigurationError] = createSignal('');
+  const [configurationError, setConfigurationError] = createFeedback();
   const [inspecting, setInspecting] = createSignal(false);
   const [operation, setOperation] = createSignal<Operation<Result>>();
   const [busy, setBusy] = createSignal(false);
-  const [failure, setFailure] = createSignal('');
+  const [failure, setFailure] = createFeedback();
   const [selected, setSelected] = createSignal<Action>();
   const [removed, setRemoved] = createSignal(false);
   const lifetime = new AbortController();
@@ -55,7 +58,7 @@ export function ContainerDetails(props: {
     const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(45000)]);
     const options = { action, target: props.target };
     const result = await waitForOperation(props.node, await submit<Result>(props.node, options, signal), signal);
-    if (result.state !== 'succeeded') throw new Error(result.error || '节点未返回容器信息。');
+    if (result.state !== 'succeeded') throw new Error(result.error || t('inventory.noContainerInfo'));
     return result.result;
   }
 
@@ -80,14 +83,13 @@ export function ContainerDetails(props: {
       if (!lifetime.signal.aborted) setConfiguration(result?.edit_config);
     } catch (error) {
       if (lifetime.signal.aborted) return;
-      setConfigurationError(describeError(error));
+      setConfigurationError(() => describeError(error));
       if (error instanceof APIError && error.status === 401) await props.confirmSession();
     }
   }
 
   let readGeneration = 0;
-  createEffect(() => {
-    const generation = props.node.generation;
+  createEffect(() => [props.node.generation, props.management, props.capabilities] as const, ([generation]) => {
     if (!generation || readGeneration === generation || !props.management) return;
     readGeneration = generation;
     if (supports('container.inspect')) void inspect();
@@ -96,7 +98,7 @@ export function ContainerDetails(props: {
 
   async function report(error: unknown) {
     if (lifetime.signal.aborted) return;
-    setFailure(describeError(error));
+    setFailure(() => describeError(error));
     if (error instanceof APIError && error.status === 401) await props.confirmSession();
   }
 
@@ -140,82 +142,82 @@ export function ContainerDetails(props: {
   }
 
   const detail = () => props.root + '/containers/' + props.target;
-  return <section class="panel" aria-label="容器详情">
-    <a href={props.root + '/containers'} onClick={event => props.navigate(event, props.root + '/containers')}>返回容器列表</a>
+  return <section class="panel" aria-label={t('inventory.details')}>
+    <a href={props.root + '/containers'} onClick={event => props.navigate(event, props.root + '/containers')}>{t('inventory.backContainers')}</a>
     <h2>{item()?.name || props.target.slice(0, 12)}</h2>
-    <Show when={!removed()} fallback={<p role="status">容器及其可写层已删除。</p>}>
-      <Show when={item()} fallback={<p role="status">{inspecting() ? '正在读取容器详情…' : '当前快照中没有此容器。'}</p>}>
+    <Show when={!removed()} fallback={<p role="status">{t('inventory.containerDeleted')}</p>}>
+      <Show when={item()} fallback={<p role="status">{inspecting() ? t('inventory.loadingContainer') : t('inventory.noContainer')}</p>}>
         {container => <>
           <dl class={styles.facts}>
-            <div><dt>容器 ID</dt><dd><code>{props.target}</code></dd></div>
-            <div><dt>镜像</dt><dd>{container().image || '—'}</dd></div>
-            <div><dt>运行状态</dt><dd>{containerState(container())}</dd></div>
-            <div><dt>健康检查</dt><dd>{containerHealth(container())}</dd></div>
-            <Show when={container().compose_project}><div><dt>Compose 项目</dt><dd>{container().compose_project}</dd></div></Show>
-            <Show when={container().networks?.length}><div><dt>网络</dt><dd>{container().networks?.join('、')}</dd></div></Show>
+            <div><dt>{t('inventory.containerId')}</dt><dd><code>{props.target}</code></dd></div>
+            <div><dt>{t('inventory.image')}</dt><dd>{container().image || '—'}</dd></div>
+            <div><dt>{t('inventory.runtimeState')}</dt><dd>{containerState(container())}</dd></div>
+            <div><dt>{t('inventory.health')}</dt><dd>{containerHealth(container())}</dd></div>
+            <Show when={container().compose_project}><div><dt>{t('inventory.composeProject')}</dt><dd>{container().compose_project}</dd></div></Show>
+            <Show when={container().networks?.length}><div><dt>{t('compose.network')}</dt><dd>{container().networks?.join(t('common.listSeparator'))}</dd></div></Show>
           </dl>
           <div class={styles.actions}>
-            <a href={detail() + '/logs'} onClick={event => props.navigate(event, detail() + '/logs')}>查看日志</a>
-            <a href={detail() + '/monitor'} onClick={event => props.navigate(event, detail() + '/monitor')}>监控</a>
+            <a href={detail() + '/logs'} onClick={event => props.navigate(event, detail() + '/logs')}>{t('deploy.viewLogs')}</a>
+            <a href={detail() + '/monitor'} onClick={event => props.navigate(event, detail() + '/monitor')}>{t('inventory.monitor')}</a>
             <Show when={container().state === 'running' && props.management && (props.node.id === 'local' || props.capabilities?.includes('stream.terminal/1'))}>
-              <a href={detail() + '/term'} onClick={event => props.navigate(event, detail() + '/term')}>打开终端</a>
+              <a href={detail() + '/term'} onClick={event => props.navigate(event, detail() + '/term')}>{t('inventory.terminal')}</a>
             </Show>
             <Show when={!container().compose_project && props.management}>
-              <a href={'/ui/pipelines/new?' + new URLSearchParams({ node: props.node.id, generation: String(props.node.generation), container: props.target })}>配置流水线</a>
-              <a href={'/ui/webhooks/new?' + new URLSearchParams({ node: props.node.id, container: container().name, image: container().image })}>创建 Webhook</a>
+              <a href={'/pipelines/new?' + new URLSearchParams({ node: props.node.id, generation: String(props.node.generation), container: props.target })}>{t('inventory.configurePipeline')}</a>
+              <a href={'/webhooks/new?' + new URLSearchParams({ node: props.node.id, container: container().name, image: container().image })}>{t('inventory.createHook')}</a>
             </Show>
             <Show when={!container().compose_project}>
-              <a href={detail() + '/deployments'} onClick={event => props.navigate(event, detail() + '/deployments')}>部署记录</a>
+              <a href={detail() + '/deployments'} onClick={event => props.navigate(event, detail() + '/deployments')}>{t('deploy.history')}</a>
             </Show>
             <Show when={!container().compose_project && props.management && supports('container.edit-config')}>
-              <a href={detail() + '/specs'} onClick={event => props.navigate(event, detail() + '/specs')}>维护配置</a>
+              <a href={detail() + '/specs'} onClick={event => props.navigate(event, detail() + '/specs')}>{t('inventory.configure')}</a>
             </Show>
             <Show when={!container().compose_project && props.management && supports('container.replace')}>
-              <a href={detail() + '/redeploy'} onClick={event => props.navigate(event, detail() + '/redeploy')}>重新部署</a>
+              <a href={detail() + '/redeploy'} onClick={event => props.navigate(event, detail() + '/redeploy')}>{t('deploy.redeploy')}</a>
             </Show>
             <For each={visibleActions()}>{action => <button type="button" disabled={!props.management || busy() || !!(operation() && pending(operation()!))}
-              class={action.key === 'remove' ? styles.danger : undefined} onClick={event => begin(action, event)}>{action.label}</button>}</For>
+              class={action.key === 'remove' ? styles.danger : undefined} onClick={event => begin(action, event)}>{t(action.label)}</button>}</For>
           </div>
           <Show when={container().mounts?.length}>
-            <h3>挂载</h3>
+            <h3>{t('inventory.mounts')}</h3>
             <ul class={styles.mounts}><For each={container().mounts}>{mount => <li>
-              <code>{mount.name || mount.source}</code> → <code>{mount.destination}</code> · {mount.read_only ? '只读' : '读写'}
+              <code>{mount.name || mount.source}</code> → <code>{mount.destination}</code> · {mount.read_only ? t('inventory.readOnly') : t('inventory.readWrite')}
             </li>}</For></ul>
           </Show>
         </>}
       </Show>
       <Show when={configuration()}>{config => <div class={styles.configuration}>
-        <h3>环境变量</h3>
-        <dl class={styles.keyValues}><For each={Object.entries(config().environment || {}).sort()} fallback={<p>暂无环境变量。</p>}>
-          {([name, value]) => <div><dt>{name}</dt><dd>{value ?? '已隐藏'}</dd></div>}
+        <h3>{t('inventory.env')}</h3>
+        <dl class={styles.keyValues}><For each={Object.entries(config().environment || {}).sort()} fallback={<p>{t('inventory.noVariables')}</p>}>
+          {([name, value]) => <div><dt>{name}</dt><dd>{value ?? t('inventory.hidden')}</dd></div>}
         </For></dl>
-        <h3>标签</h3>
-        <dl class={styles.keyValues}><For each={Object.entries(config().labels || {}).sort()} fallback={<p>暂无标签。</p>}>
+        <h3>{t('inventory.labels')}</h3>
+        <dl class={styles.keyValues}><For each={Object.entries(config().labels || {}).sort()} fallback={<p>{t('inventory.noLabels')}</p>}>
           {([name, value]) => <div><dt>{name}</dt><dd>{value}</dd></div>}
         </For></dl>
       </div>}</Show>
-      <Show when={configurationError()}><p class="error" role="alert">配置读取失败。{configurationError()}</p></Show>
+      <Show when={configurationError()}><Notice>{t('inventory.configFailed')}{configurationError()}</Notice></Show>
     </Show>
     <Show when={operation()}>{job => <div class={styles.progress}>
-      <p role="status">{operationStates[job().state]}{job().waiting_reason ? ' · ' + job().waiting_reason : ''} · <a href={props.root + '/operations/' + job().id} onClick={event => props.navigate(event, props.root + '/operations/' + job().id)}><code>{job().id}</code></a></p>
-      <Show when={job().error}><p class="error" role="alert">{job().error}</p></Show>
-      <Show when={!busy() && pending(job()) && selected()}>{action => <button type="button" onClick={() => void watch(action(), job())}>继续查询操作结果</button>}</Show>
+      <p role="status">{operationLabel(job().state)}{job().waiting_reason ? ' · ' + job().waiting_reason : ''} · <a href={props.root + '/operations/' + job().id} onClick={event => props.navigate(event, props.root + '/operations/' + job().id)}><code>{job().id}</code></a></p>
+      <Show when={job().error}><Notice>{job().error}</Notice></Show>
+      <Show when={!busy() && pending(job()) && selected()}>{action => <button type="button" onClick={() => void watch(action(), job())}>{t('inventory.resumeOperation')}</button>}</Show>
     </div>}</Show>
-    <Show when={failure()}><p class="error" role="alert">{failure()}</p></Show>
+    <Show when={failure()}><Notice>{failure()}</Notice></Show>
     <dialog ref={confirmation} class={styles.dialog} aria-labelledby="confirm-container-operation"
       onClose={() => opener?.focus()}>
-      <h2 id="confirm-container-operation">{selected()?.label} · {item()?.name}</h2>
-      <p>{selected()?.key === 'remove' ? '容器及其可写层将被删除。挂载卷、镜像和网络保留。' : '这一操作会影响正在使用该容器的服务。'}</p>
+      <h2 id="confirm-container-operation">{selected() && t(selected()!.label)} · {item()?.name}</h2>
+      <p>{selected()?.key === 'remove' ? t('inventory.deleteImpact') : t('inventory.serviceImpact')}</p>
       <Show when={selected()?.key === 'remove' && item()?.mounts?.length}>
         <ul><For each={item()?.mounts}>{mount => <li><code>{mount.name || mount.source}</code> → <code>{mount.destination}</code></li>}</For></ul>
       </Show>
       <div class={styles.actions}>
-        <button type="button" autofocus onClick={() => confirmation?.close()}>取消</button>
+        <button type="button" autofocus onClick={() => confirmation?.close()}>{t('common.cancel')}</button>
         <button type="button" class={selected()?.key === 'remove' ? styles.danger : 'primary'} onClick={() => {
           const action = selected();
           confirmation?.close();
           if (action) void watch(action);
-        }}>确认{selected()?.label}</button>
+        }}>{selected() && formatMessage('inventory.confirmAction', { action: t(selected()!.label) })}</button>
       </div>
     </dialog>
   </section>;

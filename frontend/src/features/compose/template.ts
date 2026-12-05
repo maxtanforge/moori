@@ -9,7 +9,7 @@ export type TemplateInput = { name?: string; description?: string; compose?: str
 export type TemplateRoute = { kind: 'create' } | { kind: 'version'; id: string } | { kind: 'deploy'; id: string; version: number };
 export type DeploymentNode = { agent: string; generation: number };
 export type Adoption = { node: DeploymentNode; volumes?: Record<string, string>; networks?: Record<string, string> };
-export const templatesPath = '/ui/templates';
+export const templatesPath = '/templates';
 export const templatesAPI = '/api/v1/compose-templates';
 export const templateVersionPath = (item: Template, version: Version) =>
   templatesPath + '/' + encodeURIComponent(item.id) + '/versions/' + version.version + '/deploy';

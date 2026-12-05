@@ -39,9 +39,13 @@ import (
 	"github.com/maxtanforge/moori/internal/transport/imagearchive"
 	"github.com/maxtanforge/moori/internal/transport/nodeidentity"
 	"github.com/maxtanforge/moori/internal/transport/nodetunnel"
+	"github.com/maxtanforge/moori/internal/version"
 )
 
 func run(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "version" {
+		return version.Command(ctx, args, os.Stdout)
+	}
 	if len(args) == 1 && args[0] == "supervise-upgrade" {
 		return selfupgrade.Supervise(ctx)
 	}

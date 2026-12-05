@@ -1,4 +1,9 @@
-import { For, Show, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
+import { createFeedback } from '../../i18n/feedback';
+import { PageHeader } from '../../ui/components/PageHeader';
+import { formatMessage, t } from '../../i18n/locales';
+import { Notice } from '../../ui/components/Notice';
+import type { JSX } from '@solidjs/web';
+import { For, Show, createSignal, onCleanup, onSettled } from 'solid-js';
 import { APIError, describeError, request } from '../../api/client';
 import styles from './AlertSettings.module.css';
 
@@ -10,8 +15,8 @@ type Target = { id: string; url: string; created_at: string; created_by: string 
 const policyAPI = '/api/v1/alert-settings';
 const targetsAPI = '/api/v1/alert-targets';
 const targetLimit = 10;
-const thresholdFields = [['cpu_percent', 'CPU 阈值（%）', 100], ['memory_percent', '内存阈值（%）', 100],
-  ['sustained_seconds', '持续超过（秒）', 3600]] as const;
+const thresholdFields = [['cpu_percent', 'alert.cpuThreshold', 100], ['memory_percent', 'alert.memoryThreshold', 100],
+  ['sustained_seconds', 'alert.sustainedFor', 3600]] as const;
 
 export function AlertSettings(props: { confirmSession: () => Promise<void> }) {
   const [policy, setPolicy] = createSignal<Policy>();
@@ -20,7 +25,7 @@ export function AlertSettings(props: { confirmSession: () => Promise<void> }) {
   const [saving, setSaving] = createSignal(false);
   const [draft, setDraft] = createSignal<{ remove?: Target }>();
   const [issue, setIssue] = createSignal('');
-  const [formIssue, setFormIssue] = createSignal('');
+  const [formIssue, setFormIssue] = createFeedback();
   const [notice, setNotice] = createSignal('');
   const lifetime = new AbortController();
   onCleanup(() => lifetime.abort());
@@ -74,12 +79,12 @@ export function AlertSettings(props: { confirmSession: () => Promise<void> }) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     const body = Object.fromEntries(thresholdFields.map(([name]) => [name, Number(fields.get(name))]));
-    void mutate(() => request(policyAPI, { method: 'PUT', body, signal: lifetime.signal }), '告警阈值已保存。');
+    void mutate(() => request(policyAPI, { method: 'PUT', body, signal: lifetime.signal }), t('alert.savedThresholds'));
   };
 
   function restore() {
-    if (!window.confirm('恢复默认告警阈值？')) return;
-    void mutate(() => request(policyAPI, { method: 'DELETE', signal: lifetime.signal }), '已恢复默认阈值。');
+    if (!window.confirm(t('alert.resetPrompt'))) return;
+    void mutate(() => request(policyAPI, { method: 'DELETE', signal: lifetime.signal }), t('alert.resetDone'));
   }
 
   function open(trigger: HTMLElement, remove?: Target) {
@@ -95,7 +100,7 @@ export function AlertSettings(props: { confirmSession: () => Promise<void> }) {
     if (!mode) return;
     if (mode.remove) {
       const path = targetsAPI + '/' + encodeURIComponent(mode.remove.id);
-      void mutate(() => request(path, { method: 'DELETE', signal: lifetime.signal }), '通知目标已删除。', true);
+      void mutate(() => request(path, { method: 'DELETE', signal: lifetime.signal }), t('alert.removedTarget'), true);
       return;
     }
     const value = String(new FormData(event.currentTarget).get('url') || '').trim();
@@ -103,56 +108,56 @@ export function AlertSettings(props: { confirmSession: () => Promise<void> }) {
       const url = new URL(value);
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash) throw new Error();
     } catch {
-      setFormIssue('请输入不含凭据和片段的 HTTP 或 HTTPS 地址。');
+      setFormIssue(() => t('alert.urlRule'));
       return;
     }
     void mutate(async () => { await request(targetsAPI, { method: 'POST', body: { url: value }, signal: lifetime.signal }); },
-      '通知目标已添加。', true);
+      t('alert.addedTarget'), true);
   };
 
-  onMount(() => void refresh());
+  onSettled(() => void refresh());
 
   return <>
-    <header class={styles.heading}><h1>告警通知</h1><button type="button" disabled={loading() || saving()} onClick={() => void refresh()}>刷新</button></header>
-    <Show when={issue()}><p role="alert" class="error">{issue()}</p></Show>
+    <PageHeader class={styles.heading} title={t('nav.alerts')}><button type="button" disabled={loading() || saving()} onClick={() => void refresh()}>{t('pipeline.refresh')}</button></PageHeader>
+    <Show when={issue()}><Notice>{issue()}</Notice></Show>
     <Show when={notice()}><p role="status">{notice()}</p></Show>
-    <Show when={policy()} keyed fallback={<p role="status">{loading() ? '正在读取告警设置…' : ''}</p>}>{settings =>
+    <Show when={policy()} keyed fallback={<p role="status">{loading() ? t('alert.loading') : ''}</p>}>{settings =>
       <section class="panel">
-        <h2>告警阈值</h2>
-        <p>{settings.custom ? '当前使用自定义阈值。' : '当前使用默认阈值。'}</p>
-        <Show when={!settings.enabled}><p class="muted">节点监控未启用，告警通知暂不运行。</p></Show>
+        <h2>{t('alert.thresholds')}</h2>
+        <p>{settings.custom ? t('alert.custom') : t('alert.defaults')}</p>
+        <Show when={!settings.enabled}><p class="muted">{t('alert.disabled')}</p></Show>
         <form class={styles.form} onSubmit={save} method="post">
-          <For each={thresholdFields}>{([name, label, max]) => <label>{label}
-            <input name={name} type="number" min="1" max={max} step="1" required value={settings[name]} disabled={saving()} />
+          <For each={thresholdFields}>{([name, label, max]) => <label>{t(label)}
+            <input name={name} type="number" min="1" max={max} step="1" required defaultValue={settings[name]} disabled={saving()} />
           </label>}</For>
-          <div class={styles.actions}><button type="submit" class="primary" disabled={loading() || saving()}>保存阈值</button>
-            <Show when={settings.custom}><button type="button" disabled={loading() || saving()} onClick={restore}>恢复默认阈值</button></Show>
+          <div class={styles.actions}><button type="submit" class="primary" disabled={loading() || saving()}>{t('alert.saveThresholds')}</button>
+            <Show when={settings.custom}><button type="button" disabled={loading() || saving()} onClick={restore}>{t('alert.restoreThresholds')}</button></Show>
           </div>
         </form>
       </section>
     }</Show>
     <section class={'panel ' + styles.targets}>
-      <div class={styles.heading}><h2>通知目标（{targets().length} / {targetLimit}）</h2>
+      <div class={styles.heading}><h2>{formatMessage('alert.countTargets', { count: targets().length, limit: targetLimit })}</h2>
         <button type="button" disabled={loading() || saving() || !policy() || targets().length >= targetLimit}
-          onClick={event => open(event.currentTarget)}>添加通知目标</button>
+          onClick={event => open(event.currentTarget)}>{t('alert.addTarget')}</button>
       </div>
-      <ul><For each={targets()} fallback={<li>尚未配置通知目标。</li>}>{target => <li>
-        <div><code>{target.url}</code><small>{target.created_by === 'environment' ? '环境迁移' : target.created_by}</small></div>
-        <button type="button" disabled={loading() || saving()} onClick={event => open(event.currentTarget, target)}>删除</button>
+      <ul><For each={targets()} fallback={<li>{t('alert.empty')}</li>}>{target => <li>
+        <div><code>{target.url}</code><small>{target.created_by === 'environment' ? t('alert.migrated') : target.created_by}</small></div>
+        <button type="button" disabled={loading() || saving()} onClick={event => open(event.currentTarget, target)}>{t('inventory.delete')}</button>
       </li>}</For></ul>
     </section>
     <dialog ref={dialog} class={styles.dialog} aria-labelledby="alert-target-heading"
       onCancel={event => { if (saving()) event.preventDefault(); }}
       onClose={() => { setDraft(undefined); opener?.focus(); }}>
       <Show when={draft()} keyed>{current => <form onSubmit={sendTarget} method="post">
-        <h2 id="alert-target-heading">{current.remove ? '删除通知目标' : '添加通知目标'}</h2>
-        <Show when={current.remove} fallback={<label>Webhook 地址<input name="url" type="url" required maxlength="512"
+        <h2 id="alert-target-heading">{current.remove ? t('alert.deleteTarget') : t('alert.addTarget')}</h2>
+        <Show when={current.remove} fallback={<label>{t('alert.url')}<input name="url" type="url" required maxlength="512"
           autocomplete="off" placeholder="https://hooks.example.com/alert" /></label>}>{target =>
-          <p><code>{target().url}</code> 将停止接收告警通知。</p>
+          <p><code>{target().url}</code> {t('alert.stopReceiving')}</p>
         }</Show>
-        <Show when={formIssue()}><p role="alert" class="error">{formIssue()}</p></Show>
-        <div class={styles.actions}><button type="button" autofocus disabled={saving()} onClick={() => dialog?.close()}>取消</button>
-          <button type="submit" class="primary" disabled={saving()}>{current.remove ? '确认删除' : '添加'}</button></div>
+        <Show when={formIssue()}><Notice>{formIssue()}</Notice></Show>
+        <div class={styles.actions}><button type="button" autofocus disabled={saving()} onClick={() => dialog?.close()}>{t('common.cancel')}</button>
+          <button type="submit" class="primary" disabled={saving()}>{current.remove ? t('pipeline.confirmDelete') : t('alert.add')}</button></div>
       </form>}</Show>
     </dialog>
   </>;

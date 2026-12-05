@@ -6,7 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/maxtanforge/moori/internal/platform/datadirlock"
 	"log/slog"
 	"net"
 	"net/http"
@@ -16,6 +15,8 @@ import (
 	"syscall"
 	"time"
 
+	framehealth "github.com/maxtanforge/go-frame/health"
+	healthhttp "github.com/maxtanforge/go-frame/http/health"
 	"github.com/maxtanforge/go-frame/http/server"
 
 	"github.com/maxtanforge/moori/internal/control/ci"
@@ -26,6 +27,7 @@ import (
 	"github.com/maxtanforge/moori/internal/control/observability"
 	"github.com/maxtanforge/moori/internal/control/storage"
 	controlweb "github.com/maxtanforge/moori/internal/control/web"
+	"github.com/maxtanforge/moori/internal/platform/datadirlock"
 	"github.com/maxtanforge/moori/internal/platform/execlog"
 	"github.com/maxtanforge/moori/internal/platform/maintenance"
 	"github.com/maxtanforge/moori/internal/platform/sqlite"
@@ -33,11 +35,15 @@ import (
 	"github.com/maxtanforge/moori/internal/transport/imagearchive"
 	"github.com/maxtanforge/moori/internal/transport/logstream"
 	"github.com/maxtanforge/moori/internal/transport/nodeidentity"
+	"github.com/maxtanforge/moori/internal/version"
 )
 
 func defaultDB() string { return sqlite.DefaultPath("moori.db") }
 
 func run(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "version" {
+		return version.Command(ctx, args, os.Stdout)
+	}
 	if len(args) == 0 {
 		return errors.New(controlUsage)
 	}
@@ -63,7 +69,9 @@ func run(ctx context.Context, args []string) error {
 	}
 }
 
-func serve(ctx context.Context, args []string) error {
+func serve(parent context.Context, args []string) error {
+	ctx, stop := context.WithCancel(parent)
+	defer stop()
 	f := flag.NewFlagSet("serve", flag.ContinueOnError)
 	retention := f.Duration("outbox-retention", 30*24*time.Hour, "undelivered notification and deployment audit retention; 0 disables pruning")
 	templateVersions := f.Int("template-version-retention", 0, "keep the newest N versions per console template; 0 keeps all versions")
@@ -154,16 +162,25 @@ func serve(ctx context.Context, args []string) error {
 	}
 	mux := http.NewServeMux()
 	controlweb.Mount(mux)
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
-		if err := store.CheckDatabase(ctx); err != nil {
+	readiness, err := framehealth.New(framehealth.Options{
+		Timeout: 2 * time.Second,
+		Checks:  []framehealth.Check{{Name: "control-database", Probe: store.CheckDatabase}},
+	})
+	if err != nil {
+		return err
+	}
+	mux.Handle("GET /api/livez", healthhttp.NewLiveness(readiness))
+	mux.Handle("GET /api/readyz", healthhttp.NewReadiness(readiness))
+	healthHandler := func(w http.ResponseWriter, r *http.Request) {
+		if readiness.Readiness(r.Context()).Status != "ready" {
 			http.Error(w, "control database unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok\n"))
-	})
+	}
+	mux.HandleFunc("GET /api/healthz", healthHandler)
+	mux.HandleFunc("GET /healthz", healthHandler)
 	archives := new(imagearchive.Relay)
 	automaticSecretKey := *secretPath == ""
 	if automaticSecretKey {
@@ -186,15 +203,9 @@ func serve(ctx context.Context, args []string) error {
 	mountAgentTransport(ctx, mux, store, authority, keyForSecrets, archives, execBroker, liveLogs, dispatch.EndpointOptions{Logs: logs, Health: health, NodeState: nodeState, AbortArchive: archives.Abort})
 	human.MountRegistries(mux, store, keyForSecrets)
 	human.MountImageArchives(mux, store, archives)
-	mux.Handle("POST /api/v1/deployments", ci.Handler{Store: store})
 	ci.MountContainerWebhooks(mux, store)
 	ci.MountContainerDeployments(mux, store)
-	mux.Handle("GET /api/v1/deployments/{id}", ci.Handler{Store: store})
-	mux.Handle("POST /api/v1/deployments/{id}/cancel", ci.Handler{Store: store})
-	mux.HandleFunc("POST /api/v1/deployments/{id}/rollback", ci.Handler{Store: store}.Rollback)
-	mux.HandleFunc("POST /api/v1/releases", ci.Handler{Store: store}.Publish)
 	mux.HandleFunc("GET /api/v1/projects/{project}/targets/{target}/releases/{release}", ci.Handler{Store: store}.ReadRelease)
-	mux.HandleFunc("GET /api/v1/deployments/{id}/logs", ci.Handler{Store: store, Logs: logs}.Output)
 	if *hooks != "" {
 		bindings, err := loadGiteaBindings(*hooks)
 		if err != nil {
@@ -246,7 +257,7 @@ func serve(ctx context.Context, args []string) error {
 	human.MountContainerTerminal(mux, store, execBroker, local.startTerminal)
 	const readHeaderTimeout = 5 * time.Second
 	const readTimeout = 15 * time.Second
-	srv, err := server.NewWithOptions(*addr, mux, server.Options{
+	srv, err := server.NewWithOptions(*addr, publicHTTP(mux, ci.Handler{Store: store, Logs: logs}), server.Options{
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		IdleTimeout:       readTimeout,
@@ -258,27 +269,10 @@ func serve(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("configure control HTTP server: %w", err)
 	}
-	ended := make(chan error, 1)
-	go func() { ended <- srv.Serve(listener) }()
-	select {
-	case err := <-local.done:
-		_ = srv.Close()
-		if ctx.Err() != nil {
-			return nil
-		}
-		return fmt.Errorf("built-in executor stopped: %w", err)
-	case err := <-ended:
-		return err
-	case <-ctx.Done():
-		// Allow a newly accepted connection to reach its header deadline before
-		// net/http finishes draining idle connections.
-		shutdown, cancel := context.WithTimeout(context.Background(), readHeaderTimeout+3*time.Second)
-		defer cancel()
-		if err := srv.Shutdown(shutdown); err != nil {
-			return errors.Join(err, srv.Close())
-		}
-		return nil
-	}
+	return runControlService(ctx, srv, listener, local.done, readHeaderTimeout+3*time.Second, func() {
+		readiness.SetReady(false)
+		stop()
+	})
 }
 
 func main() {

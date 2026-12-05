@@ -5,12 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
-	"mime"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/maxtanforge/go-frame/concurrency"
+	"github.com/maxtanforge/go-frame/http/httperror"
+	"github.com/maxtanforge/go-frame/http/request"
 	"golang.org/x/time/rate"
 
 	"github.com/maxtanforge/moori/internal/control/observability"
@@ -29,7 +30,7 @@ type handler struct {
 	agentInvitation   func(string) string
 	store             *storage.Store
 	passwordRate      *rate.Limiter
-	passwordWorkers   chan struct{}
+	passwordWorkers   *concurrency.Limiter
 	logs              *execlog.Store
 	health            *observability.Store
 	nodeState         *observability.Store
@@ -49,7 +50,11 @@ type ViewOptions struct {
 }
 
 func Mount(mux *http.ServeMux, store *storage.Store, views ViewOptions) {
-	h := &handler{store: store, agentInvitation: views.AgentInvitation, passwordRate: rate.NewLimiter(2, 8), passwordWorkers: make(chan struct{}, 1), logs: views.Logs, health: views.Health, nodeState: views.NodeState, localExecution: views.LocalExecution, localMessage: views.LocalMessage, runLocalOperation: views.RunLocalOperation}
+	workers, err := concurrency.NewBoundedLimiter(1, 0)
+	if err != nil {
+		panic(err)
+	}
+	h := &handler{store: store, agentInvitation: views.AgentInvitation, passwordRate: rate.NewLimiter(2, 8), passwordWorkers: workers, logs: views.Logs, health: views.Health, nodeState: views.NodeState, localExecution: views.LocalExecution, localMessage: views.LocalMessage, runLocalOperation: views.RunLocalOperation}
 	mux.HandleFunc("GET /api/v1/auth/setup", h.guard(h.setupStatus))
 	mux.HandleFunc("POST /api/v1/auth/setup", h.guard(h.setup))
 	mux.HandleFunc("POST /api/v1/auth/account", h.guard(h.account))
@@ -127,17 +132,15 @@ func (h *handler) guard(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func (h *handler) passwordWork(w http.ResponseWriter) bool {
+func (h *handler) passwordWork(w http.ResponseWriter) func() {
 	if h.passwordRate.Allow() {
-		select {
-		case h.passwordWorkers <- struct{}{}:
-			return true
-		default:
+		if release, ok := h.passwordWorkers.TryAcquire(); ok {
+			return release
 		}
 	}
 	w.Header().Set("Retry-After", "1")
 	writeErrorEnvelope(w, http.StatusTooManyRequests, "rate_limited", "try again shortly")
-	return false
+	return nil
 }
 
 func (h *handler) login(w http.ResponseWriter, r *http.Request) {
@@ -145,10 +148,14 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 		Username string `json:"username"`
 		Password string `json:"password"`
 	}
-	if !decode(w, r, &body) || !h.passwordWork(w) {
+	if !decode(w, r, &body) {
 		return
 	}
-	defer func() { <-h.passwordWorkers }()
+	release := h.passwordWork(w)
+	if release == nil {
+		return
+	}
+	defer release()
 	token, err := h.store.LoginHuman(r.Context(), body.Username, body.Password, sessionTTL)
 	if errors.Is(err, storage.ErrForbidden) {
 		writeErrorEnvelope(w, http.StatusUnauthorized, "unauthorized", "登录失败。请核对账号和密码，或稍后重试。")
@@ -209,10 +216,14 @@ func (h *handler) password(w http.ResponseWriter, r *http.Request) {
 		Current     string `json:"current"`
 		Replacement string `json:"replacement"`
 	}
-	if !decode(w, r, &body) || !h.passwordWork(w) {
+	if !decode(w, r, &body) {
 		return
 	}
-	defer func() { <-h.passwordWorkers }()
+	release := h.passwordWork(w)
+	if release == nil {
+		return
+	}
+	defer release()
 	if err := h.store.ChangeHumanPassword(r.Context(), id, body.Current, body.Replacement); err != nil {
 		writeError(w, err)
 		return
@@ -247,22 +258,31 @@ func (h *handler) setSession(w http.ResponseWriter, r *http.Request, token strin
 	http.SetCookie(w, &http.Cookie{Name: name, Value: token, Path: "/", Secure: name == cookieName, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: age})
 }
 
-func decode(w http.ResponseWriter, r *http.Request, body any) bool {
-	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || media != "application/json" {
-		http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
+func decode[T any](w http.ResponseWriter, r *http.Request, body *T) bool {
+	return decodeBody(w, r, body, 8192)
+}
+
+func decodeTemplate[T any](w http.ResponseWriter, r *http.Request, body *T) bool {
+	// The compiler limits decoded Compose to 256 KiB. JSON escaping may expand it sixfold.
+	return decodeBody(w, r, body, 2<<20)
+}
+
+func decodeBody[T any](w http.ResponseWriter, r *http.Request, body *T, limit int64) bool {
+	// Payloads include arbitrary user environment maps and Docker labels. Retain the
+	// byte budget as the size limit rather than constraining them to 64 object keys.
+	input, err := request.DecodeJSON[T](w, r, request.DecodeOptions{
+		MaxBytes: limit, MaxFields: int(limit), MaxItems: int(limit), MaxDepth: 10000,
+	})
+	if err != nil {
+		var public *httperror.Error
+		if errors.As(err, &public) && public.Status >= 400 && public.Status < 500 {
+			writeErrorEnvelope(w, public.Status, "invalid", public.Message)
+		} else {
+			writeError(w, err)
+		}
 		return false
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(body); err != nil {
-		http.Error(w, "invalid JSON request", http.StatusBadRequest)
-		return false
-	}
-	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
-		http.Error(w, "expected one JSON request", http.StatusBadRequest)
-		return false
-	}
+	*body = input
 	return true
 }
 

@@ -9,15 +9,25 @@ import (
 // Old bookmarks redirect to the current workspace. API, Agent, and webhook
 // namespaces continue to be handled by their own mux registrations.
 func mountConsoleAliases(mux *http.ServeMux) {
+	mux.HandleFunc("GET /ui/{rest...}", func(w http.ResponseWriter, r *http.Request) {
+		next := strings.TrimPrefix(r.URL.EscapedPath(), "/ui")
+		switch strings.SplitN(strings.TrimPrefix(next, "/"), "/", 2)[0] {
+		case "nodes", "pipelines", "projects", "account", "audit", "users", "alerts", "registries", "webhooks", "templates":
+			redirectConsole(w, r, next, nil)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
 	for old, next := range map[string]string{
-		"/account": "/ui/account", "/console": "/ui/projects", "/environments": "/ui/nodes",
-		"/monitoring": "/ui/nodes", "/settings": "/ui/registries", "/management": "/ui/registries",
-		"/settings/registries": "/ui/registries", "/settings/users": "/ui/users",
-		"/settings/audit": "/ui/audit", "/settings/alerts": "/ui/alerts",
-		"/settings/webhooks": "/ui/webhooks", "/settings/webhooks/new": "/ui/webhooks/new",
-		"/settings/ci": "/ui/pipelines", "/settings/ci-tokens": "/ui/pipelines/tokens",
-		"/settings/ci/new": "/ui/pipelines/new", "/settings/ci/workflow": "/ui/pipelines/workflow",
-		"/settings/compose-templates": "/ui/templates", "/settings/compose-templates/new": "/ui/templates/new",
+		"/console": "/projects", "/environments": "/nodes",
+		"/monitoring": "/nodes", "/settings": "/registries", "/management": "/registries",
+		"/settings/registries": "/registries", "/settings/users": "/users",
+		"/settings/audit": "/audit", "/settings/alerts": "/alerts",
+		"/settings/webhooks": "/webhooks", "/settings/webhooks/new": "/webhooks/new",
+		"/settings/ci": "/pipelines", "/settings/ci-tokens": "/pipelines/tokens",
+		"/settings/ci/new": "/pipelines/new", "/settings/ci/workflow": "/pipelines/workflow",
+		"/settings/compose-templates": "/templates", "/settings/compose-templates/new": "/templates/new",
 	} {
 		mux.HandleFunc("GET "+old, func(w http.ResponseWriter, r *http.Request) {
 			redirectConsole(w, r, next, nil)
@@ -28,7 +38,7 @@ func mountConsoleAliases(mux *http.ServeMux) {
 			http.NotFound(w, r)
 			return
 		}
-		redirectConsole(w, r, "/ui/nodes/"+r.PathValue("id")+"/overview", nil)
+		redirectConsole(w, r, "/nodes/"+r.PathValue("id")+"/overview", nil)
 	})
 	mux.HandleFunc("GET /node/{id}/{route...}", func(w http.ResponseWriter, r *http.Request) {
 		id, route := r.PathValue("id"), r.PathValue("route")
@@ -58,7 +68,7 @@ func mountConsoleAliases(mux *http.ServeMux) {
 				return
 			}
 		}
-		redirectConsole(w, r, "/ui/nodes/"+id+"/"+strings.Join(parts, "/"), query)
+		redirectConsole(w, r, "/nodes/"+id+"/"+strings.Join(parts, "/"), query)
 	})
 	for _, mode := range []string{"edit", "redeploy"} {
 		mux.HandleFunc("GET /deployment/{project}/{deployment}/"+mode, func(w http.ResponseWriter, r *http.Request) {
@@ -67,7 +77,7 @@ func mountConsoleAliases(mux *http.ServeMux) {
 				http.NotFound(w, r)
 				return
 			}
-			redirectConsole(w, r, "/ui/projects/"+project+"/deployments/"+deployment+"/"+mode, nil)
+			redirectConsole(w, r, "/projects/"+project+"/deployments/"+deployment+"/"+mode, nil)
 		})
 	}
 	for _, suffix := range []string{"", "/edit"} {
@@ -77,7 +87,7 @@ func mountConsoleAliases(mux *http.ServeMux) {
 				http.NotFound(w, r)
 				return
 			}
-			redirectConsole(w, r, "/ui/pipelines/environments/"+project+"/"+target+suffix, nil)
+			redirectConsole(w, r, "/pipelines/environments/"+project+"/"+target+suffix, nil)
 		})
 	}
 	for _, prefix := range []string{"/settings/ci/apps/{project}", "/settings/ci/apps/{project}/new"} {
@@ -87,7 +97,7 @@ func mountConsoleAliases(mux *http.ServeMux) {
 				http.NotFound(w, r)
 				return
 			}
-			next := "/ui/pipelines"
+			next := "/pipelines"
 			if strings.HasSuffix(prefix, "/new") {
 				next += "/new"
 			}
@@ -103,7 +113,7 @@ func mountConsoleAliases(mux *http.ServeMux) {
 			http.NotFound(w, r)
 			return
 		}
-		redirectConsole(w, r, "/ui/pipelines/new", url.Values{"node": {id}, "generation": {generation}, "container": {container}})
+		redirectConsole(w, r, "/pipelines/new", url.Values{"node": {id}, "generation": {generation}, "container": {container}})
 	})
 	for _, tail := range []string{"new", "{version}/deploy", "{version}/deploy-adopted"} {
 		mux.HandleFunc("GET /settings/compose-templates/{template}/versions/"+tail, func(w http.ResponseWriter, r *http.Request) {
@@ -112,7 +122,7 @@ func mountConsoleAliases(mux *http.ServeMux) {
 				http.NotFound(w, r)
 				return
 			}
-			next := "/ui/templates/" + id + "/versions/"
+			next := "/templates/" + id + "/versions/"
 			if tail == "new" {
 				next += "new"
 			} else {

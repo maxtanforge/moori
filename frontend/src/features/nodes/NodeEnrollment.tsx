@@ -1,10 +1,14 @@
-import { Show, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
+import { createFeedback } from '../../i18n/feedback';
+import { t } from '../../i18n/locales';
+import { Notice } from '../../ui/components/Notice';
+import type { JSX } from '@solidjs/web';
+import { Show, createSignal, onCleanup, onSettled } from 'solid-js';
 import { APIError, describeError, request } from '../../api/client';
 import styles from './NodeDirectory.module.css';
 
 type Issued = { id: string; token: string };
 const nodeIDPattern = '[A-Za-z0-9][A-Za-z0-9_.\\-]*';
-const tokenEndpoint = () => (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/agent/v1/tunnel';
+const tokenEndpoint = () => (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/agent/v1/tunnel';
 
 function download(name: string, content: string) {
   const address = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
@@ -44,8 +48,8 @@ function composeConfig(serverVersion?: string) {
 export function NodeEnrollment(props: { serverVersion?: string; refresh: () => void; confirmSession: () => Promise<void> }) {
   const [issued, setIssued] = createSignal<Issued>();
   const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal('');
-  const [notice, setNotice] = createSignal('');
+  const [error, setError] = createFeedback();
+  const [notice, setNotice] = createFeedback();
   const lifecycle = new AbortController();
   onCleanup(() => lifecycle.abort());
   let attempt: { id: string; key: string } | undefined;
@@ -54,14 +58,14 @@ export function NodeEnrollment(props: { serverVersion?: string; refresh: () => v
   let form: HTMLFormElement | undefined;
   let token: HTMLInputElement | undefined;
 
-  onMount(() => {
+  onSettled(() => {
     window.addEventListener('beforeunload', event => {
       if (!issued()) return;
       event.preventDefault();
       event.returnValue = '';
     }, { signal: lifecycle.signal });
     window.addEventListener('moori:leave-view', event => {
-      if (issued() && !window.confirm('离开后将无法再次查看接入令牌。继续离开？')) event.preventDefault();
+      if (issued() && !window.confirm(t('nodes.leaveSecret'))) event.preventDefault();
     }, { signal: lifecycle.signal });
   });
 
@@ -71,7 +75,7 @@ export function NodeEnrollment(props: { serverVersion?: string; refresh: () => v
     const id = String(new FormData(event.currentTarget).get('id') || '').trim();
     setError('');
     if (id.toLowerCase() === 'local') {
-      setError('local 为本机保留的节点标识，请使用其他标识。');
+      setError(() => t('nodes.reservedId'));
       return;
     }
     if (attempt?.id !== id) {
@@ -90,7 +94,7 @@ export function NodeEnrollment(props: { serverVersion?: string; refresh: () => v
       props.refresh();
     } catch (cause) {
       if (lifecycle.signal.aborted) return;
-      setError(describeError(cause));
+      setError(() => describeError(cause));
       if (cause instanceof APIError && cause.status === 401) await props.confirmSession();
     } finally {
       if (!lifecycle.signal.aborted) setBusy(false);
@@ -102,39 +106,39 @@ export function NodeEnrollment(props: { serverVersion?: string; refresh: () => v
     if (!value) return;
     try {
       await navigator.clipboard.writeText(value);
-      setNotice('已复制接入令牌。');
+      setNotice(() => t('nodes.copied'));
     } catch {
       token?.focus();
       token?.select();
-      setNotice('已选中接入令牌，请使用复制快捷键。');
+      setNotice(() => t('nodes.selectedToken'));
     }
   }
 
   return <>
-    <button ref={opener} class="primary" type="button" onClick={() => dialog?.showModal()}>接入 Agent</button>
+    <button ref={opener} class="primary" type="button" onClick={() => dialog?.showModal()}>{t('nodes.enroll')}</button>
     <dialog ref={dialog} class={styles.dialog} aria-labelledby="agent-enrollment"
       onCancel={event => {
-        if (busy() || issued() && !window.confirm('关闭后将无法再次查看接入令牌。确认关闭？')) event.preventDefault();
+        if (busy() || issued() && !window.confirm(t('nodes.closeSecret'))) event.preventDefault();
       }}
       onClose={() => { setIssued(undefined); setError(''); setNotice(''); form?.reset(); opener?.focus(); }}>
-      <h2 id="agent-enrollment">接入远程 Agent</h2>
+      <h2 id="agent-enrollment">{t('nodes.remoteAgent')}</h2>
       <Show when={issued()} fallback={<form ref={form} method="post" onSubmit={submit}>
-        <label>Agent 标识<input name="id" required maxlength="128" pattern={nodeIDPattern} autocomplete="off" placeholder="server-2" autofocus /></label>
-        <Show when={error()}><p role="alert" class="error">{error()}</p></Show>
+        <label>{t('nodes.agentId')}<input name="id" required maxlength="128" pattern={nodeIDPattern} autocomplete="off" placeholder="server-2" autofocus /></label>
+        <Show when={error()}><Notice>{error()}</Notice></Show>
         <div class={styles.actions}>
-          <button type="button" disabled={busy()} onClick={() => dialog?.close()}>取消</button>
-          <button class="primary" type="submit" disabled={busy()}>生成接入令牌</button>
+          <button type="button" disabled={busy()} onClick={() => dialog?.close()}>{t('common.cancel')}</button>
+          <button class="primary" type="submit" disabled={busy()}>{t('nodes.createToken')}</button>
         </div>
       </form>}>{current => <>
-        <p>在 Agent 主机设置这两个环境变量后启动 Agent。令牌只显示一次。</p>
+        <p>{t('nodes.enrollHelp')}</p>
         <label>MOORI_ENDPOINT<input value={tokenEndpoint()} readonly spellcheck={false} /></label>
         <label>MOORI_AGENT_TOKEN<input ref={token} value={current().token} readonly autocomplete="off" spellcheck={false} /></label>
-        <p class="muted">连接地址须从 Agent 主机可达。使用 Compose 时可把这两项保存到同目录的 .env 文件。</p>
+        <p class="muted">{t('nodes.addressHelp')}</p>
         <div class={styles.actions}>
-          <button type="button" onClick={() => void copy()}>复制令牌</button>
-          <button type="button" onClick={() => download(current().id + '.credential', current().token + '\n')}>下载令牌文件</button>
-          <button type="button" onClick={() => download('compose.' + current().id + '.yml', composeConfig(props.serverVersion))}>下载 Compose 配置</button>
-          <button type="button" class="primary" onClick={() => dialog?.close()}>已保存</button>
+          <button type="button" onClick={() => void copy()}>{t('nodes.copyToken')}</button>
+          <button type="button" onClick={() => download(current().id + '.credential', current().token + '\n')}>{t('nodes.downloadToken')}</button>
+          <button type="button" onClick={() => download('compose.' + current().id + '.yml', composeConfig(props.serverVersion))}>{t('nodes.downloadCompose')}</button>
+          <button type="button" class="primary" onClick={() => dialog?.close()}>{t('common.saved')}</button>
         </div>
         <Show when={notice()}><p role="status">{notice()}</p></Show>
       </>}</Show>

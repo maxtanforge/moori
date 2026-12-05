@@ -1,3 +1,4 @@
+import { translateCode } from '../../i18n/locales';
 import { request } from '../../api/client';
 
 export type NodeIdentity = { id: string; generation: number };
@@ -9,9 +10,11 @@ export type Operation<R> = {
   result?: R;
 };
 
-export const operationStates: Record<Operation<unknown>['state'], string> = {
-  queued: '等待节点领取', running: '节点正在执行', succeeded: '成功', failed: '失败', uncertain: '结果未确认',
-};
+const operationStates = {
+  queued: 'operation.queued', running: 'operation.running', succeeded: 'operation.success', failed: 'operation.failure', uncertain: 'operation.uncertain',
+} as const;
+
+export const operationLabel = (state: string) => translateCode(operationStates, state);
 
 export function pending(job: Operation<unknown>) {
   return job.state === 'queued' || job.state === 'running';

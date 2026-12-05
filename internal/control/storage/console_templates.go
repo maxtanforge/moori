@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/maxtanforge/go-frame/database"
+
 	"github.com/maxtanforge/moori/internal/core/release"
 )
 
@@ -153,11 +155,7 @@ func (s *Store) ListConsoleTemplates(ctx context.Context, token string) ([]Conso
 	return items, tx.Commit()
 }
 
-type queryRows interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}
-
-func readConsoleTemplates(ctx context.Context, q queryRows, id string) ([]ConsoleTemplate, error) {
+func readConsoleTemplates(ctx context.Context, q database.Executor, id string) ([]ConsoleTemplate, error) {
 	query := `SELECT t.id,t.name,t.description,v.version,v.digest,v.created_ms,v.parameters,v.secret_services FROM console_templates t
  JOIN console_template_versions v ON v.template_id=t.id`
 	var args []any

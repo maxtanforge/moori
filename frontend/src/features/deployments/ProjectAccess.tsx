@@ -1,4 +1,8 @@
-import { For, Show, createSignal, onCleanup, type JSX } from 'solid-js';
+import { createFeedback } from '../../i18n/feedback';
+import { formatMessage, t } from '../../i18n/locales';
+import { Notice } from '../../ui/components/Notice';
+import type { JSX } from '@solidjs/web';
+import { For, Show, createSignal, onCleanup } from 'solid-js';
 import { APIError, describeError, request } from '../../api/client';
 import { AuditTable } from '../audit/AuditTable';
 import { readPages } from '../../api/pagination';
@@ -12,7 +16,7 @@ export function ProjectAccess(props: { project: Project; confirmSession: () => P
   const [auditKey, setAuditKey] = createSignal(0);
   const [memberBusy, setMemberBusy] = createSignal(false);
   const [memberIssue, setMemberIssue] = createSignal('');
-  const [notice, setNotice] = createSignal('');
+  const [notice, setNotice] = createFeedback();
   const lifecycle = new AbortController();
   onCleanup(() => lifecycle.abort());
   const path = () => projectAPI(props.project.id);
@@ -44,7 +48,7 @@ export function ProjectAccess(props: { project: Project; confirmSession: () => P
     const fields = new FormData(form);
     const username = String(fields.get('username') || '').trim();
     const role = String(fields.get('role') || 'viewer');
-    if (role === 'none' && !window.confirm('撤销 ' + username + ' 的项目访问权限？')) return;
+    if (role === 'none' && !window.confirm(formatMessage('deploy.revokeMember', { username }))) return;
     setMemberBusy(true);
     setMemberIssue('');
     setNotice('');
@@ -58,7 +62,7 @@ export function ProjectAccess(props: { project: Project; confirmSession: () => P
         return role === 'none' ? remaining : [...remaining, { username, role: role as Member['role'] }];
       });
       form.reset();
-      setNotice('成员权限已保存。');
+      setNotice(() => t('deploy.savedMember'));
       setAuditKey(previous => previous + 1);
     } catch (cause) {
       await report(cause, setMemberIssue);
@@ -69,27 +73,27 @@ export function ProjectAccess(props: { project: Project; confirmSession: () => P
 
   return <section class={'panel ' + styles.group}>
     <details onToggle={event => { if (event.currentTarget.open && !members()) void loadMembers(); }}>
-      <summary>项目成员</summary>
-      <button type="button" disabled={memberBusy()} onClick={() => void loadMembers()}>刷新成员</button>
-      <Show when={memberIssue()}><p role="alert" class="error">{memberIssue()}</p></Show>
+      <summary>{t('deploy.members')}</summary>
+      <button type="button" disabled={memberBusy()} onClick={() => void loadMembers()}>{t('deploy.refreshMembers')}</button>
+      <Show when={memberIssue()}><Notice>{memberIssue()}</Notice></Show>
       <Show when={members()}>
-        <ul><For each={members()} fallback={<li>暂无项目成员。</li>}>{member => <li>{member.username} · {roleLabel[member.role]}</li>}</For></ul>
+        <ul><For each={members()} fallback={<li>{t('deploy.noMembers')}</li>}>{member => <li>{member.username} · {roleLabel(member.role)}</li>}</For></ul>
         <form class={styles.form} method="post" onSubmit={update}>
           <div class={styles.actions}>
-            <label>用户名<input name="username" required maxlength="64" autocomplete="off" /></label>
-            <label>项目权限<select name="role">
-              <option value="viewer">只读成员</option><option value="operator">运维成员</option>
-              <option value="project_admin">项目管理员</option><option value="none">撤销权限</option>
+            <label>{t('account.user')}<input name="username" required maxlength="64" autocomplete="off" /></label>
+            <label>{t('deploy.projectRole')}<select name="role">
+              <option value="viewer">{t('deploy.viewer')}</option><option value="operator">{t('deploy.operator')}</option>
+              <option value="project_admin">{t('deploy.projectAdmin')}</option><option value="none">{t('deploy.revokeRole')}</option>
             </select></label>
-            <button class="primary" type="submit" disabled={memberBusy()}>保存成员权限</button>
+            <button class="primary" type="submit" disabled={memberBusy()}>{t('deploy.saveRole')}</button>
           </div>
         </form>
       </Show>
       <Show when={notice()}><p role="status">{notice()}</p></Show>
     </details>
     <details class={styles.group} onToggle={event => setAuditOpen(event.currentTarget.open)}>
-      <summary>项目审计</summary>
-      <Show when={auditOpen()}><AuditTable endpoint={path() + '/audit'} title="项目审计"
+      <summary>{t('deploy.audit')}</summary>
+      <Show when={auditOpen()}><AuditTable endpoint={path() + '/audit'} title={t('deploy.audit')}
         refreshKey={auditKey()} confirmSession={props.confirmSession} /></Show>
     </details>
   </section>;

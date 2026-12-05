@@ -69,9 +69,9 @@ moori serve
 
 在远程机器设置 `MOORI_AGENT_TOKEN` 和从该机器可达的 `MOORI_ENDPOINT`，启动 `moori-agent` 后由它主动连接主服务。也可下载仅引用这两个变量的 Compose 配置。连接成功后，前往「系统设置 → 流水线接入」，点击「接入应用」，在部署环境中选择该远程 Agent。同一 Agent 可绑定多个部署目标。
 
-`-addr` 默认监听所有 IPv4 接口。浏览器使用 `http://主服务地址:8080`，Agent 使用 `ws://主服务地址:8080/agent/v1/tunnel`。两者可以直接访问同一个端口。仅供本机使用时，可设置 `-addr 127.0.0.1:8080`。浏览器通过 HTTP 直连时，使用可信网络。Agent 在 WebSocket 内建立端到端 TLS 1.3。
+`-addr` 默认监听所有 IPv4 接口。浏览器使用 `http://主服务地址:8080`，Agent 使用 `ws://主服务地址:8080/api/agent/v1/tunnel`。两者可以直接访问同一个端口。仅供本机使用时，可设置 `-addr 127.0.0.1:8080`。浏览器通过 HTTP 直连时，使用可信网络。Agent 在 WebSocket 内建立端到端 TLS 1.3。
 
-健康检查为 `GET /healthz`，会检查主数据库可用性。日志目录 `moori.db.logs` 和健康库 `moori.db.metrics` 默认与主库放在一起。主服务自动装载或首次创建加密主密钥，见[密钥管理](secrets.md)。
+容器健康检查访问 `GET /api/healthz`，确认主数据库可用。编排器可分别使用 `/api/livez` 判断主服务进程存活、`/api/readyz` 判断是否可接流量。原探针 `/healthz` 继续支持。日志目录 `moori.db.logs` 和健康库 `moori.db.metrics` 默认与主库放在一起。主服务自动装载或首次创建加密主密钥，见[密钥管理](secrets.md)。
 
 ## Agent Token
 
@@ -93,7 +93,7 @@ sudo install -d -m 0700 -o "$(id -u)" -g "$(id -g)" /data/moori-agent
 # 将签发的凭证放入上述目录后执行：
 cd /data/moori-agent
 chmod 0600 credential
-moori-agent -endpoint ws://moori.internal:8080/agent/v1/tunnel -credential-file credential
+moori-agent -endpoint ws://moori.internal:8080/api/agent/v1/tunnel -credential-file credential
 ```
 
 将 `moori.internal:8080` 替换为节点实际可达的主服务 IP 或域名及端口。Agent 默认在当前目录保存 `agent.db`、`agent.db.logs` 和 `agent.db.secrets`。每份凭证和账本仅运行一个 Agent 进程。
@@ -153,7 +153,7 @@ docker compose -f deploy/compose.example.yml up -d
 只有管理其他机器时才启动 Agent。使用网页下载的配置，或使用 `deploy/compose.agent.example.yml`。在远程主机为 Compose 准备权限为 0600 的 `.env`，填入实际连接地址和 Token：
 
 ```dotenv
-MOORI_ENDPOINT=ws://moori.internal:8080/agent/v1/tunnel
+MOORI_ENDPOINT=ws://moori.internal:8080/api/agent/v1/tunnel
 MOORI_AGENT_TOKEN=<控制台创建的 Token>
 ```
 
@@ -217,7 +217,7 @@ docker inspect "$(docker compose -f deploy/compose.example.yml ps -aq moori)" \
 
 已有网关可选用 TLS 终止来提供加密访问。证书由网关管理，Moori 继续提供 HTTP 服务。网关与主服务部署在同一宿主机时，可使用回环端口或共享容器网络。
 
-已有网关可转发 WebSocket 升级到主服务的 `/agent/v1/tunnel`。例如网关公开 `/moori/agent/v1/tunnel` 时，把完整外部路径填入 `MOORI_ENDPOINT`；只填写主机和端口时，Agent 使用默认隧道路径。WS 和 WSS 都能传输控制消息、实时日志、终端、镜像归档和按任务发放的凭证。Agent 在内部 TLS 握手中验证服务身份，主服务按节点证书和当前授权核对业务请求。
+已有网关可转发 WebSocket 升级到主服务的 `/api/agent/v1/tunnel`。例如网关公开 `/moori/api/agent/v1/tunnel` 时，把完整外部路径填入 `MOORI_ENDPOINT`；只填写主机和端口时，Agent 使用默认隧道路径。WS 和 WSS 都能传输控制消息、实时日志、终端、镜像归档和按任务发放的凭证。Agent 在内部 TLS 握手中验证服务身份，主服务按节点证书和当前授权核对业务请求。
 
 浏览器入口保留 `Origin` 和 `Sec-Fetch-Site`。保留原始 `Host` 和端口也能兼容缺少浏览器来源元数据的客户端。浏览器上传镜像时，网关需要流式转发请求体，大小和超时须覆盖实际传输；查看实时日志需要流式转发响应。[Nginx 配置示例](../deploy/nginx.example.conf)
 

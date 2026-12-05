@@ -1,4 +1,7 @@
-import { For, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import { createFeedback } from '../../i18n/feedback';
+import { t, formatMessage } from '../../i18n/locales';
+import { Notice } from '../../ui/components/Notice';
+import { For, createMemo, createSignal, onCleanup, onSettled } from 'solid-js';
 import { APIError, describeError } from '../../api/client';
 import { submit, waitForOperation, type NodeIdentity } from '../operations/nodeOperations';
 import styles from './ContainerLogs.module.css';
@@ -35,7 +38,7 @@ export function ContainerLogs(props: {
   const [query, setQuery] = createSignal('');
   const [log, setLog] = createSignal('');
   const [status, setStatus] = createSignal('');
-  const [failure, setFailure] = createSignal('');
+  const [failure, setFailure] = createFeedback();
   const [readingSnapshot, setReadingSnapshot] = createSignal(false);
   const lifetime = new AbortController();
   let run: AbortController | undefined;
@@ -48,7 +51,7 @@ export function ContainerLogs(props: {
     const lines = log().split('\n');
     const search = query().trim().toLowerCase();
     const matched = lines.filter(line => line.toLowerCase().includes(search));
-    return { text: matched.join('\n') || '没有匹配的日志行。', count: `匹配 ${matched.length} / ${lines.length} 行` };
+    return { text: matched.join('\n') || t('access.noLogMatch'), count: formatMessage('access.matchCount', { matched: matched.length, total: lines.length }) };
   });
 
   function publish(text: string) {
@@ -72,7 +75,7 @@ export function ContainerLogs(props: {
     };
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(45000)]);
     const job = await waitForOperation(props.node, await submit<LogResult>(props.node, command, deadline), deadline);
-    if (job.state !== 'succeeded') throw new Error(job.error || '节点未返回日志。');
+    if (job.state !== 'succeeded') throw new Error(job.error || t('access.missingLogs'));
     signal.throwIfAborted();
     const result = bound(job.result?.log || '', command.tail);
     publish(result.text);
@@ -99,7 +102,7 @@ export function ContainerLogs(props: {
     }
     if (!response.ok || !response.body || response.headers.get('Content-Type')?.split(';')[0] !== 'text/plain') {
       await response.body?.cancel().catch(() => {});
-      throw new APIError(response.status, '节点未能建立实时日志流。');
+      throw new APIError(response.status, t('access.streamFailed'));
     }
     signal.throwIfAborted();
     const reader = response.body.getReader();
@@ -107,7 +110,7 @@ export function ContainerLogs(props: {
     const cancel = () => void reader.cancel().catch(() => {});
     signal.addEventListener('abort', cancel, { once: true });
     publish('');
-    setStatus('实时日志已连接。');
+    setStatus(t('access.streamConnected'));
     let buffer = '';
     let clipped = false;
     let frame: number | undefined;
@@ -115,7 +118,7 @@ export function ContainerLogs(props: {
       frame = undefined;
       if (signal.aborted) return;
       publish(buffer);
-      if (clipped) setStatus('实时日志已连接。显示最近内容，单页上限 64 KiB。');
+      if (clipped) setStatus(t('access.streamBounded'));
     };
     try {
       for (;;) {
@@ -145,15 +148,15 @@ export function ContainerLogs(props: {
     const signal = controller.signal;
     setFailure('');
     setReadingSnapshot(mode !== 'live');
-    setStatus(mode === 'live' ? '正在连接实时日志…' : '正在读取日志快照…');
+    setStatus(mode === 'live' ? t('access.connectingLogs') : t('access.readingSnapshot'));
     try {
       if (mode === 'live') {
         await stream(signal);
       } else {
         const truncated = await snapshot(signal);
         setStatus([
-          live() ? '实时流不可用，每 3 秒读取日志快照。' : '已暂停实时日志。',
-          truncated ? '日志输出已截断（64 KiB）。' : '',
+          live() ? t('access.polling') : t('access.paused'),
+          truncated ? t('access.truncated') : '',
         ].filter(Boolean).join(' '));
       }
     } catch (error) {
@@ -165,8 +168,8 @@ export function ContainerLogs(props: {
         return;
       }
       if (mode !== 'live') {
-        setStatus(live() ? '将重新读取日志。' : '已暂停实时日志。');
-        setFailure(describeError(error));
+        setStatus(live() ? t('access.reload') : t('access.paused'));
+        setFailure(() => describeError(error));
       }
     } finally {
       if (run === controller && !signal.aborted) {
@@ -175,7 +178,7 @@ export function ContainerLogs(props: {
         if (live()) {
           if (mode === 'live') {
             retryAt = Date.now() + 30000;
-            setStatus('实时流不可用，正在切换到快照。');
+            setStatus(t('access.fallback'));
             timer = setTimeout(() => void read('fallback'), 300);
           } else {
             timer = setTimeout(() => void read(preferred()), 3000);
@@ -190,7 +193,7 @@ export function ContainerLogs(props: {
     if (clear) publish('');
     retryAt = 0;
     if (live()) void read(preferred());
-    else setStatus('已暂停实时日志，手动刷新可读取新快照。');
+    else setStatus(t('access.pausedRefresh'));
   }
 
   function download() {
@@ -203,7 +206,7 @@ export function ContainerLogs(props: {
     setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
-  onMount(() => {
+  onSettled(() => {
     void read(preferred());
     const visibility = () => {
       if (document.hidden) stop();
@@ -215,24 +218,24 @@ export function ContainerLogs(props: {
   });
   onCleanup(() => { lifetime.abort(); stop(); });
 
-  return <section class="panel" aria-label="容器日志">
-    <a href={props.back} onClick={event => props.navigate(event, props.back)}>返回容器详情</a>
-    <h2>容器日志 · {props.name}</h2>
+  return <section class="panel" aria-label={t('access.logs')}>
+    <a href={props.back} onClick={event => props.navigate(event, props.back)}>{t('monitor.backContainer')}</a>
+    <h2>{t('access.logsPrefix')} {props.name}</h2>
     <div class={styles.toolbar}>
-      <label>过滤日志<input type="search" value={query()} onInput={event => setQuery(event.currentTarget.value)} maxlength="200" /></label>
-      <label>日志范围<select value={allRuns() ? 'all' : 'current'} onChange={event => { setAllRuns(event.currentTarget.value === 'all'); restart(true); }}>
-        <option value="current">本次运行</option><option value="all">全部运行</option>
+      <label>{t('access.filterLogs')}<input type="search" value={query()} onInput={event => setQuery(event.currentTarget.value)} maxlength="200" /></label>
+      <label>{t('access.scope')}<select value={allRuns() ? 'all' : 'current'} onChange={event => { setAllRuns(event.currentTarget.value === 'all'); restart(true); }}>
+        <option value="current">{t('access.currentRun')}</option><option value="all">{t('access.allRuns')}</option>
       </select></label>
-      <label>尾部行数<select value={String(tail())} onChange={event => { setTail(Number(event.currentTarget.value)); restart(); }}>
-        <For each={[100, 200, 500, 1000]}>{lines => <option value={lines}>{lines} 行</option>}</For>
+      <label>{t('access.tail')}<select value={String(tail())} onChange={event => { setTail(Number(event.currentTarget.value)); restart(); }}>
+        <For each={[100, 200, 500, 1000]}>{lines => <option value={lines}>{lines} {t('access.lines')}</option>}</For>
       </select></label>
-      <label class={styles.check}><input type="checkbox" checked={timestamps()} onChange={event => { setTimestamps(event.currentTarget.checked); restart(true); }} /> 时间戳</label>
-      <label class={styles.check}><input type="checkbox" role="switch" checked={live()} onChange={event => { setLive(event.currentTarget.checked); restart(); }} /> 实时</label>
-      <button onClick={() => void read('snapshot')} disabled={readingSnapshot()}>刷新日志</button>
-      <button onClick={download} disabled={!log()}>下载日志</button>
+      <label class={styles.check}><input type="checkbox" checked={timestamps()} onChange={event => { setTimestamps(event.currentTarget.checked); restart(true); }} /> {t('access.timestamps')}</label>
+      <label class={styles.check}><input type="checkbox" role="switch" checked={live()} onChange={event => { setLive(event.currentTarget.checked); restart(); }} /> {t('access.live')}</label>
+      <button onClick={() => void read('snapshot')} disabled={readingSnapshot()}>{t('access.refreshLogs')}</button>
+      <button onClick={download} disabled={!log()}>{t('access.downloadLogs')}</button>
     </div>
     <p class="muted" role="status">{[status(), filtered().count].filter(Boolean).join(' · ')}</p>
-    {failure() && <p class="error" role="alert">{failure()}</p>}
-    <pre class={styles.output} ref={output} tabindex="0" aria-label="日志输出">{filtered().text || '暂无容器日志。'}</pre>
+    {failure() && <Notice>{failure()}</Notice>}
+    <pre class={styles.output} ref={output} tabindex="0" aria-label={t('access.output')}>{filtered().text || t('access.noLogs')}</pre>
   </section>;
 }

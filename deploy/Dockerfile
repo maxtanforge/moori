@@ -34,7 +34,7 @@ VOLUME /data
 EXPOSE 8080
 # Probe the local HTTP service.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
-  CMD wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1
+  CMD wget -q -O /dev/null http://127.0.0.1:8080/api/healthz || exit 1
 ENTRYPOINT ["moori"]
 CMD ["serve", "-local-execution", "off"]
 

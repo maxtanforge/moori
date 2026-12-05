@@ -1,4 +1,6 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from 'solid-js';
+import type { MessageKey } from '../../i18n/messages/zh-CN';
+import { dateFormatter, formatMessage, locale, t } from '../../i18n/locales';
+import { For, Show, createEffect, createMemo, createSignal, onSettled, untrack } from 'solid-js';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import { formatBytes } from '../inventory/resources';
@@ -9,16 +11,16 @@ type MetricKey = 'cpu_percent' | 'memory_bytes' | 'memory_limit_bytes' | 'disk_u
 export type Point = { at: string } & Partial<Record<MetricKey, number>>;
 export type Timeline = { at: string; kind: string; label: string };
 export type ChartData = { from: string; until: string; step_seconds: number; points: Point[]; events?: Timeline[] };
-type Metric = { title: string; keys: [MetricKey, string][]; format: (value: number) => string };
-const clock = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
-const axis = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+type Metric = { title: MessageKey; keys: [MetricKey, MessageKey][]; format: (value: number) => string };
+const clock = dateFormatter({ dateStyle: 'short', timeStyle: 'medium' });
+const axis = dateFormatter({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const rate = (value: number) => formatBytes(value) + '/s';
 export const metrics: Metric[] = [
-  { title: 'CPU 使用率', keys: [['cpu_percent', 'CPU']], format: value => value.toLocaleString('zh-CN', { maximumFractionDigits: 1 }) + '%' },
-  { title: '内存', keys: [['memory_bytes', '使用'], ['memory_limit_bytes', '上限']], format: formatBytes },
-  { title: '磁盘', keys: [['disk_used_bytes', '使用'], ['disk_total_bytes', '总容量']], format: formatBytes },
-  { title: '网络速率', keys: [['rx_bytes_sec', '接收'], ['tx_bytes_sec', '发送']], format: rate },
-  { title: '磁盘 I/O', keys: [['read_bytes_sec', '读'], ['write_bytes_sec', '写']], format: rate },
+  { title: 'monitor.cpu', keys: [['cpu_percent', 'monitor.cpuSeries']], format: value => value.toLocaleString(locale(), { maximumFractionDigits: 1 }) + '%' },
+  { title: 'monitor.memory', keys: [['memory_bytes', 'monitor.used'], ['memory_limit_bytes', 'monitor.limit']], format: formatBytes },
+  { title: 'monitor.disk', keys: [['disk_used_bytes', 'monitor.used'], ['disk_total_bytes', 'monitor.total']], format: formatBytes },
+  { title: 'monitor.networkRate', keys: [['rx_bytes_sec', 'monitor.received'], ['tx_bytes_sec', 'monitor.sent']], format: rate },
+  { title: 'monitor.diskIO', keys: [['read_bytes_sec', 'monitor.read'], ['write_bytes_sec', 'monitor.write']], format: rate },
 ];
 
 export function MonitorChart(props: { metric: Metric; history: ChartData }) {
@@ -27,7 +29,6 @@ export function MonitorChart(props: { metric: Metric; history: ChartData }) {
   let plot: uPlot | undefined;
   let surface: HTMLDivElement | undefined;
   let updating = false;
-  const colors = ['#06795c', '#7653a3'] as const;
   const from = () => Date.parse(props.history.from) / 1000;
   const until = () => Date.parse(props.history.until) / 1000;
   const values = createMemo(() => {
@@ -65,8 +66,13 @@ export function MonitorChart(props: { metric: Metric; history: ChartData }) {
     return -1;
   };
 
-  onMount(() => {
+  onSettled(() => {
     if (!surface) return;
+    const theme = getComputedStyle(surface);
+    const color = (key: string) => theme.getPropertyValue('--color-' + key).trim();
+    const colors = [color('chart-primary'), color('chart-secondary')];
+    const axisColor = color('muted');
+    const eventColor = color('chart-event');
     const observer = new ResizeObserver(entries => {
       const width = Math.round(entries[0]?.contentRect.width || 0);
       if (width > 0 && plot && plot.width !== width) plot.setSize({ width, height: 185 });
@@ -78,11 +84,11 @@ export function MonitorChart(props: { metric: Metric; history: ChartData }) {
       cursor: { drag: { x: true, y: false } },
       scales: { x: { time: true, range: () => [from(), until()] } },
       axes: [
-        { size: 32, stroke: '#586779', values: (_plot, ticks) => ticks.map(value => axis.format(value * 1000)) },
-        { size: 72, stroke: '#586779', values: (_plot, ticks) => ticks.map(value => props.metric.format(value)) },
+        { size: 32, stroke: axisColor, values: (_plot, ticks) => ticks.map(value => axis.format(value * 1000)) },
+        { size: 72, stroke: axisColor, values: (_plot, ticks) => ticks.map(value => props.metric.format(value)) },
       ],
       series: [{}, ...props.metric.keys.map(([, label], index) => ({
-        label, stroke: colors[index % colors.length], width: 2, spanGaps: false, points: { size: 7 },
+        label: t(label), stroke: colors[index % colors.length], width: 2, spanGaps: false, points: { size: 7 },
       }))],
       hooks: {
         setCursor: [u => { setSelected(u.cursor.idx == null ? undefined : u.data[0][u.cursor.idx]); }],
@@ -94,7 +100,7 @@ export function MonitorChart(props: { metric: Metric; history: ChartData }) {
           ctx.beginPath();
           ctx.rect(bbox.left, bbox.top, bbox.width, bbox.height);
           ctx.clip();
-          ctx.strokeStyle = '#b17730';
+          ctx.strokeStyle = eventColor;
           ctx.lineWidth = uPlot.pxRatio;
           ctx.setLineDash([3 * uPlot.pxRatio, 3 * uPlot.pxRatio]);
           for (const event of props.history.events) {
@@ -111,13 +117,10 @@ export function MonitorChart(props: { metric: Metric; history: ChartData }) {
     }, values(), surface);
     setZoomed(false);
     observer.observe(surface);
-    onCleanup(() => { observer.disconnect(); plot?.destroy(); plot = undefined; });
+    return () => { observer.disconnect(); plot?.destroy(); plot = undefined; };
   });
 
-  createEffect(() => {
-    const points = values();
-    const start = from();
-    const end = until();
+  createEffect(() => [values(), from(), until(), locale()] as const, ([points, start, end]) => {
     if (!plot) return;
     updating = true;
     plot.setData(points, false);
@@ -153,18 +156,18 @@ export function MonitorChart(props: { metric: Metric; history: ChartData }) {
   }
 
   return <figure class={styles.chart}>
-    <figcaption>{props.metric.title}</figcaption>
+    <figcaption>{t(props.metric.title)}</figcaption>
     <div class={styles.plot} ref={surface} tabindex="0" role="group"
-      aria-label={props.metric.title + '时间序列，使用左右方向键查看采样'} onKeyDown={readSample} onDblClick={resetZoom} />
+      aria-label={formatMessage('monitor.chartHint', { metric: t(props.metric.title) })} onKeyDown={readSample} onDblClick={resetZoom} />
     <div class={styles.readout} aria-live="polite">
-      <Show when={sample() >= 0} fallback={<span>无采样</span>}>
+      <Show when={sample() >= 0} fallback={<span>{t('monitor.noSamples')}</span>}>
         <time>{clock.format(values()[0][sample()] * 1000)}</time>
         <For each={props.metric.keys}>{([, label], index) => {
           const value = () => values()[index() + 1]?.[sample()];
-          return <span data-series={index()}>{label} {typeof value() === 'number' ? props.metric.format(value() as number) : '—'}</span>;
+          return <span data-series={index()}>{t(label)} {typeof value() === 'number' ? props.metric.format(value() as number) : '—'}</span>;
         }}</For>
       </Show>
-      <Show when={zoomed()}><button type="button" onClick={resetZoom}>重置时间范围</button></Show>
+      <Show when={zoomed()}><button type="button" onClick={resetZoom}>{t('monitor.resetRange')}</button></Show>
     </div>
   </figure>;
 }

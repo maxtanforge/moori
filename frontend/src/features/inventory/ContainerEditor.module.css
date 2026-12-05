@@ -1,10 +1,12 @@
-.form { max-width: 780px; display: grid; gap: 12px; margin-top: 12px; }
-.form label { min-width: 0; }
-.form textarea { font: inherit; border: 1px solid var(--line); border-radius: 7px; padding: 8px; min-height: 34px; }
-.form button { justify-self: start; }
-.group, .mappings { display: grid; gap: 10px; min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; overflow-wrap: anywhere; }
-.group legend { font-weight: 600; }
-.mappings { border: 0; padding: 0; }
-.mapping { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 2fr) auto; gap: 8px; align-items: end; }
-.preview { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; overflow-wrap: anywhere; }
-@media (max-width: 640px) { .mapping { grid-template-columns: minmax(0, 1fr); padding-bottom: 8px; border-bottom: 1px solid var(--line); } }
+@layer features {
+  .form { max-width: 780px; display: grid; gap: var(--space-12); margin-top: var(--space-12); }
+  .form label { min-width: 0; }
+  .form textarea { font: inherit; border: 1px solid var(--color-line); border-radius: var(--radius-7); padding: var(--space-8); min-height: 34px; }
+  .form button { justify-self: start; }
+  .group, .mappings { display: grid; gap: var(--space-10); min-width: 0; margin: 0; border: 1px solid var(--color-line); border-radius: var(--radius-panel); padding: var(--space-12); overflow-wrap: anywhere; }
+  .group legend { font-weight: 600; }
+  .mappings { border: 0; padding: 0; }
+  .mapping { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 2fr) auto; gap: var(--space-8); align-items: end; }
+  .preview { margin-top: var(--space-14); border-top: 1px solid var(--color-line); padding-top: var(--space-12); overflow-wrap: anywhere; }
+  @media (max-width: 640px) { .mapping { grid-template-columns: minmax(0, 1fr); padding-bottom: var(--space-8); border-bottom: 1px solid var(--color-line); } }
+}

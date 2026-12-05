@@ -1,7 +1,9 @@
-.heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr)); gap: 10px; }
-.facts dt { color: var(--muted); }
-.facts dd { margin: 0; overflow-wrap: anywhere; }
-.form { display: grid; gap: 10px; max-width: 640px; margin-top: 12px; }
-.form button { justify-self: start; }
-.task { padding-top: 10px; margin: 12px 0; border-top: 1px solid var(--line); }
+@layer features {
+  .heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); flex-wrap: wrap; }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr)); gap: var(--space-10); }
+  .facts dt { color: var(--color-muted); }
+  .facts dd { margin: 0; overflow-wrap: anywhere; }
+  .form { display: grid; gap: var(--space-10); max-width: 640px; margin-top: var(--space-12); }
+  .form button { justify-self: start; }
+  .task { padding-top: var(--space-10); margin: var(--space-12) 0; border-top: 1px solid var(--color-line); }
+}

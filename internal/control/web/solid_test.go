@@ -22,14 +22,15 @@ func TestProductionConsoleRouting(t *testing.T) {
 		t.Fatalf("unexpected console root status %d", root.Code)
 	}
 	for _, route := range []struct{ old, next string }{
-		{"/environments", "/ui/nodes"},
-		{"/node/agent.example", "/ui/nodes/agent.example/overview"},
-		{"/node/local/compose/example/edit", "/ui/nodes/local/compose/example/edit"},
-		{"/settings/ci/apps/demo/environments/prod/edit?origin=runner", "/ui/pipelines/environments/demo/prod/edit?origin=runner"},
-		{"/settings/ci/apps/~../new", "/ui/pipelines/new?project=.."},
-		{"/settings/compose-templates/example/versions/1/deploy", "/ui/templates/example/versions/1/deploy"},
-		{"/deployment/team.example/run1/edit", "/ui/projects/team.example/deployments/run1/edit"},
-		{"/account", "/ui/account"},
+		{"/environments", "/nodes"},
+		{"/node/agent.example", "/nodes/agent.example/overview"},
+		{"/node/local/compose/example/edit", "/nodes/local/compose/example/edit"},
+		{"/settings/ci/apps/demo/environments/prod/edit?origin=runner", "/pipelines/environments/demo/prod/edit?origin=runner"},
+		{"/settings/ci/apps/~../new", "/pipelines/new?project=.."},
+		{"/settings/compose-templates/example/versions/1/deploy", "/templates/example/versions/1/deploy"},
+		{"/deployment/team.example/run1/edit", "/projects/team.example/deployments/run1/edit"},
+		{"/ui/account", "/account"},
+		{"/ui/nodes/local/containers?view=all", "/nodes/local/containers?view=all"},
 	} {
 		redirect := get(route.old)
 		if redirect.Code != http.StatusTemporaryRedirect || redirect.Header().Get("Location") != route.next {
@@ -40,7 +41,7 @@ func TestProductionConsoleRouting(t *testing.T) {
 		}
 	}
 	for _, path := range []string{"/api/missing", "/agent/missing", "/webhooks/missing", "/app.js",
-		"/vendor/xterm.js", "/console-assets/assets/missing.js", "/ui/nodes/local/containers/non-container"} {
+		"/vendor/xterm.js", "/console-assets/assets/missing.js", "/nodes/local/containers/non-container"} {
 		if response := get(path); response.Code != http.StatusNotFound {
 			t.Errorf("%s returned %d, want 404", path, response.Code)
 		}

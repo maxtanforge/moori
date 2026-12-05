@@ -43,10 +43,14 @@ func (h *handler) createUser(w http.ResponseWriter, r *http.Request) {
 		Username string `json:"username"`
 		Password string `json:"password"`
 	}
-	if !h.userAdmin(w, r, token) || !decode(w, r, &body) || !h.passwordWork(w) {
+	if !h.userAdmin(w, r, token) || !decode(w, r, &body) {
 		return
 	}
-	defer func() { <-h.passwordWorkers }()
+	release := h.passwordWork(w)
+	if release == nil {
+		return
+	}
+	defer release()
 	user, err := h.store.CreateManagedHumanUser(r.Context(), token, body.Username, body.Password)
 	if err != nil {
 		writeUserError(w, err)
@@ -63,10 +67,14 @@ func (h *handler) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 		Current     string `json:"current"`
 		Replacement string `json:"replacement"`
 	}
-	if !h.userAdmin(w, r, token) || !decode(w, r, &body) || !h.passwordWork(w) {
+	if !h.userAdmin(w, r, token) || !decode(w, r, &body) {
 		return
 	}
-	defer func() { <-h.passwordWorkers }()
+	release := h.passwordWork(w)
+	if release == nil {
+		return
+	}
+	defer release()
 	if err := h.store.ResetManagedHumanPassword(r.Context(), token, r.PathValue("user"), body.Current, body.Replacement); err != nil {
 		writeUserError(w, err)
 		return

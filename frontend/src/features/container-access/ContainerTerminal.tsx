@@ -1,4 +1,5 @@
-import { Show, createSignal, onCleanup, onMount } from 'solid-js';
+import { t } from '../../i18n/locales';
+import { Show, createSignal, onCleanup, onSettled } from 'solid-js';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
@@ -12,7 +13,7 @@ export default function ContainerTerminal(props: {
   node: NodeIdentity; target: string; name: string;
   back: string; navigate: (event: MouseEvent, path: string) => void;
 }) {
-  const [status, setStatus] = createSignal('正在连接容器终端…');
+  const [status, setStatus] = createSignal(t('access.connectingTerminal'));
   const [finished, setFinished] = createSignal(false);
   const lifetime = new AbortController();
   let area!: HTMLDivElement;
@@ -22,7 +23,7 @@ export default function ContainerTerminal(props: {
   function connect() {
     disposeSession?.();
     setFinished(false);
-    setStatus('正在连接容器终端…');
+    setStatus(t('access.connectingTerminal'));
     const terminal = new Terminal({
       cursorBlink: true, scrollback: 4000, fontSize: 13,
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
@@ -80,18 +81,18 @@ export default function ContainerTerminal(props: {
       try { frame = JSON.parse(event.data); } catch { return; }
       if (frame.ready) {
         ready = true;
-        setStatus('已连接。');
+        setStatus(t('access.connected'));
         resize();
         terminal.focus();
       } else if (frame.error) {
         finish(frame.error);
       } else if (frame.eof) {
         const exitCode = frame.exit_code ?? 0;
-        const code = Number.isInteger(exitCode) && exitCode >= 0 ? ' · 退出码 ' + exitCode : '';
-        finish('会话已结束' + code);
+        const code = Number.isInteger(exitCode) && exitCode >= 0 ? " " + t('access.exitCode') + " " + exitCode : '';
+        finish(t('access.sessionEnded') + code);
       }
     };
-    socket.onclose = () => finish(ready ? '终端连接已断开。' : '无法连接容器终端，请检查节点与容器状态。');
+    socket.onclose = () => finish(ready ? t('access.disconnected') : t('access.connectionFailed'));
 
     disposeSession = () => {
       if (stopped) return;
@@ -103,23 +104,23 @@ export default function ContainerTerminal(props: {
     };
   }
 
-  onMount(() => {
+  onSettled(() => {
     connect();
     window.addEventListener('pagehide', () => {
       disposeSession?.();
-      setStatus('会话已关闭。');
+      setStatus(t('access.closed'));
       setFinished(true);
     }, { signal: lifetime.signal });
   });
   onCleanup(() => { lifetime.abort(); disposeSession?.(); });
 
-  return <section class="panel" aria-label="容器终端">
-    <a href={props.back} onClick={event => props.navigate(event, props.back)}>返回容器详情</a>
-    <h2>容器终端 · {props.name}</h2>
+  return <section class="panel" aria-label={t('access.terminal')}>
+    <a href={props.back} onClick={event => props.navigate(event, props.back)}>{t('monitor.backContainer')}</a>
+    <h2>{t('access.terminalPrefix')} {props.name}</h2>
     <div class={styles.toolbar}>
       <p role="status">{status()}</p>
-      <Show when={finished()}><button ref={retry} type="button" onClick={connect}>重新连接</button></Show>
-      <a href={props.back} onClick={event => props.navigate(event, props.back)}>退出终端</a>
+      <Show when={finished()}><button ref={retry} type="button" onClick={connect}>{t('access.reconnect')}</button></Show>
+      <a href={props.back} onClick={event => props.navigate(event, props.back)}>{t('access.exitTerminal')}</a>
     </div>
     <div ref={area} class={styles.terminal} />
   </section>;

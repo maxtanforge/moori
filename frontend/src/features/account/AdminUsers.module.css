@@ -1,8 +1,9 @@
-.heading, .actions { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: center; }
-.heading { justify-content: space-between; margin-bottom: 12px; }
-.list { padding: 0; list-style: none; }
-.list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px 18px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-.list small { display: block; }
-.dialog { width: min(480px, 100% - 32px); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; overflow-wrap: anywhere; }
-.dialog::backdrop { background: #142136a0; }
-.dialog label, .dialog .actions { margin-block: 10px; }
+@layer features {
+  .heading, .actions { display: flex; gap: var(--space-8) var(--space-12); flex-wrap: wrap; align-items: center; }
+  .heading { justify-content: space-between; margin-bottom: var(--space-12); }
+  .list { padding: 0; list-style: none; }
+  .list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--space-10) var(--space-18); align-items: center; padding: var(--space-8) 0; border-top: 1px solid var(--color-line); overflow-wrap: anywhere; }
+  .list small { display: block; }
+  .dialog { width: min(480px, 100% - 32px); border: 1px solid var(--color-line); border-radius: var(--radius-panel); padding: var(--space-18); overflow-wrap: anywhere; }
+  .dialog label, .dialog .actions { margin-block: var(--space-10); }
+}

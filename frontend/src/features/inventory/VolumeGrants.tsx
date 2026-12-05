@@ -1,4 +1,8 @@
-import { For, Show, createSignal, onCleanup, type JSX } from 'solid-js';
+import { createFeedback } from '../../i18n/feedback';
+import { formatMessage, t } from '../../i18n/locales';
+import { Notice } from '../../ui/components/Notice';
+import type { JSX } from '@solidjs/web';
+import { For, Show, createSignal, onCleanup } from 'solid-js';
 import { APIError, describeError, request } from '../../api/client';
 import { readPages } from '../../api/pagination';
 import type { NodeIdentity } from '../operations/nodeOperations';
@@ -18,7 +22,7 @@ export function VolumeGrants(props: { node: NodeIdentity; volume: string; confir
   const [loading, setLoading] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
   const [ready, setReady] = createSignal(false);
-  const [issue, setIssue] = createSignal('');
+  const [issue, setIssue] = createFeedback();
   const [notice, setNotice] = createSignal('');
   const lifetime = new AbortController();
   onCleanup(() => lifetime.abort());
@@ -27,7 +31,7 @@ export function VolumeGrants(props: { node: NodeIdentity; volume: string; confir
 
   async function showError(cause: unknown) {
     if (lifetime.signal.aborted) return;
-    setIssue(describeError(cause));
+    setIssue(() => describeError(cause));
     if (cause instanceof APIError && cause.status === 401) await props.confirmSession();
   }
 
@@ -58,14 +62,13 @@ export function VolumeGrants(props: { node: NodeIdentity; volume: string; confir
     setMode(grants().find(grant => grant.instance_id === id)?.mode || 'ro');
   };
 
-  async function update(target: Target, remove: boolean) {
+  async function update(target: Target, remove: boolean, access: Mode = 'ro') {
     if (saving() || loading()) return;
-    if (remove && !window.confirm('撤销 ' + label(target) + ' 对此卷的授权？')) return;
+    if (remove && !window.confirm(formatMessage('inventory.revokeVolume', { target: label(target) }))) return;
     setSaving(true);
     setIssue('');
     setNotice('');
     const identity = { project: target.project, target: target.target, instance_id: target.instance_id };
-    const access = mode();
     try {
       await request(path(), {
         method: remove ? 'DELETE' : 'PUT',
@@ -78,7 +81,7 @@ export function VolumeGrants(props: { node: NodeIdentity; volume: string; confir
         return remove ? remaining : [...remaining, { ...identity, mode: access }];
       });
       edit('');
-      setNotice(remove ? '卷授权已撤销。' : '卷授权已保存。');
+      setNotice(remove ? t('inventory.grantRevoked') : t('inventory.grantSaved'));
     } catch (cause) {
       await showError(cause);
     } finally {
@@ -88,33 +91,35 @@ export function VolumeGrants(props: { node: NodeIdentity; volume: string; confir
 
   const submit: JSX.EventHandler<HTMLFormElement, SubmitEvent> = event => {
     event.preventDefault();
-    const target = environments().find(item => item.instance_id === selected());
-    if (target) void update(target, false);
+    const fields = new FormData(event.currentTarget);
+    const target = environments().find(item => item.instance_id === fields.get('environment'));
+    const mode = fields.get('mode');
+    if (target && (mode === 'ro' || mode === 'rw')) void update(target, false, mode);
   };
 
   return <details class={styles.grants} onToggle={event => { if (event.currentTarget.open && !ready()) void load(); }}>
-    <summary>部署环境授权</summary>
-    <Show when={ready()} fallback={<p role="status">{loading() ? '正在读取卷授权…' : ''}</p>}>
-      <ul class={styles.tags}><For each={grants()} fallback={<li>此卷尚未授权给部署环境。</li>}>{grant => <li>
-        <span>{label(grant)} · {grant.mode === 'rw' ? '读写' : '只读'}</span>
-        <button type="button" disabled={loading() || saving()} onClick={() => { edit(grant.instance_id); modeControl?.focus(); }}>编辑</button>
-        <button type="button" disabled={loading() || saving()} onClick={() => void update(grant, true)}>撤销</button>
+    <summary>{t('inventory.environmentGrants')}</summary>
+    <Show when={ready()} fallback={<p role="status">{loading() ? t('inventory.loadingGrants') : ''}</p>}>
+      <ul class={styles.tags}><For each={grants()} fallback={<li>{t('inventory.noGrants')}</li>}>{grant => <li>
+        <span>{label(grant)} · {grant.mode === 'rw' ? t('inventory.readWrite') : t('inventory.readOnly')}</span>
+        <button type="button" disabled={loading() || saving()} onClick={() => { edit(grant.instance_id); modeControl?.focus(); }}>{t('inventory.edit')}</button>
+        <button type="button" disabled={loading() || saving()} onClick={() => void update(grant, true)}>{t('pipeline.revoke')}</button>
       </li>}</For></ul>
-      <Show when={environments().length} fallback={<p>当前节点没有可授权的部署环境。</p>}>
+      <Show when={environments().length} fallback={<p>{t('inventory.noEnvironments')}</p>}>
         <form class={styles.toolbar} method="post" onSubmit={submit}>
-          <label>部署环境<select name="environment" value={selected()} required disabled={saving()} onChange={event => edit(event.currentTarget.value)}>
-            <option value="">请选择环境</option>
+          <label>{t('nav.targets')}<select name="environment" value={selected()} required disabled={saving()} onChange={event => edit(event.currentTarget.value)}>
+            <option value="">{t('inventory.chooseEnvironment')}</option>
             <For each={environments()}>{item => <option value={item.instance_id}>{label(item)}</option>}</For>
           </select></label>
-          <label>访问权限<select ref={modeControl} name="mode" value={mode()} disabled={saving()} onChange={event => setMode(event.currentTarget.value as Mode)}>
-            <option value="ro">只读</option><option value="rw">读写</option>
+          <label>{t('inventory.permissions')}<select ref={modeControl} name="mode" value={mode()} disabled={saving()} onChange={event => setMode(event.currentTarget.value as Mode)}>
+            <option value="ro">{t('inventory.readOnly')}</option><option value="rw">{t('inventory.readWrite')}</option>
           </select></label>
-          <button class="primary" type="submit" disabled={loading() || saving() || !selected()}>保存授权</button>
+          <button class="primary" type="submit" disabled={loading() || saving() || !selected()}>{t('inventory.saveAccess')}</button>
         </form>
       </Show>
     </Show>
-    <button type="button" disabled={loading() || saving()} onClick={() => void load()}>刷新授权</button>
+    <button type="button" disabled={loading() || saving()} onClick={() => void load()}>{t('inventory.refreshGrants')}</button>
     <Show when={notice()}><p role="status">{notice()}</p></Show>
-    <Show when={issue()}><p role="alert" class="error">{issue()}</p></Show>
+    <Show when={issue()}><Notice>{issue()}</Notice></Show>
   </details>;
 }

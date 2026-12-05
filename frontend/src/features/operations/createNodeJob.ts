@@ -1,7 +1,8 @@
+import { t } from '../../i18n/locales';
 import { createSignal, onCleanup } from 'solid-js';
 import type { ContainerEdit, ContainerResources } from '../inventory/container';
 import { APIError, describeError } from '../../api/client';
-import { operationStates, pending, submit, waitForOperation, type NodeIdentity, type Operation } from './nodeOperations';
+import { operationLabel, pending, submit, waitForOperation, type NodeIdentity, type Operation } from './nodeOperations';
 
 export type NodeCommand = {
   action: string; target?: string; name?: string; container?: string; image?: string; image_id?: string;
@@ -42,22 +43,22 @@ export function createNodeJob<R>(node: () => NodeIdentity, confirmSession: () =>
       lifetime.signal.throwIfAborted();
       setOperation(initial);
       if (!known && pending(initial)) {
-        if (!matchesNode(identity)) throw new Error('节点身份已更新，请查询已受理的任务。');
+        if (!matchesNode(identity)) throw new Error(t('operation.nodeChanged'));
         await accepted?.(identity, initial.id, signal);
       }
       const result = await waitForOperation(identity, initial, signal, setOperation);
       if (lifetime.signal.aborted) return;
       resume = undefined;
       if (result.state === 'succeeded' && matchesNode(identity)) success(result.result);
-      else if (result.state === 'succeeded') setError('节点身份已更新，当前资源以新快照为准。');
-      else setError(result.error || operationStates[result.state]);
+      else if (result.state === 'succeeded') setError(t('operation.newSnapshot'));
+      else setError(result.error || operationLabel(result.state));
     } catch (cause) {
       if (lifetime.signal.aborted) return;
       if (cause instanceof APIError && cause.status === 401) await confirmSession();
       if (lifetime.signal.aborted) return;
       const job = operation();
       resume = job && pending(job) ? () => run(identity, command, success, timeout, job) : undefined;
-      setError(resume ? '查询中断，可通过任务号继续查询。' : describeError(cause));
+      setError(resume ? t('operation.interrupted') : describeError(cause));
     } finally {
       if (!lifetime.signal.aborted) setBusy(false);
     }

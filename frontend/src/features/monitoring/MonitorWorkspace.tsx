@@ -1,4 +1,8 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
+import { createFeedback } from '../../i18n/feedback';
+import type { MessageKey } from '../../i18n/messages/zh-CN';
+import { dateFormatter, t } from '../../i18n/locales';
+import { Notice } from '../../ui/components/Notice';
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onSettled } from 'solid-js';
 import { APIError, describeError, request } from '../../api/client';
 import type { NodeIdentity } from '../operations/nodeOperations';
 import { MonitorChart, metrics, type ChartData } from './MonitorChart';
@@ -6,15 +10,15 @@ import styles from './MonitorWorkspace.module.css';
 
 type History = ChartData & { generation: number; containers?: { id: string; name: string }[] };
 type Alert = { id: number; code: string; state: string; at: string };
-const eventNames: Record<string, string> = {
-  deployment_started: '部署开始', deployment_succeeded: '部署成功', deployment_failed: '部署失败',
-  rollback_started: '回滚开始', rollback_succeeded: '回滚成功', rollback_failed: '回滚失败', container_restart: '容器重启',
+const eventNames: Partial<Record<string, MessageKey>> = {
+  deployment_started: 'monitor.deployStart', deployment_succeeded: 'monitor.deploySuccess', deployment_failed: 'monitor.deployFailure',
+  rollback_started: 'monitor.rollbackStart', rollback_succeeded: 'monitor.rollbackSuccess', rollback_failed: 'monitor.rollbackFailure', container_restart: 'monitor.restart',
 };
-const alertNames: Record<string, string> = {
-  agent_offline: '节点离线', cpu_high: 'CPU 使用率过高', memory_high: '内存使用率过高', disk_low: '磁盘空间不足',
+const alertNames: Partial<Record<string, MessageKey>> = {
+  agent_offline: 'monitor.offline', cpu_high: 'monitor.cpuHigh', memory_high: 'monitor.memoryHigh', disk_low: 'monitor.diskLow',
 };
-const stamp = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'medium' });
-const ranges = [['1h', '近 1 小时'], ['6h', '近 6 小时'], ['24h', '近 24 小时'], ['7d', '近 7 天']] as const;
+const stamp = dateFormatter({ dateStyle: 'medium', timeStyle: 'medium' });
+const ranges = [['1h', 'monitor.last1h'], ['6h', 'monitor.last6h'], ['24h', 'monitor.last24h'], ['7d', 'monitor.last7d']] as const;
 
 export default function MonitorWorkspace(props: {
   node: NodeIdentity; container?: string; name: string; back: string;
@@ -25,8 +29,8 @@ export default function MonitorWorkspace(props: {
   const [range, setRange] = createSignal('1h');
   const [automatic, setAutomatic] = createSignal(true);
   const [loading, setLoading] = createSignal(false);
-  const [issue, setIssue] = createSignal('');
-  const [alertIssue, setAlertIssue] = createSignal('');
+  const [issue, setIssue] = createFeedback();
+  const [alertIssue, setAlertIssue] = createFeedback();
   let reading: AbortController | undefined;
   onCleanup(() => reading?.abort());
 
@@ -56,7 +60,7 @@ export default function MonitorWorkspace(props: {
       if (controller.signal.aborted) return;
       if (points.status === 'rejected') throw points.reason;
       if (points.value.generation !== props.node.generation) {
-        setIssue('节点身份已更新，请刷新节点后重试。');
+        setIssue(() => t('monitor.nodeChanged'));
         setHistory(undefined);
         return;
       }
@@ -64,64 +68,64 @@ export default function MonitorWorkspace(props: {
       if (recordedAlerts.status === 'fulfilled' && recordedAlerts.value.generation === points.value.generation) {
         setAlerts(recordedAlerts.value.items);
       } else {
-        setAlertIssue('暂时无法读取告警，请刷新重试。');
+        setAlertIssue(() => t('monitor.noAlertsAccess'));
         if (recordedAlerts.status === 'rejected' && recordedAlerts.reason instanceof APIError && recordedAlerts.reason.status === 401) {
           await props.confirmSession();
         }
       }
     } catch (cause) {
       if (controller.signal.aborted) return;
-      setIssue(cause instanceof APIError && cause.status === 503 ? '节点监控未启用或暂不可用。' : describeError(cause));
+      setIssue(cause instanceof APIError && cause.status === 503 ? t('monitor.unavailable') : describeError(cause));
       if (cause instanceof APIError && cause.status === 401) await props.confirmSession();
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
   }
 
-  createEffect(on(() => [props.node.id, props.node.generation, props.container, range()], () => void refresh(true)));
-  onMount(() => {
+  createEffect(() => [props.node.id, props.node.generation, props.container, range()], () => void refresh(true));
+  onSettled(() => {
     const update = () => { if (automatic() && !document.hidden && !loading()) void refresh(); };
     const timer = window.setInterval(update, 30000);
     document.addEventListener('visibilitychange', update);
-    onCleanup(() => { clearInterval(timer); document.removeEventListener('visibilitychange', update); });
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', update); };
   });
 
-  return <section class="panel" aria-label={props.container ? '容器监控' : '节点监控'}>
+  return <section class="panel" aria-label={props.container ? t('monitor.container') : t('monitor.node')}>
     <header class={styles.heading}>
-      <div><h2>{props.container ? '容器监控' : '节点监控'} · {name()}</h2>
-        <Show when={latest()}>{sample => <p class="muted">最近采样 <time datetime={sample()}>{stamp.format(new Date(sample()))}</time></p>}</Show>
+      <div><h2>{props.container ? t('monitor.container') : t('monitor.node')} · {name()}</h2>
+        <Show when={latest()}>{sample => <p class="muted">{t('monitor.lastSample')} <time datetime={sample()}>{stamp.format(new Date(sample()))}</time></p>}</Show>
       </div>
-      <a href={props.back} onClick={event => props.navigate(event, props.back)}>{props.container ? '返回容器详情' : '返回节点概览'}</a>
+      <a href={props.back} onClick={event => props.navigate(event, props.back)}>{props.container ? t('monitor.backContainer') : t('monitor.backNode')}</a>
     </header>
     <div class={styles.tools}>
-      <label>时间范围<select value={range()} onChange={event => setRange(event.currentTarget.value)}>
-        <For each={ranges}>{([value, title]) => <option value={value}>{title}</option>}</For>
+      <label>{t('monitor.range')}<select value={range()} onChange={event => setRange(event.currentTarget.value)}>
+        <For each={ranges}>{([value, title]) => <option value={value}>{t(title)}</option>}</For>
       </select></label>
       <label class={styles.check}><input type="checkbox" checked={automatic()}
-        onChange={event => setAutomatic(event.currentTarget.checked)} /> 自动刷新</label>
-      <button type="button" disabled={loading()} onClick={() => void refresh()}>刷新监控</button>
+        onChange={event => setAutomatic(event.currentTarget.checked)} /> {t('monitor.autoRefresh')}</label>
+      <button type="button" disabled={loading()} onClick={() => void refresh()}>{t('monitor.refresh')}</button>
     </div>
-    <Show when={issue()}><p role="alert" class="error">{issue()}</p></Show>
-    <Show when={history()} fallback={<p role="status">{loading() ? '正在读取监控数据…' : ''}</p>}>{series =>
-      <Show when={visible().length} fallback={<p role="status">此时间范围暂无采样。</p>}>
+    <Show when={issue()}><Notice>{issue()}</Notice></Show>
+    <Show when={history()} fallback={<p role="status">{loading() ? t('monitor.loading') : ''}</p>}>{series =>
+      <Show when={visible().length} fallback={<p role="status">{t('monitor.emptyRange')}</p>}>
         <div class={styles.grid}>
           <For each={visible()}>{metric => <MonitorChart metric={metric} history={series()} />}</For>
         </div>
       </Show>
     }</Show>
     <div class={styles.timeline}>
-      <h2>节点事件</h2>
-      <ul><For each={history()?.events} fallback={<li>此时间范围暂无事件。</li>}>{event =>
-        <li>{eventNames[event.kind] || '节点操作'}{event.label ? ' · ' + event.label : ''}
+      <h2>{t('monitor.events')}</h2>
+      <ul><For each={history()?.events} fallback={<li>{t('monitor.emptyEvents')}</li>}>{event =>
+        <li>{t(eventNames[event.kind] || 'monitor.operation')}{event.label ? ' · ' + event.label : ''}
           <time datetime={event.at}>{stamp.format(new Date(event.at))}</time></li>
       }</For></ul>
-      <h2>近期告警</h2>
-      <Show when={alertIssue()}><p role="alert" class="error">{alertIssue()}</p></Show>
-      <ul><For each={alerts()} fallback={<li>暂无告警通知。</li>}>{alert =>
-        <li>{alertNames[alert.code] || alert.code} · {alert.state === 'recovered' ? '已恢复' : '已触发'}
+      <h2>{t('monitor.recentAlerts')}</h2>
+      <Show when={alertIssue()}><Notice>{alertIssue()}</Notice></Show>
+      <ul><For each={alerts()} fallback={<li>{t('monitor.emptyAlerts')}</li>}>{alert =>
+        <li>{alertNames[alert.code] ? t(alertNames[alert.code]!) : alert.code} · {alert.state === 'recovered' ? t('monitor.recovered') : t('monitor.triggered')}
           <time datetime={alert.at}>{stamp.format(new Date(alert.at))}</time></li>
       }</For></ul>
-      <a href="/ui/alerts" onClick={event => props.navigate(event, '/ui/alerts')}>告警通知设置</a>
+      <a href="/alerts" onClick={event => props.navigate(event, '/alerts')}>{t('monitor.settings')}</a>
     </div>
   </section>;
 }

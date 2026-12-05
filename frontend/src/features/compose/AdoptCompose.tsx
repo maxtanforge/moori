@@ -1,4 +1,8 @@
-import { For, Show, createSignal, onCleanup, type JSX } from 'solid-js';
+import { createFeedback } from '../../i18n/feedback';
+import { formatMessage, t } from '../../i18n/locales';
+import { Notice } from '../../ui/components/Notice';
+import type { JSX } from '@solidjs/web';
+import { For, Show, createSignal, onCleanup } from 'solid-js';
 import { APIError, describeError, request } from '../../api/client';
 import type { Container } from '../inventory/container';
 import { imageKey, type Image, type Network, type Volume } from '../inventory/resources';
@@ -18,7 +22,7 @@ export function AdoptCompose(props: {
   confirmSession: () => Promise<void>;
 }) {
   const [busy, setBusy] = createSignal(false);
-  const [issue, setIssue] = createSignal('');
+  const [issue, setIssue] = createFeedback();
   const [result, setResult] = createSignal<Adopted>();
   const [template, setTemplate] = createSignal<Template>();
   const [deploy, setDeploy] = createSignal(false);
@@ -27,7 +31,7 @@ export function AdoptCompose(props: {
 
   async function report(cause: unknown) {
     if (lifetime.signal.aborted) return;
-    setIssue(describeError(cause));
+    setIssue(() => describeError(cause));
     if (cause instanceof APIError && cause.status === 401) await props.confirmSession();
   }
 
@@ -67,7 +71,7 @@ export function AdoptCompose(props: {
       const stored = await request<Template>(templatesAPI, {
         method: 'POST', signal: lifetime.signal,
         body: {
-          name, description: '从节点 ' + props.node.id + ' 纳管的 Compose 项目 ' + props.project,
+          name, description: formatMessage('compose.adoptDescription', { node: props.node.id, project: props.project }),
           compose: adopted.compose, parameters: { ports: (adopted.ports || []).length <= 64 ?
             adopted.ports?.map(({ service, port }) => ({ service, port })) : [] },
         },
@@ -86,41 +90,41 @@ export function AdoptCompose(props: {
     if (!published) return [];
     const owners = props.containers.filter(item => item.state === 'running' && item.ports?.some(entry =>
       entry.public === published && entry.protocol === protocol));
-    return owners.length ? [published + '/' + protocol + ' · ' + owners.map(item => item.name).join('、')] : [];
+    return owners.length ? [published + '/' + protocol + ' · ' + owners.map(item => item.name).join(t('common.listSeparator'))] : [];
   });
 
   return <div class={styles.preview}>
-    <h3>纳管评估</h3>
-    <Show when={!result()}><button type="button" disabled={busy()} onClick={() => void assess()}>评估纳管</button></Show>
-    <Show when={issue()}><p class="error" role="alert">{issue()}</p></Show>
+    <h3>{t('compose.assessment')}</h3>
+    <Show when={!result()}><button type="button" disabled={busy()} onClick={() => void assess()}>{t('compose.assess')}</button></Show>
+    <Show when={issue()}><Notice>{issue()}</Notice></Show>
     <Show when={result()}>{adopted => <>
       <Show when={adopted().issues?.length}>
-        <h3>需要核对的转换差异</h3>
+        <h3>{t('compose.conversionChanges')}</h3>
         <ul><For each={adopted().issues}>{item => <li>{item.service ? item.service + ' · ' : ''}{item.message}</li>}</For></ul>
       </Show>
-      <Show when={adopted().compose} fallback={<p>当前定义没有可纳管的服务。请依据评估结果调整项目后重试。</p>}>
-        <p>已转换服务 {adopted().services?.join('、')}</p>
-        <details><summary>查看转换后的 Compose 定义</summary><pre class={styles.code} tabindex="0">{adopted().compose}</pre></details>
+      <Show when={adopted().compose} fallback={<p>{t('compose.noServices')}</p>}>
+        <p>{t('compose.convertedServices')} {adopted().services?.join(t('common.listSeparator'))}</p>
+        <details><summary>{t('compose.viewConversion')}</summary><pre class={styles.code} tabindex="0">{adopted().compose}</pre></details>
         <ul>
-          <For each={adopted().volumes}>{name => <li>卷 {name} · {props.volumes.some(item => item.name === name) ? '节点上存在' : '部署前需核对'}</li>}</For>
-          <For each={adopted().networks}>{name => <li>网络 {name} · {props.networks.some(item => item.name === name) ? '节点上存在' : '部署前需核对'}</li>}</For>
-          <For each={occupied()}>{port => <li>宿主机端口已占用 {port}</li>}</For>
+          <For each={adopted().volumes}>{name => <li>{t('compose.volume')} {name} · {props.volumes.some(item => item.name === name) ? t('compose.present') : t('compose.checkBeforeDeploy')}</li>}</For>
+          <For each={adopted().networks}>{name => <li>{t('compose.network')} {name} · {props.networks.some(item => item.name === name) ? t('compose.present') : t('compose.checkBeforeDeploy')}</li>}</For>
+          <For each={occupied()}>{port => <li>{t('compose.portInUse')} {port}</li>}</For>
         </ul>
         <Show when={template()} fallback={<form class={styles.form} method="post" onSubmit={save}>
-          <label>模板名称<input name="name" required maxlength="128" value={'纳管-' + props.project} disabled={busy()} /></label>
-          <label><input type="checkbox" required /> 已核对转换差异、资源绑定和切换步骤</label>
-          <button class="primary" type="submit" disabled={busy()}>保存为 Compose 模板</button>
+          <label>{t('compose.templateName')}<input name="name" required maxlength="128" defaultValue={t('compose.adoptionPrefix') + props.project} disabled={busy()} /></label>
+          <label><input type="checkbox" required /> {t('compose.reviewed')}</label>
+          <button class="primary" type="submit" disabled={busy()}>{t('compose.saveTemplate')}</button>
         </form>}>{saved =>
           <div>
-            <p role="status">纳管模板 {saved().name} 已保存。</p>
+            <p role="status">{t('compose.adoptedTemplate')} {saved().name} {t('compose.saved')}</p>
             <ol>
-              <li>选择绑定到原节点的部署目标，并核对卷、网络及宿主机端口。</li>
-              <li>共享卷的服务应避免同时写入。正式切换时先停止旧项目并保留容器，再部署新版本。</li>
-              <li>验证新服务和数据后再清理旧项目。若切换失败，先释放新项目端口，再启动原项目。</li>
+              <li>{t('compose.originalTarget')}</li>
+              <li>{t('compose.volumeCutover')}</li>
+              <li>{t('compose.verifyCutover')}</li>
             </ol>
-            <a href={templatesPath}>前往模板列表</a>
+            <a href={templatesPath}>{t('compose.goTemplates')}</a>
             <Show when={saved().versions[0]}>{version => <>
-              <button type="button" onClick={() => setDeploy(!deploy())}>{deploy() ? '收起部署表单' : '部署刚保存的版本'}</button>
+              <button type="button" onClick={() => setDeploy(!deploy())}>{deploy() ? t('compose.hideDeploy') : t('compose.deploySaved')}</button>
               <Show when={deploy()}><TemplateDeploy item={saved()} version={version()} confirmSession={props.confirmSession}
                 adoption={{ node: { agent: props.node.id, generation: props.node.generation },
                   volumes: adopted().volume_bindings, networks: adopted().network_bindings }}

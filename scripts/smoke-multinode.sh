@@ -56,11 +56,11 @@ docker run -d --name "$control" --network "$network" -p 127.0.0.1::8080 \
   -v /var/run/docker.sock:/var/run/docker.sock -v "$work/control:/smoke" \
   "$control_image" serve -local-execution on >/dev/null
 base=http://$(docker port "$control" 8080/tcp)
-wait_ready curl -fsS --max-time 3 "$base/healthz"
+wait_ready curl -fsS --max-time 3 "$base/api/healthz"
 MOORI_AGENT_TOKEN=$(admin issue-agent-credential -agent smoke-agent)
 export MOORI_AGENT_TOKEN
 docker run -d --name "$agent" --network "$network" -e MOORI_AGENT_TOKEN \
-  -e "MOORI_ENDPOINT=ws://$control:8080/agent/v1/tunnel" \
+  -e "MOORI_ENDPOINT=ws://$control:8080/api/agent/v1/tunnel" \
   -v "$socket:/var/run/docker.sock" "$agent_image" >/dev/null
 unset MOORI_AGENT_TOKEN
 
@@ -118,6 +118,8 @@ remote_id=$(submit "$remote_target" "$remote_token" remote-missing-volume)
 expect_state "$local_id" "$local_token" succeeded
 expect_state "$remote_id" "$remote_token" failed
 wait_ready missing_external_volume_logged
+# Retry through a freshly reconnected Agent using its persisted identity.
+docker restart "$agent" >/dev/null
 remote volume create "$volume" >/dev/null
 
 retry_id=$(submit "$remote_target" "$remote_token" remote-retry)

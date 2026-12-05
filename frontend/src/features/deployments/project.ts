@@ -1,3 +1,5 @@
+import { t, translateCode } from '../../i18n/locales';
+
 export type Project = { id: string; role: 'platform_admin' | 'project_admin' | 'operator' | 'viewer' };
 export type CatalogItem = { id: string; target?: string; release?: string; state?: string; digest?: string };
 export type Deployment = CatalogItem & {
@@ -6,7 +8,7 @@ export type Deployment = CatalogItem & {
 };
 export type ProjectRoute = { project: string; deployment?: string; logs?: boolean; maintenance?: 'edit' | 'redeploy' };
 
-export const projectsPath = '/ui/projects';
+export const projectsPath = '/projects';
 export const projectAPI = (id: string) => '/api/v1/projects/' + encodeURIComponent(id);
 
 export function projectLink(project: string, deployment?: string) {
@@ -16,15 +18,16 @@ export function projectLink(project: string, deployment?: string) {
 export const canOperate = (project: Project) => ['platform_admin', 'project_admin', 'operator'].includes(project.role);
 export const canAdminister = (project: Project) => project.role === 'platform_admin' || project.role === 'project_admin';
 
-export const roleLabel: Record<Project['role'], string> = {
-  platform_admin: '平台管理员', project_admin: '项目管理员', operator: '运维成员', viewer: '只读成员',
-};
-const deploymentStates: Record<string, string> = {
-  queued: '等待执行', dispatching: '正在派发', executing: '正在执行', verifying: '正在验证',
-  reconciling: '正在核对', needs_attention: '待人工处理', succeeded: '部署成功',
-  failed: '部署失败', canceled: '已取消', abandoned: '已结束',
-};
-export const deploymentLabel = (state?: string) => state ? deploymentStates[state] || state : '未知';
+const roles = {
+  platform_admin: 'account.platformAdmin', project_admin: 'deploy.projectAdmin', operator: 'deploy.operator', viewer: 'deploy.viewer',
+} as const;
+const deploymentStates = {
+  queued: 'deploy.queued', dispatching: 'deploy.dispatching', executing: 'deploy.executing', verifying: 'deploy.verifying',
+  reconciling: 'deploy.reconciling', needs_attention: 'deploy.needsAttention', succeeded: 'monitor.deploySuccess',
+  failed: 'monitor.deployFailure', canceled: 'deploy.canceled', abandoned: 'deploy.abandoned',
+} as const;
+export const roleLabel = (role: Project['role']) => t(roles[role]);
+export const deploymentLabel = (state?: string) => state ? translateCode(deploymentStates, state) : t('common.unknown');
 export const cancelable = (state?: string) => ['queued', 'dispatching', 'executing', 'verifying', 'reconciling', 'needs_attention'].includes(state || '');
 
 export function requestKey() {
