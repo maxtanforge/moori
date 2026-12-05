@@ -99,7 +99,7 @@ export function AdminUsers(props: { username: string; confirmSession: () => Prom
   };
 
   return <>
-    <PageHeader class={styles.heading} title={t(iMap.nav.users)}>
+    <PageHeader icon="user" class={styles.heading} title={t(iMap.nav.users)}>
       <div class={styles.actions}><button type="button" onClick={() => void load()} disabled={loading() || saving()}>{t(iMap.pipeline.refresh)}</button>
         <button type="button" class="primary" disabled={loading() || saving()} onClick={event => open({}, event.currentTarget)}>{t(iMap.account.newUser)}</button>
       </div>

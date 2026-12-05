@@ -1,7 +1,8 @@
 import { iMap, type MessageKey } from '../i18n/locales/generated/iMap';
 import { useBeforeLeave, useLocation, useNavigate, useRouteMatches } from '@solidjs/router';
 import { LeaveConfirmations } from './leaveConfirmation';
-import { ConsoleNavigation } from './ConsoleNavigation';
+import { Icon } from '../ui/components/Icon';
+import { ConsoleNavigation, SettingsNavigation, isSetting, type NodeIdentity } from './ConsoleNavigation';
 import { paths, nodeRoute, pipelineRoute, projectRoute, templateRoute } from './routes';
 import { LanguageSelect } from '../i18n/LanguageSelect';
 import { t } from '../i18n/locales';
@@ -30,6 +31,7 @@ export function App() {
   const [accountBack, setAccountBack] = createSignal('');
   const [problem, setProblem] = createSignal('');
   const [busy, setBusy] = createSignal(true);
+  const [nodeIdentity, setNodeIdentity] = createSignal<NodeIdentity>();
   const [menuOpen, setMenuOpen] = createSignal(false);
   let menuToggle: HTMLButtonElement | undefined;
   const location = useLocation();
@@ -46,6 +48,16 @@ export function App() {
   const currentTemplate = createMemo(() => workspace() === 'templates' ? templateRoute(match()!.params, mode()) : undefined);
 
   const home = () => account()?.platform_admin ? paths.nodes : paths.projects;
+
+  const activeSetting = () => {
+    const key = tab() || '';
+    return account()?.platform_admin && isSetting(key) ? key : undefined;
+  };
+  const sectionTitle = () => {
+    if (workspace() === 'account') return t(iMap.account.settings);
+    if (activeSetting()) return t(iMap.nav.settings);
+    return t(tab() === 'nodes' ? iMap.nav.runtime : iMap.nav.projects);
+  };
 
   let sessionRead: Promise<void> | undefined;
   let sessionEpoch = 0;
@@ -80,6 +92,7 @@ export function App() {
   function signedOut(username = '', message?: MessageKey) {
     sessionEpoch++;
     setAccount(undefined);
+    setNodeIdentity(undefined);
     setMenuOpen(false);
     setLoginUsername(username);
     setLoginNotice(message);
@@ -134,24 +147,33 @@ export function App() {
   onSettled(() => { void session().catch(error => setProblem(describeError(error))); });
   return <LeaveConfirmations value={leaveConfirmations}>
     <a class="skip" href="#content">{t(iMap.nav.skip)}</a>
-    <header class="top">
+    <header class={account() ? 'top top-workspace' : 'top top-auth'}>
       <div class="identity">
-        <Show when={account()}>
-          <button ref={menuToggle} class="menu-toggle" type="button" aria-expanded={menuOpen() ? "true" : "false"}
-            aria-controls="console-nav" onClick={() => setMenuOpen(open => !open)}>{t(iMap.nav.menu)}</button>
-        </Show>
-        <a class="brand" href={home()} onClick={event => navigate(event, home())}>Moori <Show when={account()?.server_version}><small>{t(iMap.nav.server)} {account()?.server_version}</small></Show></a>
+        <a class="brand" href={home()} onClick={event => navigate(event, home())}>
+          <img src="/favicon.ico" width="32" height="32" alt="" />
+          <span>Moori<small>{account()?.server_version ? t(iMap.nav.server) + ' ' + account()?.server_version : t(iMap.nav.console)}</small></span>
+        </a>
       </div>
-      <div class="account"><LanguageSelect />
       <Show when={account()}>
-          <a href={paths.account} aria-label={t(iMap.account.settings)} onClick={event => navigate(event, paths.account)}>{account()?.username}</a>
-          <button type="button" onClick={signOut}>{t(iMap.nav.logout)}</button>
+        <button ref={menuToggle} class="menu-toggle" type="button" aria-expanded={menuOpen() ? "true" : "false"}
+          aria-label={t(iMap.nav.menu)} title={t(iMap.nav.menu)} aria-controls="console-nav"
+          onClick={() => setMenuOpen(open => !open)}><Icon name="menu" /></button>
+        <div class="location"><span>{sectionTitle()}</span>
+          <Show when={currentNode()?.id || activeSetting()}><span aria-hidden="true">/</span>
+            <strong>{activeSetting() ? t(iMap.nav[activeSetting()!]) : currentNode()?.id === 'local' ? t(iMap.pipeline.localDocker) : currentNode()?.id}</strong></Show>
+        </div>
       </Show>
+      <div class="account"><LanguageSelect />
+        <Show when={account()}>
+          <a class="profile" href={paths.account} aria-label={t(iMap.account.settings)} title={t(iMap.account.settings)}
+            onClick={event => navigate(event, paths.account)}><span class="avatar" aria-hidden="true">{Array.from(account()?.username || '').slice(0, 2).join('').toUpperCase()}</span><span class="username">{account()?.username}</span></a>
+          <button class="logout" type="button" aria-label={t(iMap.nav.logout)} title={t(iMap.nav.logout)} onClick={signOut}><Icon name="logout" /></button>
+        </Show>
       </div>
     </header>
     <div class={account() ? "shell signed-in" : "shell"}>
       <Show when={account()}>
-        <ConsoleNavigation open={menuOpen()} admin={!!account()?.platform_admin} active={workspace() === 'account' ? '' : tab() || ''} navigate={navigate}
+        <ConsoleNavigation open={menuOpen()} admin={!!account()?.platform_admin} active={workspace() === 'account' ? '' : tab() || ''} navigate={navigate} go={go} node={currentNode()} identity={nodeIdentity()}
           close={() => { setMenuOpen(false); menuToggle?.focus(); }} />
       </Show>
       <main id="content" tabindex="-1">
@@ -170,6 +192,9 @@ export function App() {
         <Show when={account()}>
           <Show when={workspace() === 'account'} fallback={
             <>
+              <div class={activeSetting() ? 'settings-layout' : undefined}>
+                <Show when={activeSetting()}>{key => <SettingsNavigation active={key()} navigate={navigate} go={go} />}</Show>
+                <div class="workspace-content">
               <Switch fallback={<><h1>{t(iMap.nav.pageMissing)}</h1><a href={home()} onClick={event => navigate(event, home())}>{t(iMap.account.consoleBack)}</a></>}>
                 <Match when={tab() === 'projects' || !account()?.platform_admin}>
                   <ProjectWorkspace route={currentProject()} platformAdmin={!!account()?.platform_admin}
@@ -201,7 +226,7 @@ export function App() {
                   <Show keyed when={currentNode()?.id} fallback={
                     <NodeDirectory localExecution={account()?.local_execution ?? false} localMessage={account()?.local_message}
                       serverVersion={account()?.server_version} confirmSession={confirmSession} navigate={navigate} />
-                  }>{id => <NodeInventory id={id} section={currentNode()?.section || 'overview'} target={currentNode()?.target} operation={currentNode()?.operation}
+                  }>{id => <NodeInventory id={id} reportIdentity={setNodeIdentity} section={currentNode()?.section || 'overview'} target={currentNode()?.target} operation={currentNode()?.operation}
                     resource={currentNode()?.resource} mode={currentNode()?.mode || 'detail'} upgradeGeneration={currentNode()?.upgradeGeneration}
                     upgradeTask={currentNode()?.upgradeTask} confirmSession={confirmSession} navigate={navigate} />}</Show>
                 </Match>
@@ -213,6 +238,8 @@ export function App() {
                   <PipelineWorkspace tab={tab() === 'tokens' ? 'tokens' : 'targets'} localExecution={account()?.local_execution ?? false} confirmSession={confirmSession} route={currentPipeline()} go={go} navigate={navigate} />
                 </Match>
               </Switch>
+                </div>
+              </div>
             </>
           }>
             <a href={accountBack() || home()} onClick={event => navigate(event, accountBack() || home())}>{t(iMap.account.consoleBack)}</a>

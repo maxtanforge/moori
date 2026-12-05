@@ -165,7 +165,7 @@ export function TemplatesWorkspace(props: {
   }
 
   return <>
-    <PageHeader class={styles.heading} title={t(iMap.nav.templates)}>
+    <PageHeader icon="compose" class={styles.heading} title={t(iMap.nav.templates)}>
       <Show when={props.route} fallback={<a href={templatesPath + '/new'} onClick={event => props.navigate(event, templatesPath + '/new')}>{t(iMap.compose.createTemplate)}</a>}>
         <a href={templatesPath} onClick={event => props.navigate(event, templatesPath)}>{t(iMap.compose.backTemplates)}</a>
       </Show>

@@ -1,3 +1,4 @@
+import { PageHeader } from '../../ui/components/PageHeader';
 import { iMap } from '../../i18n/locales/generated/iMap';
 import { useLocation } from '@solidjs/router';
 import { createFeedback } from '../../i18n/feedback';
@@ -199,12 +200,11 @@ export function PipelineWorkspace(props: {
       </Show>
     }</Show>
     <Show when={props.tab !== 'targets' || !props.route}>
-    <div class={styles.heading}>
-      <div><h1>{props.tab === 'targets' ? t(iMap.pipeline.environments) : t(iMap.pipeline.pipelineTokens)}</h1>
-        <p class="muted">{props.tab === 'targets' ? t(iMap.pipeline.bindingsHelp) : t(iMap.pipeline.tokenHelp)}</p>
-      </div>
+    <PageHeader class={styles.heading} icon={props.tab === 'targets' ? 'workflow' : 'key'}
+      title={props.tab === 'targets' ? t(iMap.pipeline.environments) : t(iMap.pipeline.pipelineTokens)}
+      description={props.tab === 'targets' ? t(iMap.pipeline.bindingsHelp) : t(iMap.pipeline.tokenHelp)}>
       <button onClick={() => void refresh()} disabled={loading() || saving()}>{t(iMap.pipeline.refresh)}</button>
-    </div>
+    </PageHeader>
     <Show when={failure()}><Notice>{failure()}</Notice></Show>
     <p class={styles.feedback} role="status">{loading() ? t(iMap.pipeline.loadingData) : feedback()}</p>
 

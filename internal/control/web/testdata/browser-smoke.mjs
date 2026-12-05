@@ -430,7 +430,9 @@ try {
       await chooseLanguage('zh-CN');
       await evaluate("[...document.querySelectorAll('main button')].find(button=>button.textContent==='确认撤销').click()");
       await until("[...document.querySelectorAll('tbody tr')].some(row=>row.textContent.includes('solid-deploy') && row.textContent.includes('已撤销'))");
-      await evaluate(`document.querySelector('nav a[href="/pipelines"]').click()`);
+      await evaluate(`const sectionPicker = document.querySelector('.settings-nav select');
+        if (!sectionPicker.getClientRects().length) throw new Error('mobile settings picker hidden');
+        sectionPicker.value='/pipelines'; sectionPicker.dispatchEvent(new Event('change',{bubbles:true}));`);
       await until(`document.querySelector('main a[href="/pipelines/new"]')`);
       await evaluate(`document.querySelector('main a[href="/pipelines/new"]').click()`);
       await until("document.querySelector('main h1')?.textContent==='接入部署环境'");
@@ -472,8 +474,10 @@ try {
       await until(`location.pathname==='/pipelines' && !document.querySelector('main a[href$="/ui-preview"]')`);
       assert.equal(await evaluate("fetch('/api/v1/auth/me').then(r=>r.status)"),200);
       await evaluate("document.querySelector('nav a[href=\"/nodes\"]').click()");
-      await until("document.querySelector('main h1')?.textContent === 'Docker 节点' && document.querySelector('main li a')?.textContent === '本机 Docker'");
+      await until("document.querySelector('main h1')?.textContent === '环境目录' && document.querySelector('main li a')?.textContent === '本机 Docker'");
       assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"),true);
+      await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
+      await screenshot('solid-node-directory');
       const directoryTime = await evaluate('performance.timeOrigin');
       await send('Page.reload',{},sessionId);
       await until(`performance.timeOrigin !== ${directoryTime} && location.pathname === '/nodes' && document.querySelector('main li a')?.textContent === '本机 Docker'`);
@@ -483,6 +487,12 @@ try {
       await until("document.querySelector('tbody tr')?.textContent.includes('test-exited')");
       assert.match(await evaluate("document.querySelector('tbody tr').textContent"), /已停止/);
       assert.doesNotMatch(await evaluate("document.querySelector('tbody tr').textContent"), /不健康/);
+      assert.ok(await evaluate("document.querySelector('#console-nav nav[aria-label=节点资源] a[aria-current=page]').href.endsWith('/containers')"));
+      await screenshot('solid-container-list');
+      await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true},sessionId);
+      assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth && document.querySelector('.table-region').scrollWidth > document.querySelector('.table-region').clientWidth"));
+      assert.ok(await evaluate("document.querySelector('tbody tr a[href$=logs]') && !document.querySelector('tbody tr a[href$=term]')"));
+      await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
       await evaluate("document.querySelector('tbody tr a').click()");
       await until("document.querySelector('section[aria-label=容器详情]')?.textContent.includes('REDACTED')");
       assert.match(await evaluate("document.querySelector('section[aria-label=容器详情]').textContent"), /REDACTED已隐藏/);
@@ -663,6 +673,7 @@ try {
         registry.requestSubmit();`);
       await until(`document.querySelector('section[aria-label="镜像仓库列表"] li')?.textContent.includes('凭证已配置') && !document.querySelector('dialog[open]')`);
       assert.doesNotMatch(await evaluate("fetch('/api/v1/registries').then(r=>r.text())"), /fixture registry secret/);
+      await screenshot('solid-settings-registries');
       await evaluate("[...document.querySelectorAll('main button')].find(button=>button.textContent==='验证或拉取').click()");
       await evaluate(`const probe=document.querySelector('dialog[open] form');
         probe.elements.image.value='registry.fixture.test/team/nginx:v1';
@@ -742,6 +753,8 @@ try {
       await until("document.querySelector('dialog[open] h2')?.textContent==='取消部署'");
       await evaluate("const cancel=document.querySelector('dialog[open] form'); cancel.elements.note.value='Fixture cancellation'; cancel.requestSubmit()");
       await until("[...document.querySelectorAll('main h2')].some(h=>h.textContent==='已取消')");
+      await evaluate(`document.querySelector('#console-nav a[href="/registries"]').click()`);
+      await until(`document.querySelector('.settings-nav')`);
       await evaluate(`document.querySelector('nav a[href="/templates"]').click()`);
       await until(`document.querySelector('main a[href="/templates/new"]')`);
       await evaluate(`document.querySelector('main a[href="/templates/new"]').click()`);
@@ -782,6 +795,8 @@ try {
       await until("document.querySelector('main pre')?.textContent.includes('APP_MODE')");
       await evaluate("[...document.querySelectorAll('main button')].find(b=>b.textContent==='确认部署').click()");
       await until(`location.pathname.includes('/deployments/') && !location.pathname.includes('${templateDeploymentID}') && [...document.querySelectorAll('main h2')].some(h=>h.textContent==='等待执行')`);
+      await evaluate(`document.querySelector('#console-nav a[href="/registries"]').click()`);
+      await until(`document.querySelector('.settings-nav')`);
       await evaluate(`document.querySelector('nav a[href="/users"]').click()`);
       await until("document.querySelector('main li strong')?.textContent==='admin' && [...document.querySelectorAll('main button')].some(b=>b.textContent==='新建用户' && !b.disabled)");
       await evaluate("[...document.querySelectorAll('main button')].find(b=>b.textContent==='新建用户').click()");
@@ -853,7 +868,7 @@ try {
         membership.elements.username.value='solid-viewer';
         membership.requestSubmit();`);
       await until("document.querySelector('main details li')?.textContent.includes('solid-viewer')");
-      await evaluate("[...document.querySelectorAll('header button')].find(b=>b.textContent==='退出').click()");
+      await evaluate("document.querySelector('header button[aria-label=退出]').click()");
       await until("document.querySelector('main h1')?.textContent==='登录 Moori'");
       await evaluate(`const viewer=document.querySelector('main form');
         viewer.elements.username.value='solid-viewer';
@@ -869,6 +884,7 @@ try {
   } else if (mode === 'solid-account') {
     await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true},sessionId);
     await until("document.querySelector('main h1')?.textContent==='创建管理员'");
+    await screenshot('solid-setup-mobile');
     await evaluate(`const language = document.querySelector('header select');
       document.querySelector('input[name=username]').value='draft-admin';
       language.value='en'; language.dispatchEvent(new Event('change',{bubbles:true}));`);
@@ -892,12 +908,15 @@ try {
     await evaluate("document.querySelector('.menu-toggle').click()");
     assert.equal(await evaluate("document.querySelector('.menu-toggle').getAttribute('aria-expanded')"),'true');
     assert.ok(await evaluate("[...document.querySelectorAll('#console-nav a')].every(a=>a.getBoundingClientRect().height>=44)"));
+    assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"));
     await screenshot('solid-navigation-mobile');
     await evaluate("document.querySelector('#console-nav a[href=\\\"/projects\\\"]').click()");
     await until("location.pathname==='/projects' && getComputedStyle(document.querySelector('#console-nav')).display==='none'");
     assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth"));
     await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false},sessionId);
     assert.ok(await evaluate("document.querySelector('#console-nav').getBoundingClientRect().width >= 216 && document.querySelector('main').getBoundingClientRect().left >= document.querySelector('#console-nav').getBoundingClientRect().right"));
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('#console-nav')).backgroundColor"), 'rgb(20, 33, 54)');
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('.top')).backgroundColor"), 'rgb(255, 255, 255)');
     await screenshot('solid-navigation-desktop');
     await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true},sessionId);
     await evaluate("location.href='/account'");

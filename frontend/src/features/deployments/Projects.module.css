@@ -1,6 +1,7 @@
 @layer features {
   .heading, .actions { display: flex; gap: var(--space-8) var(--space-12); flex-wrap: wrap; align-items: end; }
   .heading { justify-content: space-between; margin-bottom: var(--space-12); }
+  .empty { padding: 12px 16px; border-radius: var(--radius-panel); background: var(--color-neutral-bg); }
   .group { margin-top: var(--space-12); }
   .form { display: grid; gap: var(--space-10); max-width: 640px; }
   .form .actions { align-items: center; }

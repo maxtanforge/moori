@@ -200,7 +200,7 @@ export function WebhookWorkspace(props: {
   }
 
   return <>
-    <PageHeader class={styles.heading} title={props.create ? t(iMap.webhook.createRelease) : t(iMap.webhook.management)}>
+    <PageHeader icon="network" class={styles.heading} title={props.create ? t(iMap.webhook.createRelease) : t(iMap.webhook.management)}>
       <Show when={props.create} fallback={<a class="primary" href={webhooksPath + '/new'} onClick={event => props.navigate(event, webhooksPath + '/new')}>{t(iMap.webhook.newHook)}</a>}>
         <a href={webhooksPath} onClick={event => props.navigate(event, webhooksPath)}>{t(iMap.webhook.back)}</a>
       </Show>

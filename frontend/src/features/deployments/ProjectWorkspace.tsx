@@ -94,7 +94,7 @@ export function ProjectWorkspace(props: Shared & {
   };
 
   return <>
-    <PageHeader class={styles.heading} title={t(iMap.nav.projects)}>
+    <PageHeader icon="deploy" class={styles.heading} title={t(iMap.nav.projects)}>
       <div class={styles.actions}>
         <button type="button" onClick={() => void refresh()} disabled={loading()}>{t(iMap.deploy.refreshProjects)}</button>
         <Show when={props.platformAdmin}><button type="button" class="primary" aria-expanded={create() ? "true" : "false"}
@@ -117,7 +117,7 @@ export function ProjectWorkspace(props: Shared & {
         </form>
       </section>
     </Show>
-    <Show when={projects().length} fallback={<p role="status">{loading() ? t(iMap.deploy.loadingProjects) : props.platformAdmin ?
+    <Show when={projects().length} fallback={<p class={styles.empty} role="status">{loading() ? t(iMap.deploy.loadingProjects) : props.platformAdmin ?
       t(iMap.deploy.getStarted) : t(iMap.deploy.noAccess)}</p>}>
       <section class={'panel ' + styles.group}>
         <div class={styles.actions}>

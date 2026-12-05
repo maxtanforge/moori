@@ -119,7 +119,7 @@ export function AlertSettings(props: { confirmSession: () => Promise<void> }) {
   onSettled(() => void refresh());
 
   return <>
-    <PageHeader class={styles.heading} title={t(iMap.nav.alerts)}><button type="button" disabled={loading() || saving()} onClick={() => void refresh()}>{t(iMap.pipeline.refresh)}</button></PageHeader>
+    <PageHeader icon="pulse" class={styles.heading} title={t(iMap.nav.alerts)}><button type="button" disabled={loading() || saving()} onClick={() => void refresh()}>{t(iMap.pipeline.refresh)}</button></PageHeader>
     <Show when={issue()}><Notice>{issue()}</Notice></Show>
     <Show when={notice()}><p role="status">{notice()}</p></Show>
     <Show when={policy()} keyed fallback={<p role="status">{loading() ? t(iMap.alert.loading) : ''}</p>}>{settings =>

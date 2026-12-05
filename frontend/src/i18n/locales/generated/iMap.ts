@@ -394,6 +394,7 @@ export const iMap = {
     "addLabel": "inventory.addLabel",
     "addVariable": "inventory.addVariable",
     "agentUpgrade": "inventory.agentUpgrade",
+    "allStates": "inventory.allStates",
     "alwaysRestart": "inventory.alwaysRestart",
     "archive": "inventory.archive",
     "archiveLimit": "inventory.archiveLimit",
@@ -440,6 +441,7 @@ export const iMap = {
     "createNetwork": "inventory.createNetwork",
     "createVolume": "inventory.createVolume",
     "created": "inventory.created",
+    "createdTime": "inventory.createdTime",
     "dead": "inventory.dead",
     "delete": "inventory.delete",
     "deleteContainer": "inventory.deleteContainer",
@@ -608,6 +610,7 @@ export const iMap = {
     "sameImage": "inventory.sameImage",
     "saveAccess": "inventory.saveAccess",
     "search": "inventory.search",
+    "searchContainers": "inventory.searchContainers",
     "searchResource": "inventory.searchResource",
     "serviceImpact": "inventory.serviceImpact",
     "settingsPrefix": "inventory.settingsPrefix",
@@ -707,17 +710,22 @@ export const iMap = {
   "nav": {
     "alerts": "nav.alerts",
     "audit": "nav.audit",
+    "automation": "nav.automation",
     "console": "nav.console",
     "delivery": "nav.delivery",
     "logout": "nav.logout",
     "menu": "nav.menu",
     "nodes": "nav.nodes",
     "pageMissing": "nav.pageMissing",
+    "platform": "nav.platform",
     "projects": "nav.projects",
     "registries": "nav.registries",
     "runtime": "nav.runtime",
     "server": "nav.server",
+    "settings": "nav.settings",
+    "shared": "nav.shared",
     "skip": "nav.skip",
+    "switchNode": "nav.switchNode",
     "system": "nav.system",
     "targets": "nav.targets",
     "templates": "nav.templates",
@@ -726,9 +734,13 @@ export const iMap = {
     "webhooks": "nav.webhooks"
   },
   "nodes": {
+    "activeAlerts": "nodes.activeAlerts",
+    "activeDeployments": "nodes.activeDeployments",
     "addressHelp": "nodes.addressHelp",
     "agentId": "nodes.agentId",
+    "alertWindow": "nodes.alertWindow",
     "all": "nodes.all",
+    "allNodes": "nodes.allNodes",
     "closeSecret": "nodes.closeSecret",
     "confirmRemoval": "nodes.confirmRemoval",
     "connection": "nodes.connection",
@@ -736,6 +748,8 @@ export const iMap = {
     "copied": "nodes.copied",
     "copyToken": "nodes.copyToken",
     "createToken": "nodes.createToken",
+    "deploymentWindow": "nodes.deploymentWindow",
+    "directory": "nodes.directory",
     "disabled": "nodes.disabled",
     "downloadCompose": "nodes.downloadCompose",
     "downloadToken": "nodes.downloadToken",
@@ -762,7 +776,8 @@ export const iMap = {
     "reservedId": "nodes.reservedId",
     "search": "nodes.search",
     "searchBy": "nodes.searchBy",
-    "selectedToken": "nodes.selectedToken"
+    "selectedToken": "nodes.selectedToken",
+    "usedMemory": "nodes.usedMemory"
   },
   "operation": {
     "back": "operation.back",
@@ -1117,6 +1132,8 @@ export interface MessageParameters {
   "inventory.searchResource": { "resource": string | number };
   "inventory.uploadError": { "status": string | number };
   "monitor.chartHint": { "metric": string | number };
+  "nodes.alertWindow": { "count": string | number };
+  "nodes.deploymentWindow": { "failed": string | number; "success": string | number };
   "operation.page": { "page": string | number };
   "operation.pageTotal": { "page": string | number; "total": string | number };
   "pipeline.grantSummary": { "permission": string | number; "project": string | number; "target": string | number };

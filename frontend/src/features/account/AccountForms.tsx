@@ -1,3 +1,4 @@
+import { Icon } from '../../ui/components/Icon';
 import { iMap } from '../../i18n/locales/generated/iMap';
 import { Notice } from '../../ui/components/Notice';
 import { t } from '../../i18n/locales';
@@ -34,6 +35,7 @@ export function SignIn(props: { username: string; notice: string; signedIn: () =
   };
 
   return <form class="panel login" method="post" onSubmit={submit}>
+    <span class="workspace-glyph"><Icon name="server" /></span>
     <h1>{t(iMap.account.loginHeading)}</h1>
     <Show when={props.notice}><p role="status">{props.notice}</p></Show>
     <label>{t(iMap.account.user)}<input name="username" defaultValue={props.username} autocomplete="username" required maxlength="64" /></label>
@@ -75,6 +77,7 @@ export function InitialSetup(props: { signedIn: () => Promise<void>; alreadyInit
   };
 
   return <form class="panel login" method="post" onSubmit={submit}>
+    <span class="workspace-glyph"><Icon name="settings" /></span>
     <h1>{t(iMap.account.setup)}</h1>
     <label>{t(iMap.account.admin)}<input name="username" defaultValue="admin" required autocomplete="username" maxlength="64" pattern={usernamePattern} /></label>
     <label>{t(iMap.account.password)}<input name="password" type="password" required autocomplete="new-password" maxlength="1024" /></label>
@@ -117,7 +120,7 @@ export function AccountSettings(props: { username: string; saved: (username: str
     }
   };
 
-  return <form class="panel login" method="post" onSubmit={submit}>
+  return <form class="panel account-form" method="post" onSubmit={submit}>
     <h1>{t(iMap.account.settings)}</h1>
     <label>{t(iMap.account.name)}<input name="username" defaultValue={props.username} required autocomplete="username" maxlength="64" pattern={usernamePattern} /></label>
     <label>{t(iMap.account.current)}<input name="current" type="password" required autocomplete="current-password" /></label>

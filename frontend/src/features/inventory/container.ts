@@ -9,6 +9,7 @@ export type Container = {
   id: string; full_id?: string; name: string; image: string; image_id?: string; state: string; health?: string;
   state_observed_at?: string; compose_project?: string; compose_service?: string;
   mounts?: ContainerMount[]; networks?: string[];
+  created?: number; stats?: { cpu_percent?: number; memory_bytes?: number };
   started_at?: string; finished_at?: string; exit_code?: number;
   ports?: { ip?: string; private: number; public?: number; protocol: string }[];
   restart_policy?: string; memory_limit_bytes?: number; nano_cpus?: number; pids_limit?: number;
@@ -30,3 +31,9 @@ const checks = { healthy: iMap.inventory.healthy, unhealthy: iMap.inventory.unhe
 
 export const containerState = (item: Container) => translateCode(states, item.state, item.state || t(iMap.common.unknown));
 export const containerHealth = (item: Container) => item.state === 'running' ? translateCode(checks, item.health || '', '—') : '—';
+
+export function portReference(port: NonNullable<Container['ports']>[number]) {
+  const address = port.ip?.includes(':') && !port.ip.startsWith('[') ? '[' + port.ip + ']' : port.ip || '';
+  if (!port.public) return port.private + '/' + (port.protocol || 'tcp');
+  return (address ? address + ':' : '') + port.public + ':' + port.private + '/' + (port.protocol || 'tcp');
+}

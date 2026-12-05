@@ -198,7 +198,7 @@ export function RegistryWorkspace(props: {
   </select></label>;
 
   return <>
-    <PageHeader class={styles.heading} title={t(iMap.nav.registries)} description={t(iMap.registry.shared)}>
+    <PageHeader icon="image" class={styles.heading} title={t(iMap.nav.registries)} description={t(iMap.registry.shared)}>
       <div class={styles.toolbar}>
         <button type="button" onClick={() => void refresh()} disabled={loading()}>{t(iMap.pipeline.refresh)}</button>
         <button type="button" class="primary" disabled={!ready()} onClick={event => open({ mode: 'create' }, event.currentTarget)}>{t(iMap.registry.add)}</button>

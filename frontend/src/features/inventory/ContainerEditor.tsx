@@ -11,7 +11,7 @@ import { createNodeJob, type NodeCommand } from '../operations/createNodeJob';
 import { operationLabel, pending, submit, waitForOperation, type NodeIdentity } from '../operations/nodeOperations';
 import { matchingRegistries, type Registry } from '../registries/registryScope';
 import { ConfigMapping, mappingChanges } from './ConfigMapping';
-import type { Container, ContainerEdit, ContainerResources, EditConfig } from './container';
+import { portReference, type Container, type ContainerEdit, type ContainerResources, type EditConfig } from './container';
 import styles from './ContainerEditor.module.css';
 
 type Result = { container?: Container; edit_config?: EditConfig; resource_observed_at?: string };
@@ -25,11 +25,6 @@ const namePattern = '[A-Za-z0-9][A-Za-z0-9_.\\-]*';
 const collectionLabels = {
   ports: iMap.inventory.ports, volumes: iMap.inventory.volumes, networks: iMap.compose.network,
 } as const;
-
-function portReference(port: NonNullable<Container['ports']>[number]) {
-  const address = port.ip?.includes(':') && !port.ip.startsWith('[') ? '[' + port.ip + ']' : port.ip || '';
-  return (address ? address + ':' : '') + port.public + ':' + port.private + '/' + port.protocol;
-}
 
 function containerLists(item?: Container) {
   return {
