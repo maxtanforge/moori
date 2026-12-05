@@ -41,6 +41,8 @@ moori serve
 
 创建目标后，平台管理员可在「系统设置 → Compose 模板」选择模板版本创建 Compose 部署。通过 CI/API 或 `publish-release` 发布的 Compose 版本，也可在「项目部署」中选择目标后部署。详见 [Docker 管理](docker-management.md#compose-模板) 和 [CI 接入](integrations.md)。创建目标只保存配置。
 
+已配对的 Agent 使用持久化的节点身份重连。主服务同时接受 `/api/agent/v1/tunnel` 和 `/agent/v1/tunnel` 两个 WebSocket 地址。网关应转发节点实际配置的路径，并保留 WebSocket Upgrade。
+
 ### 在网页接入远程机器
 
 平台管理员在「运行环境」点击「创建 Agent Token」，填写节点标识并生成 Token。保存页面上一次性显示的 Token。主库只保存哈希。请求中断时，在同一表单内短时重试可找回本次签发结果。若 Token 已丢失，可通过下述 CLI 轮换。
