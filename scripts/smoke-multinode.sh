@@ -3,7 +3,6 @@ set -euo pipefail
 
 control_image=${1:?Pass the Moori image}
 agent_image=${2:?Pass the Agent image}
-tunnel_path=${3:-/api/agent/v1/tunnel}
 fixture_image=${MOORI_SMOKE_IMAGE:-alpine:3.22}
 work=$(mktemp -d)
 suffix=${work##*.}
@@ -61,7 +60,7 @@ wait_ready curl -fsS --max-time 3 "$base/api/healthz"
 MOORI_AGENT_TOKEN=$(admin issue-agent-credential -agent smoke-agent)
 export MOORI_AGENT_TOKEN
 docker run -d --name "$agent" --network "$network" -e MOORI_AGENT_TOKEN \
-  -e "MOORI_ENDPOINT=ws://$control:8080$tunnel_path" \
+  -e "MOORI_ENDPOINT=ws://$control:8080/api/agent/v1/tunnel" \
   -v "$socket:/var/run/docker.sock" "$agent_image" >/dev/null
 unset MOORI_AGENT_TOKEN
 

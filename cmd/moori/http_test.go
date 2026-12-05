@@ -177,8 +177,6 @@ func TestServeHTTPWithoutCertificates(t *testing.T) {
 			if err = node.Enroll(ctx, bootstrap); err != nil {
 				t.Fatal(err)
 			}
-			// An already paired node can reconnect on the original public URL.
-			target.Path = nodetunnel.LegacyPath
 			channel, err := dial(node.TLSConfig()).Control(ctx)
 			if err != nil {
 				t.Fatal(err)

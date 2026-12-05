@@ -20,7 +20,6 @@ import (
 
 const (
 	Path               = "/api/agent/v1/tunnel"
-	LegacyPath         = "/agent/v1/tunnel"
 	protocol           = "moori.tunnel.v1"
 	maxMessage         = 64 << 10
 	clientHelloTimeout = 3 * time.Second
@@ -109,7 +108,7 @@ func Handler(ctx context.Context, innerTLS *tls.Config, next http.Handler) http.
 			http.Error(w, "tunnel unavailable", 503)
 			return
 		}
-		if (r.URL.Path != Path && r.URL.Path != LegacyPath) || r.Method != "GET" || r.URL.RawQuery != "" || r.Header.Get("Origin") != "" || !slices.Contains(websocket.Subprotocols(r), protocol) {
+		if r.URL.Path != Path || r.Method != "GET" || r.URL.RawQuery != "" || r.Header.Get("Origin") != "" || !slices.Contains(websocket.Subprotocols(r), protocol) {
 			http.Error(w, "unsupported tunnel request", 400)
 			return
 		}

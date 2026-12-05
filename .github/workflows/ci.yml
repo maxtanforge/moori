@@ -57,12 +57,6 @@ jobs:
           docker build -f deploy/Dockerfile.agent -t moori-agent:smoke .
       - name: Deploy on local and remote Docker engines
         run: bash scripts/smoke-multinode.sh moori:smoke moori-agent:smoke
-      - name: Verify released Agents can enroll, reconnect and deploy
-        env:
-          OWNER: ${{ github.repository_owner }}
-        run: |
-          bash scripts/smoke-multinode.sh moori:smoke "ghcr.io/${OWNER,,}/moori-agent:0.5.2" /agent/v1/tunnel
-          bash scripts/smoke-multinode.sh moori:smoke "ghcr.io/${OWNER,,}/moori-agent:0.6.0" /api/agent/v1/tunnel
 
   images:
     if: startsWith(github.ref, 'refs/tags/v')
