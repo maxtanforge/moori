@@ -67,7 +67,6 @@ unset MOORI_AGENT_TOKEN
 admin register-target -project "$project" -target "$local_target" -agent local
 admin register-target -project "$project" -target "$remote_target" -agent smoke-agent
 local_token=$(admin issue-ci-token -id smoke-local -project "$project" -target "$local_target" -ttl 20m)
-remote_token=$(admin issue-ci-token -id smoke-remote -project "$project" -target "$remote_target" -ttl 20m)
 docker pull "$fixture_image" >/dev/null
 ref=$(docker image inspect --format '{{index .RepoDigests 0}}' "$fixture_image")
 expected_image=$(docker image inspect --format '{{.Id}}' "$ref")
@@ -81,7 +80,36 @@ services:
 volumes:
   data: {name: "$volume", external: true}
 EOF
-admin publish-release -project "$project" -release smoke -compose /smoke/compose.yml
+# The CI publication API accepts portable artifacts. External resources use the template library.
+jq -n --arg image "$ref" --arg project "$project" \
+  '{services:{app:{image:$image,command:["sleep","3600"],labels:{"moori.smoke":$project}}}}' >"$work/control/portable.json"
+admin publish-release -project "$project" -release smoke -compose /smoke/portable.json
+
+session="$work/session"
+curl -fsS --max-time 10 -c "$session" -H 'Content-Type: application/json' \
+  --data "$(jq -nc --arg password "$(openssl rand -hex 24)" '{username:"smoke-admin",password:$password}')" \
+  "$base/api/v1/auth/setup"
+api() { curl -fsS --max-time 15 -b "$session" -H 'Content-Type: application/json' "$@"; }
+template=$(jq -nc --rawfile compose "$work/control/compose.yml" '{name:"Smoke template",compose:$compose}' |
+  api --data-binary @- "$base/api/v1/compose-templates" | jq -er .id)
+template_url="$base/api/v1/compose-templates/$template/versions/1"
+
+grant_volume() {
+  local target=$1 node=$2 instance
+  instance=$(api "$base/api/v1/ci/targets" | jq -er --arg target "$target" '.items[] | select(.target==$target) | .instance_id')
+  jq -nc --arg target "$target" --arg project "$project" --arg id "$instance" \
+    '{target:$target,project:$project,instance_id:$id,generation:1,mode:"rw"}' |
+    api -X PUT --data-binary @- "$base/api/v1/nodes/$node/volumes/$volume/grants"
+}
+
+deploy_template() {
+  local target=$1 node=$2 key=$3 body digest
+  body=$(jq -nc --arg project "$project" --arg target "$target" --arg agent "$node" --arg volume "$volume" \
+    '{project:$project,target:$target,node:{agent:$agent,generation:1},volumes:[{key:"data",name:$volume}]}')
+  digest=$(api --data "$body" "$template_url/preview" | jq -er .snapshot_digest)
+  jq --arg digest "$digest" '. + {snapshot_digest:$digest}' <<<"$body" |
+    api -H "Idempotency-Key: $key" --data-binary @- "$template_url/deploy" | jq -er .id
+}
 
 submit() {
   local target=$1 token=$2 key=$3
@@ -92,9 +120,9 @@ submit() {
 }
 
 expect_state() {
-  local id=$1 token=$2 expected=$3 response state start=$SECONDS
+  local id=$1 expected=$2 response state start=$SECONDS
   while ((SECONDS - start < 180)); do
-    response=$(curl -fsS --max-time 10 -H "Authorization: Bearer $token" "$base/api/v1/deployments/$id")
+    response=$(api "$base/api/v1/projects/$project/deployments/$id")
     state=$(jq -er .state <<<"$response")
     case "$state" in
       "$expected") echo "$id $state"; return 0 ;;
@@ -107,25 +135,31 @@ expect_state() {
 }
 
 missing_external_volume_logged() {
-  curl -fsS --max-time 5 -H "Authorization: Bearer $remote_token" "$base/api/v1/deployments/$remote_id/logs" |
+  api "$base/api/v1/projects/$project/deployments/$remote_id/logs" |
     jq -e --arg volume "$volume" '.text | contains("external Docker volumes must exist on the execution node (" + "[" + $volume + "]" + ")")' >/dev/null
 }
 
-# The remote preflight fails before running Compose; local has the required volume.
+ci_id=$(submit "$local_target" "$local_token" portable-ci)
+expect_state "$ci_id" succeeded
+curl -fsS -H "Authorization: Bearer $local_token" "$base/api/v1/deployments/$ci_id" | jq -e '.state=="succeeded"' >/dev/null
+
+# Both placements have permission, but only the local engine has the external volume.
+grant_volume "$local_target" local
+grant_volume "$remote_target" smoke-agent
 docker volume create "$volume" >/dev/null
-local_id=$(submit "$local_target" "$local_token" local-first)
-remote_id=$(submit "$remote_target" "$remote_token" remote-missing-volume)
-expect_state "$local_id" "$local_token" succeeded
-expect_state "$remote_id" "$remote_token" failed
+local_id=$(deploy_template "$local_target" local local-first)
+remote_id=$(deploy_template "$remote_target" smoke-agent remote-missing-volume)
+expect_state "$local_id" succeeded
+expect_state "$remote_id" failed
 wait_ready missing_external_volume_logged
 # Retry through a freshly reconnected Agent using its persisted identity.
 docker restart "$agent" >/dev/null
 remote volume create "$volume" >/dev/null
 
-retry_id=$(submit "$remote_target" "$remote_token" remote-retry)
+retry_id=$(deploy_template "$remote_target" smoke-agent remote-retry)
 [[ $retry_id != "$remote_id" && $retry_id != "$local_id" ]]
-expect_state "$retry_id" "$remote_token" succeeded
-expect_state "$local_id" "$local_token" succeeded
+expect_state "$retry_id" succeeded
+expect_state "$local_id" succeeded
 local_container=$(docker ps -q --filter "label=moori.smoke=$project")
 remote_container=$(remote ps -q --filter "label=moori.smoke=$project")
 [[ $(docker inspect --format '{{.Image}}' "$local_container") == "$expected_image" ]]
