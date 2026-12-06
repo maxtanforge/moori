@@ -1,0 +1,63 @@
+@layer features {
+  .identity { display:flex; align-items:center; flex-wrap:wrap; gap:var(--space-8); }
+  .identity { margin-bottom:var(--space-12); }
+  .identity h1 { margin:0; overflow-wrap:anywhere; }
+  .identity .back { margin-inline-start:auto; }
+  .samples { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(8rem,100%),1fr)); gap:var(--space-6); margin:var(--space-8) 0; }
+  .samples div { background:var(--color-well); padding:var(--space-8); border-radius:var(--radius-6); }
+  .samples dt { color:var(--color-muted); }
+  .samples dd { margin:0; font-weight:600; overflow-wrap:anywhere; }
+  .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-16); margin: 0; }
+  .facts > div, .keyValues > div { padding-block: var(--space-8); border-bottom: 1px solid var(--color-line); }
+  .identifier { display:flex; align-items:center; flex-wrap:wrap; gap:var(--space-6); }
+  .identifier code { min-width:0; }
+  .keyValues { margin: 0; }
+  .keyValues > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); column-gap: var(--space-16); align-items: baseline; }
+  .keyValues dd { white-space: pre-wrap; }
+  .configuration h3, [role=tabpanel]:has(> .samples) h3 { font-size: var(--font-size-14); margin: var(--space-12) 0 var(--space-4); }
+  @media (max-width: 640px) {
+    .facts, .keyValues > div { grid-template-columns: minmax(0, 1fr); }
+    .keyValues > div { row-gap: var(--space-4); }
+  }
+  .facts div, .keyValues div, .mounts li { overflow-wrap: anywhere; }
+  .facts dt, .keyValues dt { color: var(--color-muted); }
+  .facts dd, .keyValues dd { margin: 0; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-12); margin: var(--space-12) 0; }
+  .operationBar {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+    gap: var(--space-10);
+    margin-bottom: var(--space-8);
+  }
+  .actionGroup {
+    min-width: 0;
+    padding: var(--space-10);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-7);
+    background: var(--color-well);
+  }
+  .actionGroup h2 { margin: 0 0 var(--space-4); font-size: var(--font-size-13); color: var(--color-muted); }
+  .groupControls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-8); }
+  .groupControls a {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-4);
+    min-height: var(--control-height);
+    color: var(--color-accent);
+    text-underline-offset: 3px;
+  }
+  .diagnosticLinks a { text-decoration: none; }
+  .diagnosticLinks a:hover { text-decoration: underline; }
+  .removeAction { color: var(--color-danger); border-color: var(--color-danger-border); }
+  @media (pointer: coarse) { .groupControls a { min-height: var(--touch-height); } }
+  .tabs { display: flex; gap: var(--space-8); border-bottom: 1px solid var(--color-line); overflow-x: auto; }
+  .tabs button { flex: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: transparent; color: var(--color-muted); }
+  .tabs button[aria-selected=true] { color: var(--color-accent); border-bottom-color: currentColor; font-weight: 650; }
+  .tabs button:focus-visible { outline-offset: -3px; }
+  @media (max-width: 640px) {
+    .tabs { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 0; }
+    .tabs:lang(en) { grid-template-columns: minmax(0,.72fr) repeat(2,minmax(0,1.14fr)); }
+    .tabs button { min-width: 0; padding-inline: var(--space-4); font-size:var(--font-size-13); line-height:1.3; }
+  }
+  .progress { border-top: 1px solid var(--color-line); margin-top: var(--space-12); padding-top: var(--space-12); }
+}

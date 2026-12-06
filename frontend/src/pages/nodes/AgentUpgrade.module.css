@@ -1,0 +1,24 @@
+@layer features {
+  .heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); flex-wrap: wrap; }
+  .heading { margin-bottom: var(--space-12); }
+  .summary { display: flex; align-items: start; flex-wrap: wrap; gap: var(--space-12) 2rem; margin: 0; }
+  .summary dt, .identifiers dt { color: var(--color-muted); font-size: var(--font-size-12); }
+  .summary dd, .identifiers dd { margin: var(--space-4) 0 0; overflow-wrap: anywhere; }
+  .summary > div { min-width: 0; }
+  .summary .version { font-weight: 700; color: var(--color-text); }
+  .instance { margin-top: var(--space-12); }
+  .instance summary { width: fit-content; cursor: pointer; color: var(--color-accent); }
+  .identifiers { display: grid; gap: var(--space-8); margin: var(--space-8) 0 0; padding: var(--space-10); background: var(--color-well); border-radius: var(--radius-7); }
+  .guidance, .form { border-top: 1px solid var(--color-line); margin-top: var(--space-14); padding-top: var(--space-12); }
+  .guidance ol { padding-inline-start: 1.5em; margin: 0; }
+  .guidance li + li { margin-top: var(--space-4); }
+  .guidance a { display: inline-block; margin-top: var(--space-8); }
+  .form h2 { margin: 0; }
+  .form input { width: 100%; min-width: 0; }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr)); gap: var(--space-10); }
+  .facts dt { color: var(--color-muted); }
+  .facts dd { margin: 0; overflow-wrap: anywhere; }
+  .form { display: grid; gap: var(--space-10); max-width: 640px; margin-top: var(--space-12); }
+  .form button { justify-self: start; }
+  .task { padding-top: var(--space-10); margin: var(--space-12) 0; border-top: 1px solid var(--color-line); }
+}

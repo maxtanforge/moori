@@ -1,0 +1,112 @@
+@layer features {
+  .heading, .actions { display: flex; gap: var(--space-8) var(--space-12); flex-wrap: wrap; align-items: end; }
+  .heading { align-items: center; justify-content: space-between; margin-bottom: var(--space-12); }
+  .historyHeading > div { min-width: 0; overflow-wrap: anywhere; }
+  .historyHeading h2 { margin: 0; }
+  .historyHeading > button { margin-inline-start: auto; white-space: nowrap; }
+  .empty {
+    display: grid;
+    justify-items: start;
+    gap: var(--space-8);
+    padding: var(--space-12) var(--space-14);
+    border-radius: var(--radius-7);
+    background: var(--color-well);
+    color: var(--color-muted);
+  }
+  .projectBar, .projectSelection, .viewNav { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-8) var(--space-12); }
+  .projectBar { justify-content: space-between; }
+  .projectSelection { min-width: 0; }
+  .projectSelection label { display: flex; align-items: center; gap: var(--space-8); min-width: 0; }
+  .projectSelection label span { white-space: nowrap; }
+  .projectSelection select { width: clamp(8rem, 24vw, 16rem); min-width: 0; max-width: 100%; }
+  .role, .status {
+    display: inline-block;
+    padding: var(--space-2) var(--space-8);
+    border-radius: var(--radius-6);
+    background: var(--color-neutral-bg);
+    color: var(--color-muted);
+    font-size: var(--font-size-12);
+    font-weight: 650;
+  }
+  .viewNav { gap: var(--space-4); }
+  .viewNav a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-height);
+    padding-inline: var(--space-10);
+    border: 1px solid transparent;
+    border-radius: var(--radius-7);
+    color: var(--color-muted);
+    font-weight: 650;
+    text-decoration: none;
+  }
+  .viewNav a:hover { color: var(--color-accent); background: var(--color-well); }
+  .viewNav a[aria-current=page] { color: var(--color-accent); background: var(--color-accent-soft); }
+  .releaseForm {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+    align-items: end;
+    gap: var(--space-12);
+    max-width: 44rem;
+    margin-block: var(--space-10);
+  }
+  .releaseForm label { min-width: 0; }
+  .releaseForm select { width: 100%; }
+  .context { margin-block: var(--space-10); overflow-wrap: anywhere; }
+  .recordID { display: block; color: var(--color-muted); }
+  .recordContext { display: none; }
+  .detailID { color: var(--color-muted); overflow-wrap: anywhere; }
+  .status[data-state=succeeded] { background: var(--color-success-bg); color: var(--color-success); }
+  .status:is([data-state=failed], [data-state=needs_attention]) { background: var(--color-danger-bg); color: var(--color-danger); }
+  .status:is([data-state=queued], [data-state=dispatching], [data-state=executing], [data-state=verifying], [data-state=reconciling]) {
+    background: var(--color-accent-soft);
+    color: var(--color-accent);
+  }
+  .confirmFacts { display: grid; gap: var(--space-8); margin-block: var(--space-12); }
+  .confirmFacts div { display: grid; grid-template-columns: minmax(5rem, 25%) minmax(0, 1fr); gap: var(--space-8); }
+  .confirmFacts dt { color: var(--color-muted); }
+  .confirmFacts dd { margin: 0; overflow-wrap: anywhere; }
+  @media (pointer: coarse) {
+    .viewNav a { min-height: var(--touch-height); }
+  }
+  @media (max-width: 600px) {
+    .releaseForm { grid-template-columns: minmax(0, 1fr); }
+    .viewNav { flex-basis: 100%; }
+    .table.projectHistory table { min-width: 0; table-layout: fixed; }
+    .projectHistory :is(th,td):nth-child(even), .projectHistory .recordKey { display: none; }
+    .projectHistory .recordContext { display: grid; color: var(--color-muted); }
+    .projectHistory :is(th,td):nth-child(3) { width: min(7.5rem, 42%); white-space: normal; }
+    .projectHistory :global(.table-text) { min-width: 0; }
+  }
+  .group { margin-top: var(--space-12); }
+  .form { display: grid; gap: var(--space-10); max-width: 640px; }
+  .actions:not(:has(> label)), .form .actions { align-items: center; }
+  .notes { font: inherit; min-height: 74px; border: 1px solid var(--color-line); border-radius: var(--radius-7); padding: var(--space-8); }
+  .table { overflow: auto; }
+  .table table { width: 100%; min-width: 455px; border-collapse: collapse; text-align: left; }
+  .table th, .table td { padding: var(--space-8) var(--space-12); border-bottom: 1px solid var(--color-line); overflow-wrap: anywhere; }
+  .table th { background: var(--color-canvas); }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: var(--space-10); }
+  .facts dt { color: var(--color-muted); }
+  .facts dd { margin: 0; overflow-wrap: anywhere; }
+  .code { max-height: 44vh; overflow: auto; background: var(--color-nav); color: var(--color-on-dark); border-radius: var(--radius-7); padding: var(--space-12); white-space: pre; }
+
+  .entries { display: grid; gap: var(--space-8); list-style: none; padding: 0; }
+  .logs { display: flex; flex-direction: column; flex: 1; min-block-size: 0; }
+  .logs > :not(.logOutput) { flex-shrink: 0; }
+  .logOutput { flex: 1; margin: 0; padding: var(--space-12); border-radius: var(--radius-panel); background: var(--color-terminal-bg); color: var(--color-code-bg); }
+  .entries li { display: grid; gap: var(--space-4); border-top: 1px solid var(--color-line); padding: var(--space-10) 0; overflow-wrap: anywhere; }
+  .nodeHistory td:first-child { width: 19rem; }
+  .historyShortID, .historyMetadata { display: none; }
+  @media (max-width: 640px) {
+    .table.nodeHistory table { min-width: 0; table-layout: fixed; }
+    .nodeHistory :is(th,td) { padding-inline: var(--space-6); }
+    .nodeHistory thead th { white-space: normal; }
+    .nodeHistory :is(th,td):first-child { width: 29%; }
+    .nodeHistory :is(th,td):nth-child(4) { width: max(23%, 6rem); }
+    .nodeHistory :global(.table-status) { white-space: normal; overflow-wrap: anywhere; }
+    .nodeHistory :is(th,td):is(:nth-child(3), :nth-child(5)), .historyFullID { display: none; }
+    .nodeHistory :global(.table-text) { min-width: 0; }
+    .historyShortID, .historyMetadata { display: block; }
+  }
+}

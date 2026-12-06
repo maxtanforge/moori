@@ -1,0 +1,7 @@
+@layer components {
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--color-neutral-bg); color: var(--color-muted); font-weight: 650; font-size: var(--font-size-12); white-space: nowrap; }
+  .badge:is([data-status=running],[data-status=healthy]) { background: var(--color-success-bg); color: var(--color-success); }
+  .badge:is([data-status=dead],[data-status=unhealthy]) { background: var(--color-danger-bg); color: var(--color-danger); }
+  .badge:is([data-status=starting],[data-status=restarting]) { background: var(--color-warning-bg); color: var(--color-warning); }
+  .badge:is([data-status=running],[data-status=healthy])::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-inline-end: 5px; vertical-align: middle; border-radius: 50%; background: currentColor; }
+}

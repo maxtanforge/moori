@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Moori · 控制台高保真设计稿</title><style>
+*{box-sizing:border-box}body{margin:0;color:#1b2736;background:#f5f7fa;font:15px/1.5 "Segoe UI","Microsoft YaHei",sans-serif}
+header{display:flex;align-items:center;gap:22px;flex-wrap:wrap;padding:12px 20px;background:#142136;color:white}
+h1{font-size:20px;margin:0}header label{display:flex;align-items:center;gap:8px}select{font:inherit;color:inherit;background:#233651;border:1px solid #54667e;border-radius:6px;padding:5px 9px}
+main{padding:14px}section{display:flex;justify-content:center;align-items:flex-start;gap:12px}figure{flex:1;min-width:0;margin:0;border:1px solid #dce4ef;border-radius:8px;overflow:hidden;background:white}
+figcaption{padding:7px 12px}figure a,img{display:block;width:100%;height:auto}.mobile figure{max-width:392px}
+@media(max-width:720px){header{gap:10px;padding:10px}section{flex-direction:column;align-items:center}figure{width:100%}}
+.shot{position:relative}.shot .hotspot{position:absolute;display:block;width:auto;border-radius:3px}.hotspot:is(:hover,:focus-visible){outline:2px solid #456de2;background:#527af324}
+figcaption{display:flex;justify-content:space-between;align-items:center}figcaption a{width:auto;color:#385bb2}
+</style><header><h1>Moori 控制台设计稿</h1><label>页面<select id="page"></select></label>
+<label>视口<select id="device"><option value="desktop">桌面 · 1440 × 900</option><option value="mobile">手机 · 390 × 844</option></select></label>
+<label><input id="compare" type="checkbox" checked> 并排对照原版</label></header><main><section aria-live="polite" id="canvas"></section></main>
+<script>
+const screens = /* SCREENS */ [];
+const links = /* LINKS */ {};
+const page = document.querySelector('#page'), device = document.querySelector('#device'), compare = document.querySelector('#compare'), canvas = document.querySelector('#canvas');
+for (const screen of screens) page.add(new Option(screen.title, screen.key));
+function render() {
+  const screen = screens.find(s => s.key === page.value);
+  compare.disabled = !screen.paired;
+  if (screen.key === 'settingsmenu') device.value = 'mobile';
+  device.disabled = screen.key === 'settingsmenu';
+  canvas.className = device.value;
+  canvas.replaceChildren();
+  for (const version of (screen.paired && compare.checked ? ['original','solid'] : ['solid'])) {
+    const src = [device.value, version, screen.key].join('-') + '.png';
+    const caption = (version === 'original' ? '原版' : '新版') + ' · ' + screen.title;
+    const fig = document.createElement('figure'), label = document.createElement('figcaption'), link = document.createElement('a'), img = new Image();
+    label.textContent = caption;
+    img.alt = caption;
+    img.src = src;
+    link.href = src;
+    link.textContent = '查看原图';
+    label.append(link);
+    const shot = document.createElement('div');
+    shot.className = 'shot';
+    shot.append(img);
+    for (const {target,text,box} of links[src.slice(0,-4)] || []) {
+      const hit = document.createElement('a');
+      hit.className = 'hotspot';
+      hit.href = '#' + target + '/' + device.value;
+      hit.title = text;
+      hit.setAttribute('aria-label',text);
+      const [x,y,w,h] = box.map(n => (100*n) + '%');
+      Object.assign(hit.style,{left:x,top:y,width:w,height:h});
+      shot.append(hit);
+    }
+    fig.append(label,shot);
+    canvas.append(fig);
+  }
+  history.replaceState(null,'','#' + page.value + '/' + device.value);
+}
+function fromHash() {
+  const [initial, size] = location.hash.slice(1).split('/');
+  if (screens.some(s => s.key === initial)) page.value = initial;
+  if (size === 'mobile' || size === 'desktop') device.value = size;
+  render();
+}
+window.addEventListener('hashchange',fromHash);
+for (const control of [page,device,compare]) control.addEventListener('change',render);
+fromHash();
+</script></html>

@@ -1,0 +1,29 @@
+@layer features {
+  .heading, .tools, .readout { display: flex; gap: var(--space-8) var(--space-12); flex-wrap: wrap; align-items: center; }
+  .heading { justify-content: space-between; margin-bottom: var(--space-12); }
+  .tools { margin-bottom: var(--space-12); align-items: end; }
+  .workspace { container: monitor / inline-size; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-12); }
+  @container monitor (min-width: 48rem) {
+    .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .chart { padding: var(--space-12); min-width: 0; margin: 0; border: 1px solid var(--color-line); border-radius: var(--radius-panel); }
+  .chart figcaption { font-weight: 600; margin-bottom: var(--space-8); }
+  .plot { min-width: 0; }
+  .readout { font-size: var(--font-size-12); margin-top: var(--space-8); overflow-wrap: anywhere; }
+  .readout time { color: var(--color-muted); }
+  .readout [data-series]::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: var(--radius-1); background: var(--color-chart-primary); margin-right: var(--space-5); }
+  .readout [data-series='1']::before { background: var(--color-chart-secondary); }
+  .timeline { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(20rem,100%),1fr)); gap:var(--space-12); margin-top: var(--space-12); }
+  .timeline h3 { margin: 0 0 var(--space-8); }
+  .timeline ul { list-style: none; margin: 0 0 var(--space-8); padding: 0; }
+  .timeline li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-2) var(--space-8);
+    padding-block: var(--space-4);
+    overflow-wrap: anywhere;
+  }
+  .timeline time { color: var(--color-muted); }
+}

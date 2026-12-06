@@ -1,0 +1,13 @@
+@layer features {
+  .page { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+  .page > :not(.output) { flex-shrink: 0; }
+  .heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-8); }
+  .heading nav { font-size: var(--font-size-12); }
+  .heading h1 { margin: 0; overflow-wrap: anywhere; }
+  .heading h1 span { color: var(--color-muted); font-size: var(--font-size-14); }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-8) var(--space-12); margin: var(--space-12) 0; }
+  .toolbar label { min-width: 0; }
+  .toolbar input[type=search] { width: 100%; }
+  .output { flex: 1; margin-bottom: 0; background: var(--color-terminal-bg); color: var(--color-subtle-border); border-radius: var(--radius-panel); padding: var(--space-12); tab-size: 4; }
+  @media (max-width: 640px) { .toolbar label:first-child { width: 100%; } }
+}

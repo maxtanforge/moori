@@ -1,0 +1,26 @@
+# 构建上下文瘦身（设计 13：移除构建缓存与开发依赖）。
+.git
+bin
+dist
+**/node_modules
+internal/control/web/dist/bundle
+internal/control/web/testdata
+docs
+scripts
+server-data
+agent-data
+.gitea
+web
+*.db
+*.db-wal
+*.db-shm
+*.key
+**/*.authority
+**/*.identity
+**/.node-identity-*
+**/*.pre-upgrade-*.sqlite*
+**/.moori-backup-*.sqlite*
+.moori-key-*
+initial-admin-password.txt
+*.md
+.claude/

@@ -1,0 +1,25 @@
+@layer features {
+  .heading, .toolbar { display: flex; gap: var(--space-8) var(--space-12); flex-wrap: wrap; align-items: end; }
+  .heading { align-items: center; justify-content: space-between; margin-bottom: var(--space-12); }
+  .records { margin: 0; list-style: none; padding: 0; }
+  .records li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-20); padding-block: var(--space-10); border-bottom: 1px solid var(--color-line); overflow-wrap: anywhere; }
+  .records li > div:first-child { flex: 1 1 230px; min-width: 0; }
+  .records small { display: block; }
+  .records li:last-child { border-bottom: 0; }
+  .catalog td:nth-child(2) { width: 36%; }
+  .catalog .mobileScope { display: none; }
+  @media (max-width: 640px) {
+    .catalog { --settings-table-min: 0; --settings-name-min: 0; }
+    .catalog table { table-layout: fixed; }
+    .catalog :is(th,td) { padding-inline: var(--space-6); }
+    .catalog th:nth-child(3) { width: 5rem; }
+    .catalog th:last-child { width: 7rem; }
+    .catalog td:last-child > button { inline-size: 100%; padding-inline: var(--space-6); }
+    .catalog :is(th,td):nth-child(2) { display: none; }
+    .catalog .mobileScope { display: block; }
+  }
+  .discovery summary { cursor: pointer; font-size: var(--font-size-17); font-weight: 650; }
+  .discovery details[open] summary { margin-bottom: var(--space-12); }
+  .discovery details > p { margin-top: var(--space-8); }
+  .records { max-block-size: 12rem; overflow-y: auto; }
+}

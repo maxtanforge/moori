@@ -1,0 +1,7 @@
+@layer features {
+  .heading, .actions { display: flex; gap: var(--space-8) var(--space-12); flex-wrap: wrap; align-items: center; }
+  .heading { justify-content: space-between; margin-bottom: var(--space-12); }
+  .list { padding: 0; list-style: none; }
+  .list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--space-10) var(--space-18); align-items: center; padding: var(--space-8) 0; border-top: 1px solid var(--color-line); overflow-wrap: anywhere; }
+  .list small { display: block; }
+}

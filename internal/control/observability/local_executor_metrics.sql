@@ -1,0 +1,10 @@
+UPDATE active_incidents SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE metric_history_series SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE alert_generations SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE alert_events SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE alert_breach_windows SET agent='@retired-remote-local' WHERE agent='local';
+UPDATE active_incidents SET agent='local' WHERE agent='@local';
+UPDATE metric_history_series SET agent='local' WHERE agent='@local';
+UPDATE alert_generations SET agent='local' WHERE agent='@local';
+UPDATE alert_events SET agent='local' WHERE agent='@local';
+UPDATE alert_breach_windows SET agent='local' WHERE agent='@local';
