@@ -68,6 +68,8 @@ var controlMigrations = [...]string{schema + "\n" + indexes + "\n" + agentIdenti
 	`ALTER TABLE ci_container_deliveries ADD COLUMN config_hash TEXT NOT NULL DEFAULT ''`,
 	localExecutorSchema,
 	volumeGrantSchema,
+	nodeOperationReviewSchema,
+	"DROP TABLE agent_upgrades",
 }
 
 // Earlier versions stored canonical full repositories. Preserve each binding

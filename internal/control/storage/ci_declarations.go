@@ -267,7 +267,7 @@ func bindDeclaredTarget(ctx context.Context, tx *sql.Tx, token, actor string, d 
 			next.Node = b.Node
 			next.Generation = b.Generation
 			next.MigrationContainerID = ""
-			if _, err = updateCIBindingTx(ctx, tx, "ci:"+actor, before, next, BindingDecision{}); err != nil {
+			if _, err = updateCIBindingTx(ctx, tx, "ci:"+actor, before, next, BindingDecision{}, false); err != nil {
 				return err
 			}
 			return nil
@@ -332,7 +332,7 @@ func (s *Store) submitDeclaredContainer(ctx context.Context, tx *sql.Tx, actor, 
 		}
 		if state == "uncertain" {
 			var reviewed bool
-			if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM project_audit WHERE project=? AND subject=? AND action='ci_binding.operation_reviewed')", b.Project, lastID).Scan(&reviewed); err != nil {
+			if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM node_operation_reviews WHERE project=? AND operation=?)", b.Project, lastID).Scan(&reviewed); err != nil {
 				return "", err
 			}
 			if !reviewed {
@@ -408,10 +408,109 @@ func (s *Store) submitDeclaredContainer(ctx context.Context, tx *sql.Tx, actor, 
 	return op.ID, err
 }
 
+// Advance only bindings which still own the exact source of a confirmed replacement.
+func updateReplacedContainerBinding(ctx context.Context, tx *sql.Tx, operation, agent string, generation int64, replacement *nodeops.Container) error {
+	var source string
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(CASE
+        WHEN action='container.replace' THEN json_extract(request,'$.target')
+        WHEN action='container.release' AND EXISTS(SELECT 1 FROM container_webhook_deliveries WHERE operation=q.id)
+          AND json_extract(request,'$.name')=? THEN json_extract(request,'$.container')
+        END,'') FROM node_operations q WHERE id=? AND NOT EXISTS (SELECT 1 FROM node_operation_reviews WHERE operation=q.id)`, strings.TrimPrefix(replacement.Name, "/"), operation).Scan(&source); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	if !fullContainerID.MatchString(source) || !fullContainerID.MatchString(replacement.FullID) || source == replacement.FullID {
+		return nil
+	}
+	name := strings.TrimPrefix(replacement.Name, "/")
+	if name == "" {
+		return nil
+	}
+	const binding = `SELECT b.target FROM ci_container_targets b
+        JOIN target_assignments a ON a.target=b.target AND a.agent=b.agent AND a.generation=b.generation
+        WHERE b.agent=? AND b.generation=? AND b.name=?`
+	// Advance unpublished work in the same transaction as confirmed ownership.
+	// The original fixed ID and an active binding both have to match.
+	if _, err := tx.ExecContext(ctx, `UPDATE node_operations SET request=json_set(request,'$.container',?)
+        WHERE agent=? AND generation=? AND state='queued' AND action='container.release'
+        AND json_extract(request,'$.name')=? AND json_extract(request,'$.container')=?
+        AND EXISTS(SELECT 1 FROM ci_container_targets b LEFT JOIN ci_declarations d ON d.target=b.target
+          WHERE b.target IN (`+binding+`) AND (d.container_id=? OR b.migration_container_id=?))`,
+		replacement.FullID, agent, generation, name, source, agent, generation, name, source, source); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE ci_declarations SET container_id=?
+        WHERE container_id=? AND target IN (`+binding+`)`, replacement.FullID, source, agent, generation, name); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE ci_container_targets SET migration_container_id=?
+        WHERE migration_container_id=? AND target IN (`+binding+`)`, replacement.FullID, source, agent, generation, name)
+	return err
+}
+
+// An expired create can still report a confirmed result. Drop the private
+// request while preserving the exact fields needed to validate that receipt.
+func retireExpiredCIDeclaredCreates(ctx context.Context, tx *sql.Tx, agent string, ms int64) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id,request FROM node_operations
+ WHERE agent=? AND state='running' AND expires_ms<=? AND action='container.create'
+ AND json_extract(request,'$.ci_declaration')=1`, agent, ms)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	requests := make(map[string][]byte)
+	for rows.Next() {
+		var id string
+		var raw []byte
+		if err := rows.Scan(&id, &raw); err != nil {
+			return err
+		}
+		var req storedNodeOperation
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return err
+		}
+		metadata := storedNodeOperation{
+			Request:      nodeops.Request{Action: nodeops.ContainerCreate},
+			ConfigFields: createRuntimeFields(req),
+		}
+		requests[id], err = json.Marshal(metadata)
+		if err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for id, metadata := range requests {
+		if _, err := tx.ExecContext(ctx, `UPDATE node_operations SET state='uncertain',request=?,error=? WHERE id=?`,
+			string(metadata), nodeResultNotConfirmed, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func createRuntimeFields(req storedNodeOperation) map[string]string {
+	fields := req.Edit.DeclaredRuntimeFields()
+	for field := range req.ConfigFields {
+		fields[field] = ""
+	}
+	return fields
+}
+
 func recordCIDeclaredContainer(ctx context.Context, tx *sql.Tx, id string, result *nodeops.Result) error {
 	var target, name string
 	var raw []byte
-	err := tx.QueryRowContext(ctx, `SELECT r.target,b.name,q.request FROM ci_declaration_runs r JOIN ci_container_targets b ON b.target=r.target JOIN node_operations q ON q.id=r.operation WHERE r.operation=?`, id).Scan(&target, &name, &raw)
+	var applies bool
+	err := tx.QueryRowContext(ctx, `SELECT r.target,q.history_target,q.request,
+        d.last_operation=q.id AND EXISTS(SELECT 1 FROM ci_container_targets b
+          JOIN target_assignments a ON a.target=b.target AND a.agent=b.agent AND a.generation=b.generation
+          WHERE b.target=r.target AND b.agent=r.node AND b.generation=r.generation AND b.name=q.history_target)
+        AND NOT EXISTS(SELECT 1 FROM node_operation_reviews WHERE operation=q.id)
+        FROM ci_declaration_runs r JOIN ci_declarations d ON d.target=r.target
+        JOIN node_operations q ON q.id=r.operation WHERE r.operation=?`, id).Scan(&target, &name, &raw, &applies)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -421,6 +520,11 @@ func recordCIDeclaredContainer(ctx context.Context, tx *sql.Tx, id string, resul
 	if result == nil || result.Container == nil || !fullContainerID.MatchString(result.Container.FullID) || strings.TrimPrefix(result.Container.Name, "/") != name {
 		return ErrInvalid
 	}
+	// A reviewed or superseded receipt is still part of deployment history.
+	// Only the active placement may update its container and runtime baseline.
+	if !applies {
+		return nil
+	}
 	var req storedNodeOperation
 	if err = json.Unmarshal(raw, &req); err != nil {
 		return err
@@ -428,8 +532,7 @@ func recordCIDeclaredContainer(ctx context.Context, tx *sql.Tx, id string, resul
 	if req.Action == nodeops.ContainerCreate || len(req.ConfigFields) > 0 {
 		keys := req.ConfigFields
 		if req.Action == nodeops.ContainerCreate {
-			keys = req.Edit.DeclaredRuntimeFields()
-			maps.Copy(keys, req.ConfigFields)
+			keys = createRuntimeFields(req)
 		}
 		if len(keys) != len(result.CIRuntime) {
 			return ErrInvalid
@@ -516,22 +619,15 @@ func checkDeclaredComposeHosts(ctx context.Context, tx *sql.Tx, d CIDeclaration,
 	return nil
 }
 
-func (s *Store) ciWaitingReason(ctx context.Context, q queryRower, node string, generation int64) (string, error) {
+func (s *Store) ciWaitingReason(node string, generation int64) string {
 	if node == LocalExecutorID {
-		return "", nil
-	}
-	var upgrading bool
-	if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM agent_upgrades WHERE agent=? AND generation=? AND active=1)", node, generation).Scan(&upgrading); err != nil {
-		return "", err
-	}
-	if upgrading {
-		return "node_upgrading", nil
+		return ""
 	}
 	s.agentSessionsMu.Lock()
 	defer s.agentSessionsMu.Unlock()
 	session := s.controlSessions[controlPeer{node, generation}]
 	if session == nil || session.ctx.Err() != nil {
-		return "node_offline", nil
+		return "node_offline"
 	}
-	return "", nil
+	return ""
 }

@@ -23,6 +23,7 @@ type nodeOperationWorker struct {
 	results    nodeOperationQueue
 	pending    *completedNodeOperation
 	probeAfter time.Time
+	clockSkew  bool
 }
 
 type completedNodeOperation struct {
@@ -92,7 +93,7 @@ func (w *nodeOperationWorker) kind(busy bool, enabled bool, now time.Time) strin
 	return agentwire.KindPoll
 }
 
-func (c Client) startNodeOperation(ctx context.Context, active *workerState, operations *nodeOperationWorker, m agentwire.Message) error {
+func (c Client) startNodeOperation(ctx context.Context, active *workerState, operations *nodeOperationWorker, m agentwire.Message, pollStarted time.Time) error {
 	var command agentwire.NodeOperation
 	if err := agentwire.Decode(m, agentwire.KindNodeOperation, &command); err != nil {
 		return err
@@ -103,14 +104,27 @@ func (c Client) startNodeOperation(ctx context.Context, active *workerState, ope
 		return errors.New("invalid node operation")
 	}
 	report := agentwire.NodeOperationResult{ID: command.ID, State: nodeops.Failed}
-	mutation := req.Action.Mutates()
-	deadline := time.UnixMilli(command.ExpiresMS)
-	now := time.Now()
-	if deadline.Add(-req.Action.Timeout()).Before(now) || deadline.After(now.Add(req.Action.Timeout()+time.Minute)) {
-		report.Error = "the node received the Docker operation after its start window"
+	if c.protectedInstallation.Protects(&req) {
+		report.Error = "This container runs the node Agent. Use the original deployment on its host to update it."
 		operations.results.offer(completedNodeOperation{report: report})
 		return nil
 	}
+	mutation := req.Action.Mutates()
+	const startWindowError = "the node received the Docker operation after its start window"
+	startBy := pollStarted.Add(agentwire.NodeOperationStartWindow)
+	now := time.Now()
+	if command.ExpiresMS <= 0 || pollStarted.IsZero() || !now.Before(startBy) {
+		report.Error = startWindowError
+		operations.results.offer(completedNodeOperation{report: report})
+		return nil
+	}
+	controlDispatch := time.UnixMilli(command.ExpiresMS).Add(-agentwire.NodeOperationStartWindow - req.Action.Timeout())
+	skewed := controlDispatch.Before(pollStarted.Add(-agentwire.NodeOperationStartWindow)) ||
+		controlDispatch.After(now.Add(agentwire.NodeOperationStartWindow))
+	if skewed && !operations.clockSkew && c.Log != nil {
+		c.Log.Warn("control and Agent clocks differ", "operation", command.ID, "control_time", controlDispatch, "agent_time", now)
+	}
+	operations.clockSkew = skewed
 	switch _, err := c.Session.Ledger.NextAccepted(ctx); {
 	case err == nil:
 		report.Error = "the node has a pending deployment"
@@ -121,7 +135,7 @@ func (c Client) startNodeOperation(ctx context.Context, active *workerState, ope
 		// and retry instead of rejecting the operation.
 		return err
 	}
-	runCtx, cancel := context.WithTimeout(ctx, req.Action.Timeout())
+	runCtx, cancel := context.WithDeadline(ctx, now.Add(req.Action.Timeout()))
 	if !active.tryBegin("node-operation:"+command.ID, cancel) {
 		cancel()
 		report.Error = "the node is executing another operation"
@@ -139,7 +153,13 @@ func (c Client) startNodeOperation(ctx context.Context, active *workerState, ope
 	operations.wg.Go(func() {
 		defer active.end()
 		defer cancel()
-		result, err := c.NodeOperation(runCtx, req)
+		var result nodeops.Result
+		var err error
+		if time.Now().Before(startBy) {
+			result, err = c.NodeOperation(runCtx, req)
+		} else {
+			err = errors.New(startWindowError)
+		}
 		switch {
 		case errors.Is(err, nodeops.ErrPullStalled):
 			report.State, report.Error = nodeops.Uncertain, nodeops.ErrPullStalled.Error()

@@ -82,7 +82,7 @@ func (s *Store) ReadServiceDeployment(ctx context.Context, token, id string) (Se
  WHERE d.id=? AND c.token_hash=? AND c.revoked=0 AND c.expires_ms>?`,
 		id, hash[:], time.Now().UnixMilli()).Scan(&item.ID, &item.State, &item.Error, &item.Target, &item.Release, &item.RollbackOf, &item.Execution, &node, &generation)
 	if err == nil && item.State == "queued" && node != "" {
-		item.WaitingReason, err = s.ciWaitingReason(ctx, s.db, node, generation)
+		item.WaitingReason = s.ciWaitingReason(node, generation)
 	}
 	return item, err
 }

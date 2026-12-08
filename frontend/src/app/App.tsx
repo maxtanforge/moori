@@ -180,8 +180,7 @@ export function App() {
                     <NodeDirectory localExecution={account()?.local_execution ?? false} localMessage={account()?.local_message}
                       serverVersion={account()?.server_version} confirmSession={confirmSession} navigate={navigate} />
                   }>{id => <NodeInventory id={id} reportIdentity={setNodeIdentity} section={currentNode()?.section || 'overview'} target={currentNode()?.target} operation={currentNode()?.operation}
-                    resource={currentNode()?.resource} mode={currentNode()?.mode || 'detail'} upgradeGeneration={currentNode()?.upgradeGeneration}
-                    upgradeTask={currentNode()?.upgradeTask} confirmSession={confirmSession} navigate={navigate} />}</Show>
+                    resource={currentNode()?.resource} mode={currentNode()?.mode || 'detail'} confirmSession={confirmSession} navigate={navigate} />}</Show>
                 </Match>
                 <Match when={workspace() === 'workflow'}>
                   <a href={paths.targets} onClick={event => navigate(event, paths.targets)}>{t(iMap.pipeline.back)}</a>

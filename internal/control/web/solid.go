@@ -20,7 +20,6 @@ var solidContainerID = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var solidTemplateID = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 var solidEnvironmentID = regexp.MustCompile(`^(~\.{1,2}|[A-Za-z0-9_.:-]{1,128})$`)
 var solidGeneration = regexp.MustCompile(`^[1-9]\d{0,14}$`)
-var solidUpgradeID = regexp.MustCompile(`^[a-z0-9]{1,128}$`)
 var solidOperationID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 func mountSolid(mux *http.ServeMux, root bool) {
@@ -78,11 +77,6 @@ func mountSolid(mux *http.ServeMux, root bool) {
 		id, view := r.PathValue("id"), r.PathValue("view")
 		switch view {
 		case "overview", "containers", "compose", "images", "networks", "volumes", "host", "monitor", "operations":
-		case "upgrades":
-			if id == "local" {
-				http.NotFound(w, r)
-				return
-			}
 		default:
 			http.NotFound(w, r)
 			return
@@ -111,14 +105,6 @@ func mountSolid(mux *http.ServeMux, root bool) {
 			servePage(w, r)
 		})
 	}
-	mux.HandleFunc("GET /nodes/{id}/upgrades/{generation}/{task}", func(w http.ResponseWriter, r *http.Request) {
-		id, generation, task := r.PathValue("id"), r.PathValue("generation"), r.PathValue("task")
-		if id == "local" || !solidNodeID.MatchString(id) || !solidGeneration.MatchString(generation) || !solidUpgradeID.MatchString(task) {
-			http.NotFound(w, r)
-			return
-		}
-		servePage(w, r)
-	})
 	mux.HandleFunc("GET /nodes/{id}/operations/{operation}", func(w http.ResponseWriter, r *http.Request) {
 		id, op := r.PathValue("id"), r.PathValue("operation")
 		if !solidNodeID.MatchString(id) || !solidOperationID.MatchString(op) {

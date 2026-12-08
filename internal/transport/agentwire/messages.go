@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"time"
 
 	"github.com/maxtanforge/moori/internal/core/deployment"
 	"github.com/maxtanforge/moori/internal/core/nodeops"
@@ -67,12 +68,17 @@ type Inventory struct {
 	Complete bool                  `json:"complete"`
 }
 
+// DeploymentOfferWindow limits the controller's offer lease.
+const DeploymentOfferWindow = time.Minute
+
 type Offer struct {
-	Execution string          `json:"execution"`
-	Target    string          `json:"target"`
-	Digest    string          `json:"digest"`
-	ExpiresMS int64           `json:"expires_ms"`
-	Snapshot  json.RawMessage `json:"snapshot"`
+	Execution string `json:"execution"`
+	Target    string `json:"target"`
+	Digest    string `json:"digest"`
+	ExpiresMS int64  `json:"expires_ms"`
+	// LeaseMS is the remaining lifetime when the negotiated reply was sent.
+	LeaseMS  int64           `json:"lease_ms,omitempty"`
+	Snapshot json.RawMessage `json:"snapshot"`
 }
 
 type Receipt struct {
@@ -102,6 +108,10 @@ type NodeInventoryAck struct {
 	Retry    bool `json:"retry,omitempty"`
 	Rejected bool `json:"rejected,omitempty"`
 }
+
+// NodeOperationStartWindow is the maximum time a poll can remain eligible
+// to start a Docker operation. The initiator measures it on its own clock.
+const NodeOperationStartWindow = 15 * time.Second
 
 type NodeOperation struct {
 	ID        string          `json:"id"`

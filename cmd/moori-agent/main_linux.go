@@ -24,16 +24,17 @@ import (
 	"github.com/maxtanforge/moori/internal/node/executor"
 	"github.com/maxtanforge/moori/internal/node/hostmetrics"
 	"github.com/maxtanforge/moori/internal/node/identity"
+	"github.com/maxtanforge/moori/internal/node/installation"
 	"github.com/maxtanforge/moori/internal/node/ledger"
 	"github.com/maxtanforge/moori/internal/node/localinv"
 	"github.com/maxtanforge/moori/internal/node/logstream"
 	"github.com/maxtanforge/moori/internal/node/management"
 	noderegistry "github.com/maxtanforge/moori/internal/node/registry"
 	"github.com/maxtanforge/moori/internal/node/secrets"
-	"github.com/maxtanforge/moori/internal/node/selfupgrade"
 	"github.com/maxtanforge/moori/internal/node/session"
 	"github.com/maxtanforge/moori/internal/platform/execlog"
 	"github.com/maxtanforge/moori/internal/platform/maintenance"
+	"github.com/maxtanforge/moori/internal/platform/runlog"
 	"github.com/maxtanforge/moori/internal/platform/sqlite"
 	"github.com/maxtanforge/moori/internal/transport/agentwire"
 	"github.com/maxtanforge/moori/internal/transport/imagearchive"
@@ -45,9 +46,6 @@ import (
 func run(ctx context.Context, args []string) error {
 	if len(args) > 0 && args[0] == "version" {
 		return version.Command(ctx, args, os.Stdout)
-	}
-	if len(args) == 1 && args[0] == "supervise-upgrade" {
-		return selfupgrade.Supervise(ctx)
 	}
 	if len(args) > 0 && args[0] == "gc-secrets" {
 		return gcSecrets(ctx, args[1:])
@@ -71,6 +69,8 @@ func run(ctx context.Context, args []string) error {
 	if err := f.Parse(args); err != nil {
 		return err
 	}
+	stopLog := runlog.Start("moori-agent")
+	defer stopLog()
 	if *retention < 0 {
 		return errors.New("ledger-retention must be nonnegative")
 	}
@@ -121,6 +121,7 @@ func run(ctx context.Context, args []string) error {
 		return func(ctx context.Context) (net.Conn, error) { return nodetunnel.DialTLS(ctx, u, outerTLS, innerTLS) }
 	}
 	if paired.NeedsEnrollment() {
+		slog.Info("Agent enrollment starting", "control_host", u.Host)
 		bootstrap := dialWith(paired.TLSConfig()).HTTP(30*time.Second, 15*time.Second)
 		err := paired.EnrollWithRetry(ctx, bootstrap)
 		bootstrap.CloseIdleConnections()
@@ -209,10 +210,10 @@ func run(ctx context.Context, args []string) error {
 		slog.Warn("container terminals unavailable", "err", err)
 	} else {
 		defer closeDocker()
-		upgrade := selfupgrade.New(terminalDocker, *db)
-		capabilities = append(capabilities, upgrade.Capabilities(ctx)...)
-		client.UpgradeEvidence = upgrade.Evidence
-		client.UpgradeCommand = upgrade.Command
+	}
+	capabilities = append(capabilities, nodecaps.AgentIdentity)
+	client.Installation = func(ctx context.Context) (agentwire.Installation, bool) {
+		return installation.Read(ctx, terminalDocker)
 	}
 	client.Streams = func(ctx context.Context, ch *agentwire.Channel) {
 		selected := ch.Capabilities()
@@ -236,6 +237,7 @@ func run(ctx context.Context, args []string) error {
 		}
 		workers.Wait()
 	}
+	slog.Info("Agent worker ready", "control_host", u.Host)
 	return client.Run(ctx)
 }
 

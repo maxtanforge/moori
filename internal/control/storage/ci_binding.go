@@ -14,6 +14,16 @@ func (e *BindingBusyError) Error() string {
 }
 
 func (s *Store) UpdateCIBinding(ctx context.Context, session string, before, next CIPipelineTarget, decision BindingDecision) (CIPipelineTarget, error) {
+	return s.updateCIBinding(ctx, session, before, next, decision, false)
+}
+
+// ConfirmCIBindingRuntime applies an editor update after the operator checked
+// the runtime identity. A recheck of the same binding can resolve CI receipts.
+func (s *Store) ConfirmCIBindingRuntime(ctx context.Context, session string, before, next CIPipelineTarget, decision BindingDecision) (CIPipelineTarget, error) {
+	return s.updateCIBinding(ctx, session, before, next, decision, true)
+}
+
+func (s *Store) updateCIBinding(ctx context.Context, session string, before, next CIPipelineTarget, decision BindingDecision, confirmRuntime bool) (CIPipelineTarget, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return before, err
@@ -23,14 +33,16 @@ func (s *Store) UpdateCIBinding(ctx context.Context, session string, before, nex
 	if err != nil {
 		return before, err
 	}
-	item, err := updateCIBindingTx(ctx, tx, actor, before, next, decision)
+	item, err := updateCIBindingTx(ctx, tx, actor, before, next, decision, confirmRuntime)
 	if err != nil {
 		return before, err
 	}
 	return item, tx.Commit()
 }
-func updateCIBindingTx(ctx context.Context, tx *sql.Tx, actor string, before, next CIPipelineTarget, decision BindingDecision) (CIPipelineTarget, error) {
+func updateCIBindingTx(ctx context.Context, tx *sql.Tx, actor string, before, next CIPipelineTarget, decision BindingDecision, confirmRuntime bool) (CIPipelineTarget, error) {
 	next.InstanceID = before.InstanceID
+	next.DeclarationSource = before.DeclarationSource
+	next.Revision = before.Revision
 	next.AssignmentMismatch = false
 	next.AssignedNode = ""
 	next.AssignedGeneration = 0
@@ -40,13 +52,17 @@ func updateCIBindingTx(ctx context.Context, tx *sql.Tx, actor string, before, ne
 	if err := next.validate(); err != nil {
 		return before, err
 	}
+	if confirmRuntime && (next.Kind != "container" || next.MigrationContainerID == "") {
+		return before, ErrInvalid
+	}
 	var current CIPipelineTarget
 	err := current.scan(tx.QueryRowContext(ctx, ciTargetSelect+" WHERE t.id=?", next.Target))
 	if err != nil {
 		return before, err
 	}
-	if current == next {
-		return next, nil
+	unchanged := current == next
+	if unchanged && (!confirmRuntime || current != before) {
+		return current, nil
 	}
 	if current != before {
 		return before, ErrConflict
@@ -65,10 +81,14 @@ func updateCIBindingTx(ctx context.Context, tx *sql.Tx, actor string, before, ne
 		}
 	}
 	placementChanged := current.AssignmentMismatch || next.Node != current.Node || next.Generation != current.Generation
-	if placementChanged || next.Container != current.Container || next.Repository != current.Repository || next.MigrationContainerID != current.MigrationContainerID {
-		if err := checkBindingWork(ctx, tx, current, actor, decision); err != nil {
+	bindingChanged := placementChanged || next.Container != current.Container || next.Repository != current.Repository || next.MigrationContainerID != current.MigrationContainerID
+	if bindingChanged || confirmRuntime {
+		if err := checkBindingWork(ctx, tx, current, actor, decision, !bindingChanged); err != nil {
 			return before, err
 		}
+	}
+	if unchanged {
+		return current, nil
 	}
 	if placementChanged {
 		if err = reassignTargetTx(ctx, tx, next.Project, next.Target, next.Node, next.Generation, actor); err != nil {
@@ -95,7 +115,10 @@ func updateCIBindingTx(ctx context.Context, tx *sql.Tx, actor string, before, ne
 	}
 	if current.DeclarationSource != "" && (placementChanged || next.Container != current.Container || next.MigrationContainerID != "" && next.MigrationContainerID != current.MigrationContainerID) {
 		// An ID previously observed on the old node cannot authorize replacing resources on the new placement.
-		if _, err = tx.ExecContext(ctx, "UPDATE ci_declarations SET container_id=?,adopted_id=? WHERE target=?", next.MigrationContainerID, next.MigrationContainerID, next.Target); err != nil {
+		// A repair on the same placement preserves the original adoption declared in CI.
+		if _, err = tx.ExecContext(ctx, `UPDATE ci_declarations SET container_id=?,
+            adopted_id=CASE WHEN ? THEN ? ELSE adopted_id END WHERE target=?`,
+			next.MigrationContainerID, placementChanged || next.Container != current.Container, next.MigrationContainerID, next.Target); err != nil {
 			return before, err
 		}
 	}
@@ -105,7 +128,7 @@ func updateCIBindingTx(ctx context.Context, tx *sql.Tx, actor string, before, ne
 	return next, nil
 }
 
-func checkBindingWork(ctx context.Context, tx *sql.Tx, current CIPipelineTarget, actor string, decision BindingDecision) error {
+func checkBindingWork(ctx context.Context, tx *sql.Tx, current CIPipelineTarget, actor string, decision BindingDecision, runtimeOnly bool) error {
 	if current.Node != "" {
 		if err := retireExpiredNodeOperations(ctx, tx, current.Node, time.Now()); err != nil {
 			return err
@@ -120,5 +143,5 @@ func checkBindingWork(ctx context.Context, tx *sql.Tx, current CIPipelineTarget,
 	if len(jobs) > 0 {
 		return &BindingBusyError{jobs}
 	}
-	return reviewBindingImpact(ctx, tx, actor, current, decision)
+	return reviewBindingImpact(ctx, tx, actor, current, decision, runtimeOnly)
 }

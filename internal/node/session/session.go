@@ -23,7 +23,7 @@ type Admission struct {
 
 // Accept validates the received snapshot before allocating a target slot.
 // Only a newly committed admission grants Start to the caller.
-func (s Session) Accept(ctx context.Context, m agentwire.Message, now time.Time) (Admission, error) {
+func (s Session) Accept(ctx context.Context, m agentwire.Message, pollStarted time.Time) (Admission, error) {
 	var offer agentwire.Offer
 	if err := agentwire.Decode(m, agentwire.KindOffer, &offer); err != nil {
 		return Admission{}, err
@@ -36,8 +36,24 @@ func (s Session) Accept(ctx context.Context, m agentwire.Message, now time.Time)
 	if v.Target != offer.Target {
 		return Admission{}, ledger.ErrConflict
 	}
+	if offer.ExpiresMS <= 0 {
+		return Admission{}, ledger.ErrInvalid
+	}
+	expires := time.UnixMilli(offer.ExpiresMS)
+	now := time.Now()
+	var admitBefore time.Time
+	if offer.LeaseMS != 0 {
+		if pollStarted.IsZero() || offer.LeaseMS < 0 || offer.LeaseMS > agentwire.DeploymentOfferWindow.Milliseconds() {
+			return Admission{}, ledger.ErrInvalid
+		}
+		// Preserve the controller's wall clock for retention and use the
+		// Agent's monotonic clock for the round-trip budget.
+		lease := time.Duration(offer.LeaseMS) * time.Millisecond
+		now = expires.Add(-lease)
+		admitBefore = pollStarted.Add(lease)
+	}
 	start, err := s.Ledger.Accept(ctx, ledger.Request{
-		Execution: offer.Execution, Target: offer.Target, Digest: offer.Digest, Document: document, Expires: time.UnixMilli(offer.ExpiresMS),
+		Execution: offer.Execution, Target: offer.Target, Digest: offer.Digest, Document: document, Expires: expires, AdmitBefore: admitBefore,
 	}, now)
 	if err != nil {
 		return Admission{}, err

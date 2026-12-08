@@ -83,9 +83,10 @@ func (h *handler) ciCreateTarget(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) ciUpdateBinding(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Decision storage.BindingDecision
-		Before   storage.CIPipelineTarget
-		Next     storage.CIPipelineTarget
+		Decision       storage.BindingDecision
+		Before         storage.CIPipelineTarget
+		Next           storage.CIPipelineTarget
+		ConfirmRuntime bool `json:"confirm_runtime"`
 	}
 	if !decodeTemplate(w, r, &input) {
 		return
@@ -94,7 +95,11 @@ func (h *handler) ciUpdateBinding(w http.ResponseWriter, r *http.Request) {
 		writeError(w, storage.ErrInvalid)
 		return
 	}
-	item, err := h.store.UpdateCIBinding(r.Context(), h.getSession(r), input.Before, input.Next, input.Decision)
+	update := h.store.UpdateCIBinding
+	if input.ConfirmRuntime {
+		update = h.store.ConfirmCIBindingRuntime
+	}
+	item, err := update(r.Context(), h.getSession(r), input.Before, input.Next, input.Decision)
 	writeBindingResult(w, item, err)
 }
 

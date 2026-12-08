@@ -2,7 +2,7 @@
 
 主服务为 `moori`，可直接部署本机 Docker，无需单独安装 Agent。其他机器运行 `moori-agent`，主动连接主服务。下列命令在 Linux 上执行，示例使用可信内网中的主服务地址直连。需持续保留主库、本机执行账本及远程 Agent 的数据目录。
 
-全新安装使用 0.1.0 的主服务和 Agent 镜像，分别挂载空的 Moori 数据卷。主服务首次启动创建主库和服务签名密钥，独占数据库所在的本地目录。远程节点完成配对后持久化节点密钥和证书。备份和恢复按[备份恢复](backup-recovery.md)执行。
+全新安装使用 0.1.1 的主服务和 Agent 镜像，分别挂载空的 Moori 数据卷。主服务首次启动创建主库和服务签名密钥，独占数据库所在的本地目录。远程节点完成配对后持久化节点密钥和证书。备份和恢复按[备份恢复](backup-recovery.md)执行。
 
 ## 数据目录
 
@@ -104,13 +104,13 @@ moori revoke-agent-credential -agent node-1
 
 ## 容器部署
 
-Compose 示例默认拉取版本 0.1.0 的镜像。如需从源码部署，可在仓库根目录构建，并通过环境变量选择本地镜像。
+Compose 示例默认拉取版本 0.1.1 的镜像。如需从源码部署，可在仓库根目录构建，并通过环境变量选择本地镜像。
 
 ```bash
-export MOORI_SERVER_IMAGE=moori:0.1.0
-export MOORI_AGENT_IMAGE=moori-agent:0.1.0
-docker build --build-arg VERSION=0.1.0 -f deploy/Dockerfile -t "$MOORI_SERVER_IMAGE" .
-docker build --build-arg VERSION=0.1.0 -f deploy/Dockerfile.agent -t "$MOORI_AGENT_IMAGE" .
+export MOORI_SERVER_IMAGE=moori:0.1.1
+export MOORI_AGENT_IMAGE=moori-agent:0.1.1
+docker build --build-arg VERSION=0.1.1 -f deploy/Dockerfile -t "$MOORI_SERVER_IMAGE" .
+docker build --build-arg VERSION=0.1.1 -f deploy/Dockerfile.agent -t "$MOORI_AGENT_IMAGE" .
 ```
 
 主服务使用 `deploy/compose.example.yml`，只需这一个服务即可部署本机应用。主服务镜像包含 Docker CLI 和 Compose 插件。服务在容器内监听 `0.0.0.0:8080`。宿主端口默认发布到 `0.0.0.0:8080`，浏览器和 Agent 可使用可达的宿主地址直连。通过 `MOORI_BIND_IP` 可限定为私网地址或回环地址。首次初始化前限制端口访问范围。
@@ -147,7 +147,7 @@ Agent 容器默认以 root 访问宿主 Docker socket。示例通过独立命名
 
 升级远程节点时使用 `moori-agent` 镜像。升级前确认当前节点没有正在执行的操作，并保留 Docker socket 和 Agent 的 `/data` 挂载。主服务沿用原数据库和服务身份时，保留 Agent 的身份目录即可重新连接。主服务换用新控制库时，请使用新签发的 Token。使用凭证文件的节点，将新签发的 Token 写入 Agent 挂载的凭证文件。
 
-请在远程宿主机按原部署方式升级 Agent。若让 Agent 通过控制台替换自身容器，旧进程停止时可能中断后续改名、启动和验证步骤。
+在远程宿主机按原部署方式升级 Agent。控制台通过已有节点的版本上报确认升级及回连情况。
 
 ### 使用 docker run 的节点
 
@@ -169,16 +169,6 @@ docker stop moori-agent-old
 docker compose pull moori-agent
 docker compose up -d moori-agent
 ```
-
-### 已从控制台尝试替换自身
-
-先在远程宿主机查看容器状态：
-
-```bash
-docker ps -a --format 'table {{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}'
-```
-
-如果原 Agent 已停止，且发现本次生成的 `moori-stage-*` 容器，核对它的镜像为目标版本的 **`moori-agent`**、状态为 `Created`，并确认它挂载了原 Agent 的数据卷。可用 `docker inspect --format '{{json .Mounts}}' <新版容器ID>` 查看挂载。确认后运行 `docker start <新版容器ID>`。等原节点恢复在线，再清理旧容器并将新版容器改回原名。如果没有对应的暂存容器，按上面的宿主机升级步骤操作。每份凭证和账本同时只运行一个 Agent。
 
 ## SQLite 文件打不开
 

@@ -40,6 +40,66 @@ INSERT INTO container_webhooks(id,token_hash,actor,agent,generation,name,reposit
 	}
 }
 
+func TestUpgradePreservesReviewedNodeOperations(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := sqlite.Open(ctx, path, controlApplicationID, controlMigrations[:controlSchemaVersion-2]...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, insertErr := db.Exec(`
+ INSERT INTO targets(id,project) VALUES('prod','app');
+ INSERT INTO node_operations(id,agent,generation,actor,action,request,mutation,state,created_ms,expires_ms)
+ VALUES('operation','local',1,'user','container.release','{}',1,'uncertain',1,2);
+ INSERT INTO project_audit(project,action,actor,subject,detail)
+ VALUES('app','ci_binding.operation_reviewed','admin','operation','checked');
+ `)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if insertErr != nil {
+		t.Fatal(insertErr)
+	}
+	if err := UpgradeForServe(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	s := openTestStore(t, path)
+	var reviewed bool
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM node_operation_reviews WHERE operation='operation' AND project='app')`).Scan(&reviewed)
+	if err != nil || !reviewed {
+		t.Fatalf("backfill missing: %v", err)
+	}
+}
+
+func TestControlUpgradeRemovesAgentTasksAndKeepsInstallation(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "previous.db")
+	db, err := sqlite.Open(ctx, path, controlApplicationID, controlMigrations[:controlSchemaVersion-1]...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, insertErr := db.Exec(`
+ INSERT INTO agent_installations VALUES('edge',1,'{"container_id":"old"}','session',1);
+ INSERT INTO agent_upgrades VALUES('old-task','edge',1,'{}',1);
+ `)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if insertErr != nil {
+		t.Fatal(insertErr)
+	}
+	if err := UpgradeForServe(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	s := openTestStore(t, path)
+	var installations, upgrades int
+	err = s.db.QueryRow(`SELECT (SELECT count(*) FROM agent_installations WHERE agent='edge'),
+   (SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='agent_upgrades')`).Scan(&installations, &upgrades)
+	if err != nil || installations != 1 || upgrades != 0 {
+		t.Fatalf("installations=%d upgrade tables=%d err=%v", installations, upgrades, err)
+	}
+}
+
 func TestMaintenanceOpenRequiresServeUpgrade(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "live.db")

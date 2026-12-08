@@ -45,6 +45,8 @@ type Request struct {
 	Execution, Target, Digest string
 	Document                  string
 	Expires                   time.Time
+	// AdmitBefore is a local monotonic deadline for fresh offers. Replay uses Expires.
+	AdmitBefore time.Time
 }
 
 type Entry struct {
@@ -93,7 +95,8 @@ func (l *Ledger) Accept(ctx context.Context, r Request, now time.Time) (bool, er
 	if err := tx.QueryRowContext(ctx, "SELECT cutoff_ms FROM retention WHERE singleton=1").Scan(&cutoff); err != nil {
 		return false, err
 	}
-	if r.Expires.UnixMilli() <= max(now.UnixMilli(), cutoff) {
+	if r.Expires.UnixMilli() <= max(now.UnixMilli(), cutoff) ||
+		!r.AdmitBefore.IsZero() && !time.Now().Before(r.AdmitBefore) {
 		return false, ErrExpired
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO executions(id,target,digest,document,expires_ms,state) VALUES (?,?,?,?,?,?)

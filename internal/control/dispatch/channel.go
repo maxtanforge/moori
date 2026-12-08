@@ -3,6 +3,7 @@ package dispatch
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"slices"
 	"time"
@@ -102,14 +103,21 @@ func (s Session) waitForVerifiedPeer(ctx context.Context, peer agentwire.Peer) e
 }
 
 func (s Session) pollDeployment(ctx context.Context, peer agentwire.Peer, now time.Time) (agentwire.Message, error) {
-	offer, err := s.Store.NextOffer(ctx, peer.ID, peer.Generation, now, time.Minute)
+	offer, err := s.Store.NextOffer(ctx, peer.ID, peer.Generation, now, agentwire.DeploymentOfferWindow)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s.idleOrRecovery(ctx)
 	}
 	if err != nil {
 		return agentwire.Message{}, err
 	}
-	return encodeOffer(offer)
+	var leaseMS int64
+	if s.relativeOfferLease {
+		leaseMS = min(time.Until(offer.Expires), agentwire.DeploymentOfferWindow).Milliseconds()
+		if leaseMS <= 0 {
+			return s.idleOrRecovery(ctx)
+		}
+	}
+	return encodeOffer(offer, leaseMS)
 }
 
 func (s Session) nextCancellation(ctx context.Context, peer agentwire.Peer) (agentwire.Message, bool, error) {
@@ -138,27 +146,27 @@ func (s Session) idleOrRecovery(ctx context.Context) (agentwire.Message, error) 
 func (s Session) Serve(ctx context.Context, peer agentwire.Peer, c *agentwire.Channel) error {
 	stop := context.AfterFunc(ctx, func() { c.Close() })
 	defer stop()
+	caps := c.Capabilities()
+	s.relativeOfferLease = slices.Contains(caps, nodecaps.DeploymentOfferLease)
 	var heartbeat bool
-	var lastContact time.Time
+	var nextContact time.Time
 	for ctx.Err() == nil {
 		m, err := c.Receive()
 		if err != nil {
 			return err
 		}
 		var reply agentwire.Message
-		if m.Kind == agentwire.KindUpgradePoll {
-			var evidence agentwire.UpgradePoll
-			if err = agentwire.Decode(m, m.Kind, &evidence); err != nil {
+		if m.Kind == agentwire.KindInstallation {
+			var p agentwire.Installation
+			if err = json.Unmarshal(m.Body, &p); err != nil {
 				return err
 			}
-			var cmd agentwire.UpgradeCommand
-			if slices.Contains(c.Capabilities(), nodecaps.AgentIdentity) && evidence.Version == c.ReportedVersion() && heartbeat {
-				cmd, err = s.Store.PollAgentUpgrade(ctx, peer.ID, peer.Generation, c.SessionID(), evidence, time.Now())
-				if err != nil && !errors.Is(err, storage.ErrInvalid) {
+			if slices.Contains(caps, nodecaps.AgentIdentity) && p.Version == c.ReportedVersion() && heartbeat {
+				if err = s.Store.RecordAgentInstallation(ctx, peer.ID, peer.Generation, c.SessionID(), p, time.Now()); err != nil && !errors.Is(err, storage.ErrInvalid) {
 					return err
 				}
 			}
-			reply, err = agentwire.Encode(agentwire.KindUpgradeCommand, cmd)
+			reply, err = agentwire.Encode(agentwire.KindInstallationAck, struct{}{})
 		} else {
 			reply, err = s.Reply(ctx, peer, m)
 			if err == nil && m.Kind == agentwire.KindHeartbeat {
@@ -171,9 +179,8 @@ func (s Session) Serve(ctx context.Context, peer agentwire.Peer, c *agentwire.Ch
 		if err := c.Send(reply); err != nil {
 			return err
 		}
-		if now := time.Now(); now.Sub(lastContact) >= 15*time.Second {
-			lastContact = now
-			s.RecordContact(ctx, peer, now)
+		if now := time.Now(); !now.Before(nextContact) {
+			nextContact = s.RefreshContact(ctx, peer, now)
 		}
 	}
 	return ctx.Err()

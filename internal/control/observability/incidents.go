@@ -22,16 +22,6 @@ func (s *Store) Evaluate(ctx context.Context, agent string, generation int64, no
 
 // EvaluateWithPolicy advances incidents using fresh evidence for the supplied Agent generation.
 func (s *Store) EvaluateWithPolicy(ctx context.Context, agent string, generation int64, now time.Time, policy Policy) error {
-	return s.evaluateHost(ctx, agent, generation, now, policy, false)
-}
-
-// EvaluateDuringRestart retains contact and metrics as observed. A known, bounded
-// Agent replacement interval postpones opening a new offline incident.
-func (s *Store) EvaluateDuringRestart(ctx context.Context, agent string, generation int64, now time.Time, policy Policy) error {
-	return s.evaluateHost(ctx, agent, generation, now, policy, true)
-}
-
-func (s *Store) evaluateHost(ctx context.Context, agent string, generation int64, now time.Time, policy Policy, plannedRestart bool) error {
 	if !validPeer(agent, generation) || now.UnixMilli() <= 0 {
 		return errors.New("invalid incident evaluation")
 	}
@@ -52,7 +42,7 @@ func (s *Store) evaluateHost(ctx context.Context, agent string, generation int64
 	if err != nil {
 		return err
 	}
-	if status.LastContact != nil && !status.LastContact.After(now) && (!plannedRestart || status.Contact != "offline") {
+	if status.LastContact != nil && !status.LastContact.After(now) {
 		if err := evaluator.setIncident(ctx, "agent_offline", status.Contact == "offline"); err != nil {
 			return err
 		}

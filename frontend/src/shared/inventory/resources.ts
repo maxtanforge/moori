@@ -1,4 +1,4 @@
-export const sections = ['overview', 'containers', 'compose', 'images', 'networks', 'volumes', 'host', 'monitor', 'operations', 'upgrades'] as const;
+export const sections = ['overview', 'containers', 'compose', 'images', 'networks', 'volumes', 'host', 'monitor', 'operations'] as const;
 export type Section = typeof sections[number];
 
 import { locale } from '../../i18n/locales';

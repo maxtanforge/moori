@@ -7,6 +7,7 @@ import type { JSX } from '@solidjs/web';
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { APIError, describeError, request } from '../../api/client';
 import { readPages } from '../../api/pagination';
+import { submit as submitNodeOperation, waitForOperation, type NodeIdentity } from '../../shared/operations/nodeOperations';
 import type { Container } from '../../shared/inventory/container';
 import { repositoryScope, type Registry } from '../../shared/registries/registryScope';
 import { environmentAPI, environmentLink, pipelinePath, targetsAPI, type BindingDecision, type BindingImpact,
@@ -18,6 +19,7 @@ const containerIdentifier = '[A-Za-z0-9][A-Za-z0-9_.\\-]*';
 const entries = [
   ['node', iMap.pipeline.executor], ['generation', iMap.pipeline.generation], ['container', iMap.pipeline.container],
   ['repository', iMap.pipeline.registryHost], ['registry_id', iMap.pipeline.registryCredential],
+  ['migration_container_id', iMap.pipeline.confirmedContainerID],
 ] as const;
 const registryHost = (value: string) => {
   const host = value.trim().toLowerCase();
@@ -79,6 +81,8 @@ export function PipelineEditor(props: {
   const [registries, setRegistries] = createSignal<Registry[]>([]);
   const [registryReady, setRegistryReady] = createSignal(false);
   const [registryIssue, setRegistryIssue] = createFeedback();
+  const [confirmContainer, setConfirmContainer] = createSignal(false);
+  const [confirmedAt, setConfirmedAt] = createSignal('');
   const [inventory, setInventory] = createSignal<Container[]>([]);
   const [inventoryIssue, setInventoryIssue] = createFeedback();
   const [saving, setSaving] = createSignal(false);
@@ -91,7 +95,8 @@ export function PipelineEditor(props: {
   onCleanup(() => { lifetime.abort(); inventoryRead?.abort(); });
   const chosen = () => props.nodes.find(node => node.id === selectedNode());
   const projects = createMemo(() => [...new Set(props.environments.map(item => item.project))].sort());
-  const useImage = () => inventory().find(item => item.name === container())?.image;
+  const selectedContainer = () => inventory().find(item => item.name === container());
+  const useImage = () => selectedContainer()?.image;
   const registryOptions = () => registries().filter(item => item.enabled && item.host === registryHost(repository()));
   const existing = () => {
     const value = response();
@@ -143,6 +148,7 @@ export function PipelineEditor(props: {
   });
 
   function clearReview() {
+    setConfirmedAt('');
     setReview(undefined);
     setDeciding(undefined);
     setResponse(undefined);
@@ -155,6 +161,19 @@ export function PipelineEditor(props: {
     clearReview();
   }
 
+  async function lookupContainer(node: NodeIdentity, name: string) {
+    const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(30000)]);
+    const job = await submitNodeOperation<{ container?: Container; resource_observed_at?: string }>(node, { action: 'container.lookup', target: name }, signal);
+    const result = await waitForOperation(node, job, signal);
+    const id = result.result?.container?.full_id;
+    const observedAt = result.result?.resource_observed_at;
+    if (result.state !== 'succeeded' || result.result?.container?.name !== name ||
+        !id || !/^[0-9a-f]{64}$/.test(id) || !observedAt || !Number.isFinite(Date.parse(observedAt))) {
+      throw new Error(result.error || t(iMap.pipeline.containerConfirmationFailed));
+    }
+    return { id, observedAt };
+  }
+
   async function save(next: EnvironmentDraft, decision?: BindingDecision) {
     if (saving()) return;
     setSaving(true);
@@ -162,8 +181,16 @@ export function PipelineEditor(props: {
     setResponse(undefined);
     setReview(undefined);
     try {
+      const confirmRuntime = Boolean(confirmedAt());
+      if (confirmRuntime && next.container && next.migration_container_id) {
+        const current = await lookupContainer({ id: next.node, generation: next.generation }, next.container);
+        if (current.id !== next.migration_container_id) {
+          clearReview();
+          throw new Error(t(iMap.pipeline.containerChangedDuringReview));
+        }
+      }
       const saved = await request<Environment>(before ? environmentAPI(before.target) : targetsAPI, {
-        method: before ? 'PUT' : 'POST', body: before ? { before, next, decision } : next, signal: lifetime.signal,
+        method: before ? 'PUT' : 'POST', body: before ? { before, next, decision, confirm_runtime: confirmRuntime } : next, signal: lifetime.signal,
       });
       if (!lifetime.signal.aborted) {
         props.changed(saved);
@@ -183,7 +210,7 @@ export function PipelineEditor(props: {
     }
   }
 
-  const submit: JSX.EventHandler<HTMLFormElement, SubmitEvent> = event => {
+  const submit: JSX.EventHandler<HTMLFormElement, SubmitEvent> = async event => {
     event.preventDefault();
     if (saving()) return;
     const values = new FormData(event.currentTarget);
@@ -192,10 +219,31 @@ export function PipelineEditor(props: {
     const field = (name: string) => String(values.get(name) || '').trim();
     const mode = before?.kind || (field('kind') === 'compose' ? 'compose' : 'container');
     const base: EnvironmentDraft = { project: field('project'), target: field('target'), kind: mode, node: node.id, generation: node.generation };
-    const next: EnvironmentDraft = mode === 'compose' ? base : { ...base, container: field('container'), repository: registryHost(field('repository')),
-      ...(field('registry_id') ? { registry_id: field('registry_id') } : {}) };
+    const name = field('container');
+    const sameContainer = before?.node === node.id && before.generation === node.generation && before.container === name;
     clearReview();
-    if (before && (before.assignment_mismatch || entries.some(([key]) => (before[key] || '') !== (next[key] || '')))) {
+    let confirmedID = sameContainer ? before?.migration_container_id : '';
+    if (confirmContainer() && mode === 'container') {
+      setSaving(true);
+      try {
+        const current = await lookupContainer(node, name);
+        confirmedID = current.id;
+        setConfirmedAt(current.observedAt);
+      } catch (cause) {
+        if (!lifetime.signal.aborted) {
+          setIssue(() => describeError(cause));
+          if (cause instanceof APIError && cause.status === 401) await props.confirmSession();
+        }
+        return;
+      } finally {
+        if (!lifetime.signal.aborted) setSaving(false);
+      }
+    }
+    if (lifetime.signal.aborted) return;
+    const next: EnvironmentDraft = mode === 'compose' ? base : { ...base, container: name, repository: registryHost(field('repository')),
+      ...(field('registry_id') ? { registry_id: field('registry_id') } : {}),
+      ...(confirmedID ? { migration_container_id: confirmedID } : {}) };
+    if (before && (confirmedAt() || before.assignment_mismatch || entries.some(([key]) => (before[key] || '') !== (next[key] || '')))) {
       setReview(next);
       return;
     }
@@ -224,7 +272,7 @@ export function PipelineEditor(props: {
             <option value="container">{t(iMap.pipeline.standalone)}</option><option value="compose">Compose</option>
           </select></label>
           <label>{t(iMap.pipeline.executor)}<select name="node" value={selectedNode()} required onChange={event => {
-            setSelectedNode(event.currentTarget.value); setContainer(''); clearReview();
+            setSelectedNode(event.currentTarget.value); setContainer(''); setConfirmContainer(false); clearReview();
           }}>
             <option value="">{t(iMap.pipeline.selectNode)}</option>
             <For each={props.nodes}>{node => <option value={node.id}>{node.display_name || node.id} · {formatMessage(iMap.pipeline.nodeGeneration, { generation: node.generation ?? '—' })}</option>}</For>
@@ -232,8 +280,14 @@ export function PipelineEditor(props: {
           <Show when={!props.nodes.length}><p>{t(iMap.pipeline.noNodes)}<a href="/nodes">{t(iMap.pipeline.openNodes)}</a></p></Show>
           <Show when={kind() === 'container'} fallback={<p class="muted">{t(iMap.pipeline.composePlan)}</p>}>
             <label>{t(iMap.pipeline.containerName)}<input name="container" value={container()} required maxlength="128" pattern={containerIdentifier}
-              list="pipeline-containers" onInput={event => setContainer(event.currentTarget.value)} /></label>
+              list="pipeline-containers" onInput={event => { setContainer(event.currentTarget.value); setConfirmContainer(false); }} /></label>
             <datalist id="pipeline-containers"><For each={inventory()}>{item => <option value={item.name}>{item.image}</option>}</For></datalist>
+            <Show when={before}>
+              <label class="check-field">
+                <input type="checkbox" checked={confirmContainer()} onChange={event => setConfirmContainer(event.currentTarget.checked)} />
+                <span>{t(iMap.pipeline.confirmCurrentContainer)}</span>
+              </label>
+            </Show>
             <Show when={inventoryIssue()}><p class="muted">{inventoryIssue()}</p></Show>
             <label>{t(iMap.pipeline.repository)}<input name="repository" value={repository()} required maxlength="253"
               placeholder="registry.example.com:5000" onInput={event => assignHost(event.currentTarget.value)} /></label>
@@ -262,6 +316,8 @@ export function PipelineEditor(props: {
           <For each={entries.filter(([key]) => before && before[key] !== next()[key])}>{([key, title]) => <div>
             <dt>{t(title)}</dt><dd>{valueOf(before!, key)} → {valueOf(next(), key)}</dd>
           </div>}</For>
+          <Show when={confirmedAt()}>{at => <div><dt>{t(iMap.pipeline.containerCheckedAt)}</dt>
+            <dd><code>{next().migration_container_id}</code> · {new Date(at()).toLocaleString(undefined, { hour12: false })}</dd></div>}</Show>
           <Show when={before?.assignment_mismatch}><div><dt>{t(iMap.pipeline.dispatchNode)}</dt><dd>{before?.assigned_node || t(iMap.pipeline.unassigned)} → {next().node}</dd></div></Show>
         </dl>
         <div class={styles.actions}>

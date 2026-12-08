@@ -1,8 +1,10 @@
 package management
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -17,6 +19,31 @@ import (
 	dockerops "github.com/maxtanforge/moori/internal/node/nodeops"
 	noderegistry "github.com/maxtanforge/moori/internal/node/registry"
 )
+
+func TestMutationLogsExcludeRequestContent(t *testing.T) {
+	var output bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	var ops Operations
+	for _, action := range []nodeops.Action{nodeops.RegistryVerify, nodeops.RegistryPull} {
+		output.Reset()
+		_, err := ops.Run(context.Background(), nodeops.Request{Action: action, Operation: "op-123", Image: "secret-image-path", CIRuntime: map[string]string{"SECRET": "private-value"}})
+		if err == nil {
+			t.Fatal("invalid request accepted")
+		}
+		lines := output.String()
+		if action == nodeops.RegistryVerify {
+			if lines != "" {
+				t.Fatalf("read produced logs: %s", lines)
+			}
+			continue
+		}
+		if strings.Count(lines, "\n") != 2 || !strings.Contains(lines, "op-123") || !strings.Contains(lines, `"outcome":"failed"`) || strings.Contains(lines, "private-value") || strings.Contains(lines, "secret-image-path") {
+			t.Fatalf("unexpected log: %s", lines)
+		}
+	}
+}
 
 type missingImageDocker struct{ dockerops.Docker }
 

@@ -54,7 +54,7 @@ export const pipelinePath = '/pipelines';
 export const targetsAPI = '/api/v1/ci/targets';
 export const environmentAPI = (target: string) => targetsAPI + '/' + encodeURIComponent(target);
 type EnvironmentIdentity = Pick<Environment, 'project' | 'target'>;
-export type EnvironmentDraft = Pick<Environment, 'project' | 'target' | 'kind' | 'node' | 'generation' | 'container' | 'repository' | 'registry_id'>;
+export type EnvironmentDraft = Pick<Environment, 'project' | 'target' | 'kind' | 'node' | 'generation' | 'container' | 'repository' | 'registry_id' | 'migration_container_id'>;
 export type BindingDecision = { hooks: Record<string, string>; checked: string[]; note: string };
 export type BindingImpact = { hooks?: string[]; uncertain?: string[] };
 export type EnvironmentRoute = { mode: 'create' } | { mode: 'detail' | 'edit'; project: string; target: string };

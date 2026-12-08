@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/nodeops"
 	"github.com/maxtanforge/moori/internal/core/registry"
 )
@@ -266,7 +267,24 @@ func (s *Store) QueueContainerWebhook(ctx context.Context, id, token, key, image
 	if err := authorizeWebhookRegistry(ctx, tx, binding, image); err != nil {
 		return nodeops.Operation{}, err
 	}
-	op, err = s.queueNodeOperation(ctx, tx, actor, binding.Node, binding.Generation, binding.operation(image), now)
+	req := binding.operation(image)
+	// A webhook for an already-owned container must replace the exact instance
+	// so its success can advance the deployment binding.
+	err = tx.QueryRowContext(ctx, `SELECT coalesce(nullif(d.container_id,''),b.migration_container_id)
+        FROM ci_container_targets b
+        JOIN target_assignments a ON a.target=b.target AND a.agent=b.agent AND a.generation=b.generation
+        JOIN targets t ON t.id=b.target LEFT JOIN ci_declarations d ON d.target=b.target
+        WHERE b.agent=? AND b.generation=? AND b.name=? AND (?='' OR t.instance_id=?)`,
+		binding.Node, binding.Generation, binding.Container, binding.InstanceID, binding.InstanceID).Scan(&req.Container)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return op, err
+	}
+	if req.Container != "" {
+		if err := requireNodeCapability(ctx, tx, binding.Node, binding.Generation, nodecaps.RepositoryMigration); err != nil {
+			return op, err
+		}
+	}
+	op, err = s.queueNodeOperation(ctx, tx, actor, binding.Node, binding.Generation, req, now)
 	if err != nil {
 		return op, err
 	}

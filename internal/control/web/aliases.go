@@ -56,10 +56,6 @@ func mountConsoleAliases(mux *http.ServeMux) {
 				parts[2] = "specs"
 			case parts[0] == "compose" && parts[2] == "redeploy":
 				parts[2] = "edit"
-			case parts[0] == "upgrade-preview" && solidGeneration.MatchString(parts[1]) && solidContainerID.MatchString(parts[2]):
-				query.Set("generation", parts[1])
-				query.Set("container", parts[2])
-				parts = []string{"upgrades"}
 			}
 		}
 		for _, part := range parts {

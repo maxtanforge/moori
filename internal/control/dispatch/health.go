@@ -27,7 +27,9 @@ func (s Session) hostSample(ctx context.Context, peer agentwire.Peer, m agentwir
 	return agentwire.Encode(agentwire.KindHostSampleAck, struct{}{})
 }
 
-func (s Session) RecordContact(ctx context.Context, peer agentwire.Peer, at time.Time) {
+// RefreshContact returns when this session should next persist a contact.
+func (s Session) RefreshContact(ctx context.Context, peer agentwire.Peer, at time.Time) time.Time {
+	retryAfter := 15 * time.Second
 	for _, store := range []*observability.Store{s.NodeState, s.Health} {
 		if store == nil {
 			continue
@@ -35,7 +37,9 @@ func (s Session) RecordContact(ctx context.Context, peer agentwire.Peer, at time
 		writeCtx, cancel := context.WithTimeout(ctx, healthWriteTimeout)
 		if err := store.RecordContact(writeCtx, peer.ID, peer.Generation, at); err != nil {
 			slog.Debug("Agent contact not retained", "agent", peer.ID, "err", err)
+			retryAfter = time.Second
 		}
 		cancel()
 	}
+	return at.Add(retryAfter)
 }

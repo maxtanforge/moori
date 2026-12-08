@@ -15,7 +15,6 @@ const scenes = [
   [container + '/term', ready('main canvas, main .xterm')],
   [container + '/monitor', ready('main figure canvas')], [node + '/monitor', ready('main figure canvas')],
   [node + '/compose/fixture-app/deployments', contains('release-0')],
-  ['/nodes/build-01/upgrades/1/upgradetest', contains('upgradetest')],
   ['/projects/demo?auth=admin', ready('main select[name=target]')],
   ['/projects/demo?auth=admin&view=members', contains('暂无项目成员')],
   ['/projects/demo?auth=admin&view=audit', contains('登记部署目标')],

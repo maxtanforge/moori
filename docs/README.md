@@ -4,7 +4,7 @@
 
 | 任务 | 入口 |
 | --- | --- |
-| 获取 v0.1.0 安装包和校验文件 | [GitHub 首发](https://github.com/maxtanforge/moori/releases/tag/v0.1.0) |
+| 获取 v0.1.1 安装包和校验文件 | [GitHub Release](https://github.com/maxtanforge/moori/releases/tag/v0.1.1) |
 | 安装本机控制台并接入远程节点 | [部署指南](deployment.md) |
 | 确认运行要求和版本兼容性 | [构建与运行要求](compatibility.md) |
 | 备份主库并恢复服务 | [备份与恢复](backup-recovery.md) |
@@ -29,4 +29,3 @@
 - [发布指南](release.md)和 [Linux 验收清单](linux-deployment-acceptance.md)用于构建镜像、核对现场行为和发布正式版本。
 - [管理面与控制台公共层设计](framework-ui-design.md)涵盖 go-frame 能力接入、Solid 公共组件、样式 token 和浏览器验收。
 - [控制台开发与验证](console-development.md)说明页面归属、本地开发、模拟数据和集成测试。
-- [Agent 容器升级验收](agent-upgrade-acceptance.md)用于隔离的 Linux Docker 验收环境。生产节点升级见[部署指南](deployment.md#升级远程-agent)。

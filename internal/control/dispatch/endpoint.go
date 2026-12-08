@@ -52,6 +52,8 @@ func Endpoint(lifecycle context.Context, store *storage.Store, options EndpointO
 			}
 			stop := context.AfterFunc(lifecycle, cancel)
 			defer stop()
+			log.Info("Agent session opened", "agent", peer.ID, "generation", peer.Generation)
+			defer log.Info("Agent session closed", "agent", peer.ID, "generation", peer.Generation)
 			if err := service.Serve(serveCtx, peer, ch); err != nil && serveCtx.Err() == nil {
 				log.Debug("Agent session ended", "agent", peer.ID, "err", err)
 			}

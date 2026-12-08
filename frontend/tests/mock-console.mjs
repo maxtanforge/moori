@@ -161,9 +161,7 @@ const server = createServer(async (req, res) => {
     }
     let body = endpoints[path];
     if (path === '/api/v1/nodes/build-01/resources') body = { ...endpoints['/api/v1/nodes/local/resources'],
-      capabilities: ['agent.identity/1','agent.upgrade.docker/1'], version: '0.6.1', display_name: 'build-01' };
-    if (path === '/api/v1/nodes/build-01/upgrades') body = { installation: { seen_ms: Date.now(), container_id: containers[2].full_id,
-      install_mode: 'docker', version: '0.6.1', image_digest: 'sha256:' + 'a'.repeat(64) } };
+      capabilities: ['agent.identity/1'], version: '0.6.1', display_name: 'build-01' };
     const auth = /(?:^|; )mock-auth=(setup|login|admin)(?:;|$)/.exec(req.headers.cookie || '')?.[1];
     if (auth === 'admin' && path === '/api/v1/projects') body = { items: [
       { id: 'demo', role: 'platform_admin' }, { id: 'container-only', role: 'platform_admin' },
@@ -178,10 +176,7 @@ const server = createServer(async (req, res) => {
     if (path === projectRecord) body = projectDeployment;
     if (path === projectRecord + '/logs') body = { text: 'fixture deployment logs\n' + ('long-deployment-line-'.repeat(24) + '\n').repeat(60) };
     if (path === '/api/v1/projects/demo/targets/production/health') body = { status: 'healthy' };
-    if (path === '/api/v1/nodes/build-01/upgrades' && params.get('id') === 'upgradetest') body = {
-      ...body, task: { id: 'upgradetest', source_version: '0.6.1', target_version: '0.6.2', target_image: 'ghcr.io/example/agent@' + digest,
-        state: 'rolled_back', updated_ms: Date.parse(instant), history: [{ state: 'rolled_back', at_ms: Date.parse(instant) }] },
-    };
+
     if ((auth === 'setup' || auth === 'login') && path === '/api/v1/auth/me') { res.writeHead(401, { 'Content-Type': 'application/json' }).end('{}'); return; }
     if (auth && path === '/api/v1/auth/setup') body = { required: auth === 'setup' };
     const catalogs = {

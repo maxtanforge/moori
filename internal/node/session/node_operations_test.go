@@ -28,11 +28,11 @@ func TestMutationReceiptsSurviveRestartUntilAcknowledged(t *testing.T) {
 	}}
 	w := nodeOperationWorker{}
 	var active workerState
-	if err := c.startNodeOperation(ctx, &active, &w, validNodeOperationCommand()); err != nil {
+	if err := c.startNodeOperation(ctx, &active, &w, validNodeOperationCommand(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	w.wg.Wait()
-	if err := c.startNodeOperation(ctx, &active, &w, validNodeOperationCommand()); err != nil {
+	if err := c.startNodeOperation(ctx, &active, &w, validNodeOperationCommand(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	w.wg.Wait()
@@ -77,12 +77,36 @@ func TestMutationReceiptsSurviveRestartUntilAcknowledged(t *testing.T) {
 	}
 }
 
+func TestExpiredOperationPollCannotStartDocker(t *testing.T) {
+	ctx := t.Context()
+	book, err := ledger.Open(ctx, filepath.Join(t.TempDir(), "agent.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer book.Close()
+	called := false
+	client := Client{Session: Session{Ledger: book}, NodeOperation: func(context.Context, nodeops.Request) (nodeops.Result, error) {
+		called = true
+		return nodeops.Result{}, nil
+	}}
+	var worker nodeOperationWorker
+	past := time.Now().Add(-agentwire.NodeOperationStartWindow - time.Second)
+	if err := client.startNodeOperation(ctx, &workerState{}, &worker, validNodeOperationCommand(), past); err != nil {
+		t.Fatal(err)
+	}
+	worker.wg.Wait()
+	receipt, ok := worker.results.take()
+	if called || !ok || receipt.report.State != nodeops.Failed || !strings.Contains(receipt.report.Error, "start window") {
+		t.Fatalf("expired poll started Docker or lost failure: called=%t, receipt=%+v", called, receipt.report)
+	}
+}
+
 func validNodeOperationCommand() agentwire.Message {
 	command := agentwire.NodeOperation{
 		ID: strings.Repeat("b", 32),
-		// Inside the accepted start window: past the action timeout, within
-		// timeout plus one minute of slack.
-		ExpiresMS: time.Now().Add(nodeops.ContainerStart.Timeout() + 30*time.Second).UnixMilli(),
+		// The controller's clock is far behind the Agent. A fresh poll is
+		// still valid because the start window is measured locally.
+		ExpiresMS: time.Now().Add(-time.Hour).UnixMilli(),
 		Request:   nodeops.Request{Action: nodeops.ContainerStart, Target: strings.Repeat("a", 64), Generation: 1},
 	}
 	body, err := json.Marshal(command)
@@ -116,7 +140,7 @@ func TestNodeOperationRejectionQueuesBehindUnflushedResult(t *testing.T) {
 	if !active.tryBegin("another-operation", func() {}) {
 		t.Fatal("fresh worker state rejected the reservation")
 	}
-	if err := client.startNodeOperation(ctx, active, &operations, validNodeOperationCommand()); err != nil {
+	if err := client.startNodeOperation(ctx, active, &operations, validNodeOperationCommand(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -151,7 +175,7 @@ func TestNodeOperationLedgerFailurePropagatesWithoutReport(t *testing.T) {
 	}
 	operations := nodeOperationWorker{results: nodeOperationQueue{ready: make(chan struct{}, 1)}}
 
-	err = client.startNodeOperation(ctx, &workerState{}, &operations, validNodeOperationCommand())
+	err = client.startNodeOperation(ctx, &workerState{}, &operations, validNodeOperationCommand(), time.Now())
 	if err == nil || errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("closed-ledger failure = %v, want a propagated ledger error", err)
 	}
@@ -220,7 +244,7 @@ func TestRecoveryHeartbeatsUntilQueuedOperationReceiptsDrain(t *testing.T) {
 		if err := w.flush(ctx, ch, nil, book); err != nil {
 			t.Fatal(err)
 		}
-		if err := c.cycle(ctx, ch, &active, nil, &progress, &sample, &w); err != nil {
+		if err := c.cycle(ctx, ch, &active, nil, &progress, &sample, &w, true); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -26,7 +26,7 @@ func (r Runner) releaseContainer(ctx context.Context, req nodeops.Request) (node
 		return nodeops.Result{}, errors.New("无法核实部署目标的容器名称")
 	}
 	if req.ProtectedAgentID != "" && req.ProtectedAgentID == old.ID {
-		return nodeops.Result{}, errors.New("This container runs the node Agent. Use the Agent upgrade workflow.")
+		return nodeops.Result{}, errors.New("This container runs the node Agent. Use the original deployment on its host to update it.")
 	}
 	// Older queued releases may pin the original container ID explicitly.
 	if req.Container != "" && old.ID != req.Container {

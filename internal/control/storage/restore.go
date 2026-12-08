@@ -59,7 +59,6 @@ func enterRecovery(ctx context.Context, tx *sql.Tx) error {
  UPDATE service_credentials SET revoked=1 WHERE revoked=0;
  UPDATE agent_credentials SET revoked=1,recovery_pending=1,pairing_handoff=0;
  DELETE FROM agent_installations;
- UPDATE agent_upgrades SET task=json_insert(json_set(task,'$.state','manual','$.reason','主库从快照恢复，请核对实际运行的 Agent','$.updated_ms',CAST(unixepoch('subsec')*1000 AS INTEGER)),'$.history[#]',json_object('state','manual','at_ms',CAST(unixepoch('subsec')*1000 AS INTEGER))) WHERE active=1;
  DELETE FROM human_sessions;
  DELETE FROM agent_enrollment_tokens;`); err != nil {
 		return err

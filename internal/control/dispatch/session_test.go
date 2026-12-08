@@ -53,6 +53,14 @@ func TestResultAckRequiresBoundAgentAndCommit(t *testing.T) {
 	if err != nil || offer.Kind != agentwire.KindOffer {
 		t.Fatalf("offer: %+v %v", offer, err)
 	}
+	var legacyOffer agentwire.Offer
+	if err := agentwire.Decode(offer, agentwire.KindOffer, &legacyOffer); err != nil || legacyOffer.LeaseMS != 0 {
+		t.Fatalf("unexpected legacy offer: %+v, %v", legacyOffer, err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(offer.Body, &fields); err != nil || fields["lease_ms"] != nil {
+		t.Fatalf("legacy offer contains a new wire field: %s, %v", offer.Body, err)
+	}
 	body, err := json.Marshal(agentwire.Report{ID: "event", Execution: "attempt", Sequence: 1, State: deployment.Executing})
 	if err != nil {
 		t.Fatal(err)

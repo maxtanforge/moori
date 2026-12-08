@@ -14,6 +14,7 @@ import (
 
 	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/nodeops"
+	"github.com/maxtanforge/moori/internal/transport/agentwire"
 )
 
 var (
@@ -35,7 +36,7 @@ func volumePolicyActionSQL() string {
 }
 
 const nodeCapabilityTTL = 2 * time.Minute
-const nodeOperationStartWindow = 15 * time.Second
+const nodeOperationStartWindow = agentwire.NodeOperationStartWindow
 const nodeOperationQueueTTL = 3 * time.Minute
 
 // A node-wide mutation could affect restored targets whose release no longer
@@ -381,7 +382,6 @@ func (s *Store) claimNodeOperation(ctx context.Context, tx *sql.Tx, agent string
 	err := tx.QueryRowContext(ctx, `SELECT q.id,q.action,q.request FROM node_operations q
  WHERE q.agent=? AND q.generation=? AND q.state='queued' AND q.expires_ms>?
  AND (? OR json_extract(q.request,'$.ci_config_ciphertext') IS NULL)
- AND NOT EXISTS(SELECT 1 FROM agent_upgrades u WHERE u.agent=q.agent AND u.generation=q.generation AND u.active=1)
  AND NOT EXISTS (SELECT 1 FROM agent_credentials c WHERE c.agent=q.agent AND c.generation=q.generation
  AND (NOT EXISTS(SELECT 1 FROM json_each(c.reported_capabilities) WHERE value=q.action||'/1')
  OR (q.action IN `+volumePolicyActionSQL()+` AND NOT EXISTS(SELECT 1 FROM json_each(c.reported_capabilities) WHERE value=?))
@@ -596,7 +596,15 @@ func (s *Store) CompleteNodeOperation(ctx context.Context, agent string, generat
 			}
 		}
 		if action == nodeops.ContainerRename && state == nodeops.Succeeded {
+			if result == nil {
+				return ErrInvalid
+			}
 			if err := completeContainerRename(ctx, tx, id, result); err != nil {
+				return err
+			}
+		}
+		if (action == nodeops.ContainerReplace || action == nodeops.ContainerRelease) && state == nodeops.Succeeded && result != nil && result.Container != nil {
+			if err := updateReplacedContainerBinding(ctx, tx, id, agent, generation, result.Container); err != nil {
 				return err
 			}
 		}
@@ -620,6 +628,7 @@ func (s *Store) CompleteNodeOperation(ctx context.Context, agent string, generat
  WHERE agent=? AND generation=? AND migration_container_id<>''
  AND EXISTS (SELECT 1 FROM ci_container_deliveries d JOIN node_operations q ON q.id=d.operation
  WHERE d.target=ci_container_targets.target AND q.id=? AND json_extract(q.request,'$.container')=ci_container_targets.migration_container_id
+ AND NOT EXISTS (SELECT 1 FROM node_operation_reviews WHERE operation=q.id)
  AND q.history_target=ci_container_targets.name AND substr(d.image,1,instr(d.image,'/')-1)=ci_container_targets.repository)`, agent, generation, id)
 			if err != nil {
 				return err
@@ -680,9 +689,14 @@ func (s *Store) GetNodeOperation(ctx context.Context, token, agent, id string, n
 }
 
 func retireExpiredNodeOperations(ctx context.Context, tx *sql.Tx, agent string, now time.Time) error {
+	if err := retireExpiredCIDeclaredCreates(ctx, tx, agent, now.UnixMilli()); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `UPDATE node_operations
  SET state=CASE WHEN state='running' AND mutation=1 THEN 'uncertain' ELSE 'failed' END,
-     request=CASE WHEN action IN `+privateNodeOperationActions+` THEN '{}' ELSE request END,
+     request=CASE WHEN action='container.replace' AND state='running'
+       THEN json_object('target',json_extract(request,'$.target'))
+       WHEN action IN `+privateNodeOperationActions+` THEN '{}' ELSE request END,
      error=CASE WHEN state='running' AND mutation=1 THEN ?
                 WHEN state='running' THEN 'The node did not return a result.'
                 ELSE 'The node did not accept the operation before it expired.' END

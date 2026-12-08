@@ -42,7 +42,6 @@ export const references = [
   settings('envedit','调整目标绑定','ci/apps/demo/environments/environment-0/edit','pipelines/environments/demo/environment-0/edit','节点'),
   settings('templateversion','上传模板版本','compose-templates/' + operation + '/versions/new','templates/' + operation + '/versions/new','template-0'),
   settings('templatedeploy','从模板部署','compose-templates/' + operation + '/versions/1/deploy','templates/' + operation + '/versions/1/deploy','template-0'),
-  { key:'upgrade', title:'Agent 镜像升级', original:'/node/build-01/upgrade-preview/1/' + id, solid:'/nodes/build-01/upgrades?generation=1&container=' + id, text:'0.6.1' },
   settings('workflow','流水线工作流','ci/workflow','pipelines/workflow','deploy/moori.json'),
   settings('templatenew','创建模板','compose-templates/new','templates/new','模板'),
 ];

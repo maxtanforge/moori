@@ -4,6 +4,7 @@ package management
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -44,6 +45,29 @@ func (o *Operations) TerminalStarter() execstream.Starter {
 }
 
 func (o *Operations) Run(ctx context.Context, req nodeops.Request) (nodeops.Result, error) {
+	if !req.Action.Mutates() {
+		return o.run(ctx, req)
+	}
+	log := slog.Default().With("action", req.Action, "operation", req.Operation)
+	log.InfoContext(ctx, "Docker operation started")
+	started := time.Now()
+	result, err := o.run(ctx, req)
+	outcome := "succeeded"
+	level := slog.LevelInfo
+	if err != nil {
+		level = slog.LevelWarn
+		switch {
+		case errors.Is(err, nodeops.ErrPullStalled), errors.Is(err, nodeops.ErrOutcomeUnknown), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+			outcome = "unconfirmed"
+		default:
+			outcome = "failed"
+		}
+	}
+	log.Log(ctx, level, "Docker operation finished", "outcome", outcome, "duration_ms", time.Since(started).Milliseconds())
+	return result, err
+}
+
+func (o *Operations) run(ctx context.Context, req nodeops.Request) (nodeops.Result, error) {
 	if (req.Action.ComposeFileOperation() && req.Action.Mutates()) || req.Action == nodeops.ComposeRemove {
 		if _, busy := o.composeLifecycle.LoadOrStore(req.Target, struct{}{}); busy {
 			return nodeops.Result{}, errors.New("此 Compose 项目正在执行其他更改，请稍后重试")

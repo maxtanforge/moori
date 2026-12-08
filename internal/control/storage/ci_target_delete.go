@@ -24,7 +24,7 @@ func (s *Store) DeleteCITarget(ctx context.Context, session string, before CIPip
 	if current != before {
 		return ErrConflict
 	}
-	if err = checkBindingWork(ctx, tx, current, actor, decision); err != nil {
+	if err = checkBindingWork(ctx, tx, current, actor, decision, false); err != nil {
 		return err
 	}
 	// Delete child rows before their owners. All statements use the unique target ID.

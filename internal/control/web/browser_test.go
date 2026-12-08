@@ -29,7 +29,6 @@ import (
 	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/nodeops"
 	"github.com/maxtanforge/moori/internal/core/release"
-	"github.com/maxtanforge/moori/internal/transport/agentwire"
 	"github.com/maxtanforge/moori/internal/transport/execstream"
 	"github.com/maxtanforge/moori/internal/transport/imagearchive"
 	"github.com/maxtanforge/moori/internal/transport/nodeidentity"
@@ -360,15 +359,10 @@ func testBrowserSession(t *testing.T, viaProxy bool) {
 		ctx := r.Context()
 		err := store.RecordAgentVersion(ctx, "solid-agent", 1, "0.5.1")
 		if err == nil {
-			err = store.RecordAgentCapabilities(ctx, "solid-agent", 1, []string{nodecaps.AgentIdentity, nodecaps.AgentUpgradeDocker})
+			err = store.RecordAgentCapabilities(ctx, "solid-agent", 1, []string{nodecaps.AgentIdentity})
 		}
 		if err == nil {
 			err = nodeState.RecordInventory(ctx, "solid-agent", 1, inventory, time.Now())
-		}
-		if err == nil {
-			_, err = store.PollAgentUpgrade(ctx, "solid-agent", 1, "fixture-session", agentwire.UpgradePoll{
-				ContainerID: containerID, ImageDigest: "registry.fixture.test/team/agent@" + usedImage, Version: "0.5.1", InstallMode: "docker",
-			}, time.Now())
 		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)

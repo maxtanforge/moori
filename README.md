@@ -9,10 +9,10 @@ Moori 是面向个人和小型团队的 Docker 管理控制台。在浏览器中
 
 ## 首次启动本机控制台
 
-首发版本为 `v0.1.0`。在安装了 Docker 和 Compose 的 Linux 主机上，从发布标签取得示例配置，再使用空的 Moori 数据卷启动。[首发下载](https://github.com/maxtanforge/moori/releases/tag/v0.1.0)
+当前版本为 `v0.1.1`。在安装了 Docker 和 Compose 的 Linux 主机上，从发布标签取得示例配置，再使用空的 Moori 数据卷启动。[版本下载](https://github.com/maxtanforge/moori/releases/tag/v0.1.1)
 
 ```bash
-git clone --branch v0.1.0 https://github.com/maxtanforge/moori.git
+git clone --branch v0.1.1 https://github.com/maxtanforge/moori.git
 cd moori
 docker compose -f deploy/compose.example.yml up -d
 ```
@@ -21,7 +21,7 @@ docker compose -f deploy/compose.example.yml up -d
 
 ## 接入远程 Agent
 
-1. 在远程主机准备 Agent 的 Compose 配置，默认镜像为 `ghcr.io/maxtanforge/moori-agent:0.1.0`。
+1. 在远程主机准备 Agent 的 Compose 配置，默认镜像为 `ghcr.io/maxtanforge/moori-agent:0.1.1`。
 2. 在控制台「运行环境」创建 Agent Token，复制完整邀请，30 分钟内完成首次配对。
 3. 在远程主机配置 `MOORI_ENDPOINT` 和 `MOORI_AGENT_TOKEN`，使用 Agent 镜像启动，并挂载该机的 Docker socket 和持久化数据目录。
 4. 在「运行环境」确认该节点在线，进入节点即可管理其 Docker 资源。[远程接入步骤](docs/deployment.md#在网页接入远程机器) · [Agent 部署示例](deploy/compose.agent.example.yml)

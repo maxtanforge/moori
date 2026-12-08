@@ -36,13 +36,6 @@ func TestIncidentsPersistAndRequireFreshRecoveryEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	offline := now.Add(2 * time.Minute)
-	if err := s.EvaluateDuringRestart(ctx, "agent", 1, offline, DefaultPolicy()); err != nil {
-		t.Fatal(err)
-	}
-	planned, err := s.Health(ctx, "agent", 1, offline)
-	if err != nil || planned.Contact != "offline" || len(planned.Incidents) != 1 || planned.Incidents[0].Code != "disk_low" {
-		t.Fatal("lost outage evidence or emitted an early offline incident", planned, err)
-	}
 	if err := s.Evaluate(ctx, "agent", 1, offline); err != nil {
 		t.Fatal(err)
 	}

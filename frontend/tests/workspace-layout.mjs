@@ -147,17 +147,7 @@ export async function checkWorkspaceLayouts({evaluate, until, navigate, viewport
     await screenshot('container-environment-' + width);
     await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}))");
     await until("document.querySelector('[role=tabpanel]:not([hidden])')?.innerText.includes('unless-stopped')");
-    await navigate('/nodes/build-01/upgrades');
-    await until("document.querySelector('main input[name=version]')");
-    assert.equal(await evaluate("document.querySelectorAll('main header button').length"), 1);
-    await evaluate("window.fetchOriginal=window.fetch; window.fetch=async (url,opts)=>{if(String(url).includes('/upgrades?'))return Response.json({installation:{seen_ms:Date.now(),version:'0.6.2',install_mode:'external-compose',container_id:'b'.repeat(64),image_digest:'ghcr.io/example/agent@sha256:'+'a'.repeat(64),workflow_url:'https://example.com/deploy'}});return window.fetchOriginal(url,opts)}; document.querySelector('main header button').click()");
-    await until("document.querySelector('main section ol')?.children.length === 3 && document.querySelector('main a[href=\"https://example.com/deploy\"]')");
-    assert.equal(await evaluate("!!document.querySelector('main input[name=version]')"), false);
-    assert.ok(await evaluate("!document.querySelector('main')?.innerText.includes('b'.repeat(64))"));
-    await screenshot('agent-upgrade-' + width);
-    await evaluate("document.querySelector('main section summary').click()");
-    await until("document.querySelector('main')?.innerText.includes('b'.repeat(64))");
-    assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth + 1"));
+
   }
   await evaluate("document.querySelector('.language-menu summary').click(); document.querySelector('[data-locale=zh-CN]').click()");
   await until("document.documentElement.lang === 'zh-CN'");

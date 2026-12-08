@@ -7,6 +7,16 @@ import (
 	"strings"
 )
 
+// Keep operator verification separately from the prunable audit history.
+const nodeOperationReviewSchema = `CREATE TABLE node_operation_reviews (
+    operation TEXT NOT NULL REFERENCES node_operations(id) ON DELETE CASCADE,
+    project TEXT NOT NULL,
+    PRIMARY KEY(operation,project)
+);
+INSERT OR IGNORE INTO node_operation_reviews(operation,project)
+ SELECT a.subject,a.project FROM project_audit a JOIN node_operations q ON q.id=a.subject
+ WHERE a.action='ci_binding.operation_reviewed';`
+
 type BindingDecision struct {
 	// Each hook needs an explicit keep or revoke choice.
 	Hooks   map[string]string `json:"hooks"`
@@ -20,6 +30,9 @@ type BindingImpact struct {
 }
 
 func (e *BindingImpact) Error() string {
+	if len(e.Hooks) == 0 {
+		return "请核对结果未确认的任务。"
+	}
 	return "请核对结果未确认的任务，并选择如何处理原容器的独立 Webhook。"
 }
 
@@ -40,20 +53,27 @@ func bindingIDs(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]s
 	return ids, rows.Err()
 }
 
-func reviewBindingImpact(ctx context.Context, tx *sql.Tx, actor string, old CIPipelineTarget, decision BindingDecision) error {
+func reviewBindingImpact(ctx context.Context, tx *sql.Tx, actor string, old CIPipelineTarget, decision BindingDecision, runtimeOnly bool) error {
 	if old.Kind != "container" {
 		return nil
 	}
-	hooks, err := bindingIDs(ctx, tx, "SELECT id FROM container_webhooks WHERE agent=? AND generation=? AND name=? AND revoked=0 ORDER BY id", old.Node, old.Generation, old.Container)
-	if err != nil {
-		return err
+	hooks := []string{}
+	if !runtimeOnly {
+		var err error
+		hooks, err = bindingIDs(ctx, tx, "SELECT id FROM container_webhooks WHERE agent=? AND generation=? AND name=? AND revoked=0 ORDER BY id", old.Node, old.Generation, old.Container)
+		if err != nil {
+			return err
+		}
 	}
 	uncertain, err := bindingIDs(ctx, tx, `SELECT q.id FROM node_operations q WHERE q.state='uncertain' AND (
         EXISTS(SELECT 1 FROM ci_container_deliveries d WHERE d.operation=q.id AND d.target=?)
-        OR EXISTS(SELECT 1 FROM container_webhook_deliveries w JOIN container_webhooks h ON h.id=w.webhook WHERE w.operation=q.id AND h.agent=? AND h.generation=? AND h.name=?))
-        AND NOT EXISTS(SELECT 1 FROM project_audit a WHERE a.subject=q.id AND a.action='ci_binding.operation_reviewed' AND a.project=?) ORDER BY q.id`, old.Target, old.Node, old.Generation, old.Container, old.Project)
+        OR (NOT ? AND EXISTS(SELECT 1 FROM container_webhook_deliveries w JOIN container_webhooks h ON h.id=w.webhook WHERE w.operation=q.id AND h.agent=? AND h.generation=? AND h.name=?)))
+        AND NOT EXISTS(SELECT 1 FROM node_operation_reviews a WHERE a.operation=q.id AND a.project=?) ORDER BY q.id`, old.Target, runtimeOnly, old.Node, old.Generation, old.Container, old.Project)
 	if err != nil {
 		return err
+	}
+	if runtimeOnly && len(uncertain) == 0 {
+		return nil
 	}
 	impact := &BindingImpact{hooks, uncertain}
 	note := strings.TrimSpace(decision.Note)
@@ -74,6 +94,9 @@ func reviewBindingImpact(ctx context.Context, tx *sql.Tx, actor string, old CIPi
 		}
 	}
 	for _, id := range uncertain {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO node_operation_reviews(operation,project) VALUES(?,?)`, id, old.Project); err != nil {
+			return err
+		}
 		if err := addProjectAudit(ctx, tx, old.Project, "ci_binding.operation_reviewed", actor, id, note); err != nil {
 			return err
 		}

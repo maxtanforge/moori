@@ -91,6 +91,14 @@ func completeContainerRename(ctx context.Context, tx *sql.Tx, id string, result 
 	if err := (nodeops.Request{Action: nodeops.ContainerInspect, Target: c.FullID}).Validate(); err != nil {
 		return ErrInvalid
 	}
+	if replacement {
+		if _, err := tx.ExecContext(ctx, `UPDATE ci_declarations SET container_id=?
+            WHERE container_id=? AND target IN (SELECT b.target FROM ci_container_targets b
+              JOIN target_assignments a ON a.target=b.target AND a.agent=b.agent AND a.generation=b.generation
+              WHERE b.rename_operation=?)`, c.FullID, oldID, id); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE ci_container_targets SET name=?,rename_operation=NULL,
  migration_container_id=CASE WHEN migration_container_id=? AND ? THEN '' ELSE migration_container_id END WHERE rename_operation=?`, name, oldID, replacement, id); err != nil {
 		return err

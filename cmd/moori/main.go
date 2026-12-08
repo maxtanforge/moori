@@ -30,6 +30,7 @@ import (
 	"github.com/maxtanforge/moori/internal/platform/datadirlock"
 	"github.com/maxtanforge/moori/internal/platform/execlog"
 	"github.com/maxtanforge/moori/internal/platform/maintenance"
+	"github.com/maxtanforge/moori/internal/platform/runlog"
 	"github.com/maxtanforge/moori/internal/platform/sqlite"
 	"github.com/maxtanforge/moori/internal/transport/execstream"
 	"github.com/maxtanforge/moori/internal/transport/imagearchive"
@@ -92,6 +93,8 @@ func serve(parent context.Context, args []string) error {
 	if err := f.Parse(args); err != nil {
 		return err
 	}
+	stopLog := runlog.Start("moori")
+	defer stopLog()
 	if *retention < 0 {
 		return errors.New("outbox-retention must be nonnegative")
 	}
@@ -269,6 +272,7 @@ func serve(parent context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("configure control HTTP server: %w", err)
 	}
+	slog.Info("control HTTP listener ready", "address", listener.Addr().String(), "local_execution", local.enabled)
 	return runControlService(ctx, srv, listener, local.done, readHeaderTimeout+3*time.Second, func() {
 		readiness.SetReady(false)
 		stop()

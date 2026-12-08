@@ -95,7 +95,7 @@ func (s *Store) ReassignTarget(ctx context.Context, project, target, agent strin
 	if current.Kind == "container" {
 		next := current
 		next.Node, next.Generation = agent, generation
-		if _, err = updateCIBindingTx(ctx, tx, "local", current, next, BindingDecision{}); err != nil {
+		if _, err = updateCIBindingTx(ctx, tx, "local", current, next, BindingDecision{}, false); err != nil {
 			return err
 		}
 		return tx.Commit()

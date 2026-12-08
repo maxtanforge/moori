@@ -236,94 +236,6 @@ try {
       return [added.grants[0].target,added.grants[0].allow_publish,edited.grants[0].allow_publish,
         removed.grants.length,(await readToken()).revoked,(await request('/api/v1/auth/me')).username,document.getElementById('login-panel').hidden];
     })()`);
-    const upgradeAccess = await evaluate(`(async()=>{
-      const {attachUpgradeEntry,parseUpgradeRoute} = await import('/agent-upgrade.js');
-      const panel = document.body.appendChild(document.createElement('section'));
-      const host = {id:'edge',generation:3};
-      const container = '7'.repeat(64);
-      const fetchBefore = window.fetch;
-      try {
-        window.fetch = async () => new Response(JSON.stringify({installation:{container_id:container,install_mode:'docker',version:'0.3.0'},task:null}));
-        await attachUpgradeEntry(panel,host,container,[]);
-        const manual = panel.querySelector('a').textContent;
-        panel.replaceChildren();
-        await attachUpgradeEntry(panel,host,container,['agent.identity/1','agent.upgrade.docker/1']);
-        const direct=panel.querySelector('a').pathname;
-        panel.replaceChildren();
-        await attachUpgradeEntry(panel,host,'6'.repeat(64),['agent.identity/1','agent.upgrade.docker/1']);
-        return [manual,direct,panel.childElementCount,parseUpgradeRoute('edge','upgrades','3','task123').upgradeGeneration];
-      } finally {window.fetch=fetchBefore;panel.remove();}
-    })()`);
-    const upgradeCancel = await evaluate(`(async()=>{
-      const {renderAgentUpgrade} = await import('/agent-upgrade.js');
-      const view=document.body.appendChild(document.createElement('section'));
-      const saved=window.fetch;
-      let state='waiting', cancelRequest;
-      try {
-        window.fetch=async (path,opt)=>{
-          if(opt.method==='DELETE'){state='canceled';cancelRequest=path;return new Response(null,{status:204});}
-          return new Response(JSON.stringify({installation:null,task:{id:'task123',state,source_version:'0.4.0',target_version:'0.5.0',updated_ms:Date.now()}}));
-        };
-        renderAgentUpgrade(view,{id:'edge',upgrade:'task123',upgradeGeneration:3},[]);
-        for(let i=0;i<50 && !view.querySelector('button');i++) await new Promise(done=>setTimeout(done,10));
-        view.querySelector('button').click();
-        for(let i=0;i<50 && !view.textContent.includes('已取消');i++) await new Promise(done=>setTimeout(done,10));
-        return [cancelRequest,view.textContent.includes('已取消'),!!view.querySelector('button')];
-      }finally{window.fetch=saved;view.remove();}
-    })()`);
-    const upgradeRecovery = await evaluate(`(async()=>{
-      const {renderAgentUpgrade} = await import('/agent-upgrade.js');
-      const savedFetch = window.fetch, savedConfirm = window.confirm;
-      const view = document.body.appendChild(document.createElement('section'));
-      const image='registry.test/agent@sha256:'+'b'.repeat(64);
-      const install={version:'0.4.0',image_digest:image,container_id:'a'.repeat(64),seen_ms:Date.now()-120000};
-      const task={id:'recover',state:'manual',source_version:'0.4.0',source_image:image,target_version:'0.5.0',updated_ms:Date.now()};
-      let sent;
-      try {
-        window.confirm=()=>true;
-        window.fetch=async(path,options)=>{
-          if (path.includes('/resolve?')) {sent=JSON.parse(options.body);task.state='resolved';return new Response(null,{status:204});}
-          return new Response(JSON.stringify({installation:install,task}));
-        };
-        const route={id:'edge',upgrade:'recover',upgradeGeneration:1};
-        renderAgentUpgrade(view,route,[]);
-        for(let i=0;i<50 && !view.textContent.includes('待人工恢复');i++) await new Promise(done=>setTimeout(done,10));
-        const stale=!!view.querySelector('button');
-        install.seen_ms=Date.now();
-        view.replaceChildren();
-        renderAgentUpgrade(view,route,[]);
-        for(let i=0;i<50 && !view.querySelector('button');i++) await new Promise(done=>setTimeout(done,10));
-        view.querySelector('button').click();
-        for(let i=0;i<50 && !view.textContent.includes('已人工核实');i++) await new Promise(done=>setTimeout(done,10));
-        return [stale,sent?.container_id,view.textContent.includes('已人工核实')];
-      } finally {window.fetch=savedFetch;window.confirm=savedConfirm;view.remove();}
-    })()`);
-    for (const width of [390,1440]) {
-      await send('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===390},sessionId);
-      const layout = await evaluate(`(async()=>{
-        const {renderAgentUpgrade} = await import('/agent-upgrade.js');
-        const view = document.body.appendChild(document.createElement('section'));
-        view.className = 'work-panel';
-        const saved = window.fetch;
-        const container = '7'.repeat(64);
-        const installation = {container_id:container,install_mode:'external-compose',image_digest:'registry.test/agent@sha256:'+container};
-        try {
-          window.fetch = async()=>new Response(JSON.stringify({installation}));
-          renderAgentUpgrade(view,{id:'edge',upgrade:container,upgradeGeneration:1,upgradePreview:true},[]);
-          for(let i=0;i<50 && !view.querySelector('dl');i++) await new Promise(done=>setTimeout(done,10));
-          const box = view.getBoundingClientRect();
-          const rect = selector => view.querySelector(selector).getBoundingClientRect();
-          const note = [...view.querySelectorAll('p')].find(p=>p.textContent.includes('基础设施仓库')).getBoundingClientRect();
-          return [rect('h2').left-box.left,rect('h2').top-box.top,rect('dt').left-box.left,
-            box.right-rect('dd').right,box.bottom-note.bottom,view.scrollWidth-view.clientWidth];
-        } finally {window.fetch=saved;view.remove();}
-      })()`);
-      assert.ok(layout.slice(0,5).every(gap=>gap>=8) && layout[5]<=1,
-        'Agent upgrade card insets and overflow at '+width+'px: '+layout);
-    }
-    assert.deepEqual(upgradeRecovery,[false,'a'.repeat(64),true]);
-    assert.deepEqual(upgradeCancel,['/api/v1/nodes/edge/upgrades/task123?generation=3',true,false]);
-    assert.deepEqual(upgradeAccess,['查看升级方式','/node/edge/upgrade-preview/3/'+'7'.repeat(64),0,3]);
     await evaluate(`(async()=>{
       const {request} = await import('/api.js');
       await request('/api/v1/ci/tokens',{id:'node-grant-only',ttl_hours:1,node_grants:[{node:'local',generation:1}]});
@@ -729,34 +641,8 @@ try {
       await evaluate("const rename=document.querySelector('dialog[open] form'); rename.elements.display_name.value='测试 Agent'; rename.requestSubmit()");
       await until(`document.querySelector('main li a[href*="/solid-agent/"]').textContent==='测试 Agent' && !document.querySelector('dialog[open]')`);
       await evaluate(`document.querySelector('main li a[href*="/solid-agent/"]').click()`);
-      await until("document.querySelector('nav[aria-label=节点资源] a[href$=upgrades]')");
-      await evaluate("document.querySelector('nav[aria-label=节点资源] a[href$=upgrades]').click()");
-      await until("document.querySelector('section[aria-label=\"Agent 升级\"] input[name=version]')");
-      await evaluate(`const scopedUpgrade=document.createElement('a');
-        scopedUpgrade.href='/nodes/solid-agent/upgrades?generation=1&container='+'d'.repeat(64);
-        scopedUpgrade.setAttribute('link','');
-        document.body.append(scopedUpgrade);
-        scopedUpgrade.click();
-        scopedUpgrade.remove();`);
-      await until(`location.search.includes('container=') && document.querySelector('input[name=version]')?.form.querySelector('[type=submit]').disabled`);
-      await evaluate('history.back()');
-      await until(`location.search === '' && document.querySelector('input[name=version]') &&
-        !document.querySelector('input[name=version]').form.querySelector('[type=submit]').disabled`);
-      await evaluate(`const upgrade=document.querySelector('input[name=version]').form;
-        upgrade.elements.version.value='0.5.2';
-        upgrade.elements.image.value='registry.fixture.test/team/agent@sha256:'+'e'.repeat(64);
-        const confirmUpgrade=window.confirm;
-        window.confirm=()=>true;
-        upgrade.requestSubmit();
-        window.confirm=confirmUpgrade;`);
-      await until(`document.querySelector('section[aria-label="Agent 升级"] h3')?.textContent==='等待节点空闲'`);
-      await evaluate(`document.querySelector('section[aria-label="Agent 升级"] a[href*="/upgrades/1/"]').click()`);
-      await until("document.querySelector('main h1')?.textContent==='Agent 升级记录' && [...document.querySelectorAll('main button')].some(b=>b.textContent==='取消升级')");
-      await evaluate(`const confirmCancel=window.confirm;
-        window.confirm=()=>true;
-        [...document.querySelectorAll('main button')].find(b=>b.textContent==='取消升级').click();
-        window.confirm=confirmCancel;`);
-      await until(`document.querySelector('section[aria-label="Agent 升级"] h3')?.textContent==='已取消'`);
+      await until("document.querySelector('nav[aria-label=节点资源] a[href$=overview]')");
+      assert.equal(await evaluate("!!document.querySelector('nav[aria-label=节点资源] a[href$=upgrades]')"), false);
       await evaluate(`document.querySelector('nav a[href="/nodes"]').click()`);
       await until(`document.querySelector('main li a[href*="/solid-agent/"]')`);
       await evaluate(`document.querySelector('main li a[href*="/solid-agent/"]').closest('li').querySelector('button:last-child').click()`);

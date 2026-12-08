@@ -61,13 +61,12 @@ func NewClient(o Options) session.Client {
 			return values, err
 		}
 	}
-	var lastContact time.Time
+	var nextContact time.Time
 	return session.Client{Session: session.Session{Ledger: o.Ledger}, Execute: runner.RunAccepted, Logs: o.Spool, Collect: o.Collect, Inventory: o.Inventory, NodeOperation: o.NodeOperation,
 		Direct: func(ctx context.Context, m agentwire.Message) (agentwire.Message, error) {
 			reply, err := service.Reply(ctx, peer, m)
-			if err == nil && time.Since(lastContact) >= 15*time.Second {
-				lastContact = time.Now()
-				service.RecordContact(ctx, peer, lastContact)
+			if now := time.Now(); err == nil && !now.Before(nextContact) {
+				nextContact = service.RefreshContact(ctx, peer, now)
 			}
 			return reply, err
 		},

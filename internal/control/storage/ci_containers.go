@@ -340,10 +340,7 @@ func (s *Store) ciContainerReceipt(ctx context.Context, token, id string, now ti
 		}
 	}
 	if op.State == nodeops.Queued {
-		op.WaitingReason, err = s.ciWaitingReason(ctx, tx, op.Agent, op.Generation)
-		if err != nil {
-			return op, err
-		}
+		op.WaitingReason = s.ciWaitingReason(op.Agent, op.Generation)
 	}
 	return op, tx.Commit()
 }

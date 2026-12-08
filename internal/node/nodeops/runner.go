@@ -87,6 +87,8 @@ func (r Runner) Run(ctx context.Context, req nodeops.Request) (nodeops.Result, e
 	case nodeops.ContainerInspect, nodeops.ContainerLogs, nodeops.ContainerStart, nodeops.ContainerStop, nodeops.ContainerRestart,
 		nodeops.ContainerPause, nodeops.ContainerResume, nodeops.ContainerRemove:
 		return r.container(ctx, req)
+	case nodeops.ContainerLookup:
+		return r.lookupContainer(ctx, req.Target)
 	case nodeops.ContainerResourcesUpdate:
 		return r.updateContainerResources(ctx, req)
 	case nodeops.ContainerRename:

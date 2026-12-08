@@ -14,12 +14,13 @@ import (
 )
 
 type Session struct {
-	AbortArchive func(string)
-	Store        *storage.Store
-	ValidatePeer func(context.Context, agentwire.Peer) error
-	Logs         *execlog.Store
-	Health       *observability.Store
-	NodeState    *observability.Store
+	AbortArchive       func(string)
+	Store              *storage.Store
+	ValidatePeer       func(context.Context, agentwire.Peer) error
+	Logs               *execlog.Store
+	Health             *observability.Store
+	NodeState          *observability.Store
+	relativeOfferLease bool
 }
 
 func (s Session) Offer(ctx context.Context, peer agentwire.Peer, execution string, now time.Time) (agentwire.Message, error) {
@@ -33,12 +34,12 @@ func (s Session) Offer(ctx context.Context, peer agentwire.Peer, execution strin
 	if offer.State != deployment.Dispatching || !offer.Expires.After(now) {
 		return agentwire.Message{}, storage.ErrState
 	}
-	return encodeOffer(offer)
+	return encodeOffer(offer, 0)
 }
 
-func encodeOffer(offer storage.Offer) (agentwire.Message, error) {
+func encodeOffer(offer storage.Offer, leaseMS int64) (agentwire.Message, error) {
 	return agentwire.Encode(agentwire.KindOffer, agentwire.Offer{
-		Execution: offer.Execution, Target: offer.Target, Digest: offer.Digest, ExpiresMS: offer.Expires.UnixMilli(), Snapshot: json.RawMessage(offer.Document),
+		Execution: offer.Execution, Target: offer.Target, Digest: offer.Digest, ExpiresMS: offer.Expires.UnixMilli(), LeaseMS: leaseMS, Snapshot: json.RawMessage(offer.Document),
 	})
 }
 

@@ -20,7 +20,6 @@ import { connectionLabels, sectionLabels, sectionIcons } from '../../../shared/i
 import { type Section, formatBytes, formatCPU, imageKey, networkKey, type Change, type Compose, type Image, type Network, type Resource, type ResourceSection, type Volume } from '../../../shared/inventory/resources';
 import styles from './NodeInventory.module.css';
 
-const AgentUpgrade = lazy(() => import('../AgentUpgrade'));
 const ContainerTerminal = lazy(() => import('../container-access/ContainerTerminal'));
 const MonitorWorkspace = lazy(() => import('../monitoring/MonitorWorkspace'));
 
@@ -47,7 +46,7 @@ function isResource(section: Section): section is ResourceSection {
 export function NodeInventory(props: {
   reportIdentity: (identity: { id: string; version?: string; contact?: string }) => void;
   id: string; section: Section; target?: string; operation?: string; resource?: string; mode: string;
-  upgradeGeneration?: number; upgradeTask?: string; confirmSession: () => Promise<void>;
+  confirmSession: () => Promise<void>;
   navigate: (event: MouseEvent, path: string) => void;
 }) {
   const { link: filteredLink } = useContainerFilters();
@@ -109,7 +108,6 @@ export function NodeInventory(props: {
     return host.memory_total_bytes - host.memory_available_bytes;
   };
   const selected = () => containers().find(item => item.full_id === props.target);
-  const upgradeGeneration = () => props.section === 'upgrades' && props.id !== 'local' && (props.upgradeGeneration || identity().generation);
   const identity = () => ({ id: props.id, generation: snapshot()?.generation || 0 });
   const management = () => !!snapshot()?.management_available && !!identity().generation;
   const supports = (action: string) => props.id === 'local' || !!snapshot()?.capabilities?.includes(action + '/1');
@@ -209,7 +207,7 @@ export function NodeInventory(props: {
   });
 
   return <>
-    <Show when={!upgradeGeneration() && props.mode !== 'logs' && !(props.target && identity().generation && props.mode === 'detail')}><PageHeader class={styles.heading} icon={sectionIcons[props.section]}
+    <Show when={props.mode !== 'logs' && !(props.target && identity().generation && props.mode === 'detail')}><PageHeader class={styles.heading} icon={sectionIcons[props.section]}
       title={detailTitle() || t(props.mode === 'createContainer' ? iMap.inventory.createContainer : props.mode === 'specs' ? iMap.inventory.configure :
         props.mode === 'redeploy' ? iMap.inventory.redeployContainer : props.mode === 'createCompose' ? iMap.compose.newProject :
         props.mode === 'edit' && props.section === 'compose' ? iMap.compose.sourceTitle : props.mode === 'deployments' ? iMap.deploy.history :
@@ -315,13 +313,6 @@ export function NodeInventory(props: {
         <MonitorWorkspace node={{ id: props.id, generation }} name={snapshot()?.display_name || (props.id === 'local' ? t(iMap.pipeline.localDocker) : props.id)}
           back={root + '/overview'} navigate={props.navigate} confirmSession={props.confirmSession} />
       </Loading>
-    }</Show>
-    <Show when={props.section === 'upgrades' && !props.upgradeGeneration && !identity().generation}>
-      <p class="panel" role="status">{snapshot()?.message || t(iMap.inventory.loadingIdentity)}</p>
-    </Show>
-    <Show when={upgradeGeneration()} keyed>{generation =>
-      <Loading fallback={<p role="status">{t(iMap.upgrade.loading)}</p>}><AgentUpgrade refreshNode={() => void refresh()} node={{ id: props.id, generation }} root={root} task={props.upgradeTask} capabilities={snapshot()?.capabilities}
-        confirmSession={props.confirmSession} navigate={props.navigate} /></Loading>
     }</Show>
     <Show when={props.section === 'operations'}>
       <OperationHistory id={props.id} operation={props.operation} root={root} navigate={props.navigate} confirmSession={props.confirmSession} />

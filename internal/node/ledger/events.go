@@ -3,6 +3,7 @@ package ledger
 import (
 	"context"
 	"database/sql"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -32,7 +33,19 @@ func (l *Ledger) Record(ctx context.Context, id string, state deployment.State) 
 	if err := recordTx(ctx, tx, id, state); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	logDeploymentState(ctx, id, state)
+	return nil
+}
+
+func logDeploymentState(ctx context.Context, id string, state deployment.State) {
+	level := slog.LevelInfo
+	if state == deployment.Failed || state == deployment.Reconciling {
+		level = slog.LevelWarn
+	}
+	slog.Log(ctx, level, "deployment state changed", "execution", id, "state", state)
 }
 
 func recordTx(ctx context.Context, tx *sql.Tx, id string, state deployment.State) error {

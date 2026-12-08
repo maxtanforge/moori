@@ -62,7 +62,7 @@ function NodeNavigation(props: { node: NodeLocation; identity?: NodeIdentity; na
         const select = event.currentTarget;
         const next = select.value;
         select.value = props.node.id;
-        props.go('/nodes/' + encodeURIComponent(next) + '/' + (next === 'local' && props.node.section === 'upgrades' ? 'overview' : props.node.section));
+        props.go('/nodes/' + encodeURIComponent(next) + '/' + props.node.section);
       }}>
         <For each={options()}>{item => <option value={item.id} selected={item.id === props.node.id}>{item.display_name || item.id}</option>}</For>
       </select>
@@ -71,7 +71,7 @@ function NodeNavigation(props: { node: NodeLocation; identity?: NodeIdentity; na
         <Show when={props.node.id !== 'local' && identity().version}>{version => <> · Agent {version()}</>}</Show>
       </small>}</Show>
     </label>
-    <For each={sections.filter(section => section !== 'upgrades' || props.node.id !== 'local')}>{section => {
+    <For each={sections}>{section => {
       const href = () => '/nodes/' + encodeURIComponent(props.node.id) + '/' + section;
       return <a href={href()} aria-current={props.node.section === section ? 'page' : undefined}
         onClick={event => props.navigate(event, href())}><Icon name={sectionIcons[section]} />{t(sectionLabels[section])}</a>;

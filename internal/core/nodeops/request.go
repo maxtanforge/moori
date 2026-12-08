@@ -13,6 +13,7 @@ type Action string
 
 const (
 	ContainerInspect         Action = "container.inspect"
+	ContainerLookup          Action = "container.lookup"
 	ContainerEditConfig      Action = "container.edit-config"
 	ContainerCreate          Action = "container.create"
 	ContainerLogs            Action = "container.logs"
@@ -216,7 +217,7 @@ func (r Request) Validate() error {
 		if fullID.MatchString(r.Target) && (r.Tail == 0 || r.Tail >= MinLogLines && r.Tail <= MaxLogLines) {
 			return nil
 		}
-	case VolumeInspect, VolumeDelete:
+	case ContainerLookup, VolumeInspect, VolumeDelete:
 		if resourceName.MatchString(r.Target) {
 			return nil
 		}
@@ -257,7 +258,7 @@ func (r Request) LocalDirect() bool {
 // within the HTTP request.
 func (a Action) LocalDirect() bool {
 	switch a {
-	case ContainerInspect, ContainerEditConfig, ContainerStart, ContainerStop, ContainerRestart, ContainerPause, ContainerResume,
+	case ContainerInspect, ContainerLookup, ContainerEditConfig, ContainerStart, ContainerStop, ContainerRestart, ContainerPause, ContainerResume,
 		NetworkInspect, VolumeInspect, ComposeSourceRead, ContainerResourcesUpdate:
 		return true
 	default:
@@ -267,7 +268,7 @@ func (a Action) LocalDirect() bool {
 
 func (a Action) Mutates() bool {
 	switch a {
-	case ContainerInspect, ContainerEditConfig, ContainerLogs, VolumeInspect, NetworkInspect, RegistryVerify, ImageTagPreview, ImageExport, ComposeSourceRead, ComposeSourcePreview:
+	case ContainerInspect, ContainerLookup, ContainerEditConfig, ContainerLogs, VolumeInspect, NetworkInspect, RegistryVerify, ImageTagPreview, ImageExport, ComposeSourceRead, ComposeSourcePreview:
 		return false
 	default:
 		return true

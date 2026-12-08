@@ -3,13 +3,47 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/maxtanforge/moori/internal/core/deployment"
+	"github.com/maxtanforge/moori/internal/core/release"
+	"github.com/maxtanforge/moori/internal/transport/agentwire"
 )
+
+func TestPreviouslySentOfferUsesCurrentAgentIdentity(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, filepath.Join(t.TempDir(), "queue.db"))
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(s.RegisterTarget(ctx, "project", "target"))
+	must(s.AssignTarget(ctx, "target", "agent", 2))
+	_, err := s.AdmitSnapshot(ctx, Admission{ID: "first", Project: "project", Caller: "ci", Key: "first", Target: "target", Release: "release"}, testSnapshot(t, s, "v1"))
+	must(err)
+	now := time.Now()
+	first, err := s.NextOffer(ctx, "agent", 2, now, time.Minute)
+	must(err)
+	identity, err := json.Marshal(agentwire.Installation{ContainerID: strings.Repeat("a", 64), ComposeProject: release.ComposeProjectName(first.Target)})
+	must(err)
+	_, err = s.db.Exec("INSERT INTO agent_installations VALUES(?,?,?,?,?)", "agent", 2, string(identity), "session", now.UnixMilli())
+	must(err)
+	if _, err = s.NextOffer(ctx, "agent", 2, now.Add(time.Second), time.Minute); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("offer was resent to the Agent: %v", err)
+	}
+	view, err := s.Get(ctx, first.ID)
+	must(err)
+	if view.State != deployment.Reconciling {
+		t.Fatalf("lost receipt requires reconciliation, got %s", view.State)
+	}
+}
 
 func TestNextOfferRetriesOriginalAndIsolatesAssignments(t *testing.T) {
 	ctx := context.Background()

@@ -155,6 +155,23 @@ func (s *Store) NextOffer(ctx context.Context, agent string, generation int64, n
  AND d.dispatch_epoch=coalesce((SELECT epoch FROM recovery_state WHERE singleton=1),'')
  ORDER BY d.rowid LIMIT 1`,
 		agent, generation, deployment.Dispatching))
+	if err == nil {
+		guardErr := guardAgentWorkload(ctx, tx, agent, generation, &nodeops.Request{Action: nodeops.ComposeSourceDeploy, Target: release.ComposeProjectName(offer.Target)})
+		if guardErr != nil && !errors.Is(guardErr, ErrAccessDenied) {
+			return Offer{}, guardErr
+		}
+		if guardErr != nil {
+			// A previous delivery may already have reached the Agent. Keep its
+			// target slot and evidence so a lost receipt can still be reconciled.
+			if _, err = tx.ExecContext(ctx, "UPDATE deployments SET state=?,last_reason=? WHERE id=?", deployment.Reconciling, protectedAgentReason, offer.ID); err != nil {
+				return Offer{}, err
+			}
+			if _, err = tx.ExecContext(ctx, "INSERT INTO deployment_audit(deployment_id,state,reason) VALUES(?,?,?)", offer.ID, deployment.Reconciling, protectedAgentReason); err != nil {
+				return Offer{}, err
+			}
+			offer, err = Offer{}, sql.ErrNoRows
+		}
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		offer, err = claimQueued(ctx, tx, agent, generation, now, now.Add(ttl))
 	}
@@ -176,7 +193,6 @@ func claimQueued(ctx context.Context, tx *sql.Tx, agent string, generation int64
  AND `+canDispatchTarget+`
  AND `+credentialActive+`
  AND NOT (`+invalidExternalAssignment+`) AND NOT `+invalidSnapshotVolumes+`
- AND NOT EXISTS (SELECT 1 FROM agent_upgrades u WHERE u.agent=a.agent AND u.generation=a.generation AND u.active=1)
  AND NOT EXISTS (SELECT 1 FROM target_slots slot WHERE slot.target=d.target)
  ORDER BY d.rowid LIMIT 1`, agent, generation, deployment.Queued, now.UnixMilli()).Scan(&id, &target)
 	if err != nil {

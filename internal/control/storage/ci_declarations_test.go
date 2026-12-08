@@ -128,15 +128,64 @@ func TestCIDeclaredContainerFirstCreationAndUpdate(t *testing.T) {
 	must(s.CompleteNodeOperation(ctx, d.Node, 1, update.ID, nodeops.Succeeded, "", &nodeops.Result{
 		Container: &nodeops.Container{Name: "web", FullID: id}, CIRuntime: owned,
 	}, time.Now()))
-	d.RunNumber = 3
-	d.Environment = nil
-	d.Labels = nil
-	_, err = s.DeclareCI(ctx, token, "run3", d)
+	// A successful edit through the console recreates the container using its
+	// old ID. The next pipeline run must follow that confirmed replacement.
+	replaced := strings.Repeat("e", 64)
+	replace, err := s.QueueNodeOperation(ctx, admin, d.Node, 1, nodeops.Request{Action: nodeops.ContainerReplace, Target: id, Edit: &nodeops.ContainerEdit{Image: "registry.example/team/app:manual"}}, time.Now())
 	must(err)
 	req, _, err = s.NextNodeOperation(ctx, d.Node, 1, time.Now())
 	must(err)
+	if req.Operation != replace.ID {
+		t.Fatal(req.Operation)
+	}
+	must(s.CompleteNodeOperation(ctx, d.Node, 1, replace.ID, nodeops.Succeeded, "", &nodeops.Result{
+		Container: &nodeops.Container{Name: "web", FullID: replaced},
+	}, time.Now()))
+	// A late successful receipt still carries the replacement ID, even after
+	// the control plane has discarded the private part of the edit request.
+	late, err := s.QueueNodeOperation(ctx, admin, d.Node, 1, nodeops.Request{Action: nodeops.ContainerReplace, Target: replaced, Edit: &nodeops.ContainerEdit{Image: "registry.example/team/app:manual"}}, time.Now())
+	must(err)
+	d.RunNumber = 3
+	d.Environment = nil
+	d.Labels = nil
+	queued, err := s.DeclareCI(ctx, token, "run3", d)
+	must(err)
+	req, expires, err := s.NextNodeOperation(ctx, d.Node, 1, time.Now())
+	must(err)
+	if req.Operation != late.ID {
+		t.Fatal(req.Operation)
+	}
+	lateID := strings.Repeat("d", 64)
+	must(s.CompleteNodeOperation(ctx, d.Node, 1, late.ID, nodeops.Succeeded, "", &nodeops.Result{
+		Container: &nodeops.Container{Name: "web", FullID: lateID},
+	}, expires.Add(time.Second)))
+	req, _, err = s.NextNodeOperation(ctx, d.Node, 1, time.Now())
+	must(err)
+	if req.Operation != queued.ID || req.Container != lateID {
+		t.Fatalf("pipeline still targets %s, want %s", req.Container, lateID)
+	}
 	if req.ReleaseConfig != nil || req.CIRuntime["environment.MODE"] != owned["environment.MODE"] || req.CIRuntime["labels.obsolete"] != owned["labels.obsolete"] {
 		t.Fatal("configuration baseline was not preserved")
+	}
+	must(s.CompleteNodeOperation(ctx, d.Node, 1, queued.ID, nodeops.Succeeded, "", &nodeops.Result{Container: &nodeops.Container{Name: "web", FullID: lateID}}, time.Now()))
+	hook, err := s.CreateContainerWebhook(ctx, admin, ContainerWebhookBinding{Node: d.Node, Generation: 1, Container: d.Container, Repository: d.Repository})
+	must(err)
+	webOp, err := s.QueueContainerWebhook(ctx, hook.ID, hook.Token, "webhook-one", d.Image, time.Now())
+	must(err)
+	req, _, err = s.NextNodeOperation(ctx, d.Node, 1, time.Now())
+	must(err)
+	if req.Operation != webOp.ID || req.Container != lateID {
+		t.Fatalf("webhook used %q, want %q", req.Container, lateID)
+	}
+	webhookID := strings.Repeat("c", 64)
+	must(s.CompleteNodeOperation(ctx, d.Node, 1, webOp.ID, nodeops.Succeeded, "", &nodeops.Result{Container: &nodeops.Container{Name: "web", FullID: webhookID}}, time.Now()))
+	d.RunNumber++
+	_, err = s.DeclareCI(ctx, token, "after-webhook", d)
+	must(err)
+	req, _, err = s.NextNodeOperation(ctx, d.Node, 1, time.Now())
+	must(err)
+	if req.Container != webhookID {
+		t.Fatalf("pipeline used %q after webhook, want %q", req.Container, webhookID)
 	}
 	// Two applications/environments managed by the same credential may use the same external delivery key.
 	preview := d
@@ -286,5 +335,20 @@ func TestCIDeclarationRequiresExplicitBoundAdoption(t *testing.T) {
 	must(err)
 	if req.Container != newID {
 		t.Fatal("adoption should follow owned replacement", req)
+	}
+	must(s.CompleteNodeOperation(ctx, d.Node, 1, req.Operation, nodeops.Failed, "container was recreated", nil, time.Now()))
+	current, err := s.FindCIContainerTarget(ctx, admin, d.Node, d.Container, 1)
+	must(err)
+	next := current
+	next.MigrationContainerID = strings.Repeat("a", 64)
+	_, err = s.UpdateCIBinding(ctx, admin, current, next, BindingDecision{})
+	must(err)
+	d.RunNumber++
+	_, err = s.DeclareCI(ctx, token, "after-rebind", d)
+	must(err)
+	req, _, err = s.NextNodeOperation(ctx, d.Node, 1, time.Now())
+	must(err)
+	if req.Container != next.MigrationContainerID {
+		t.Fatal("confirmed current container not used", req.Container)
 	}
 }

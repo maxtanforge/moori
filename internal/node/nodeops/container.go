@@ -45,6 +45,21 @@ func (r Runner) exactContainer(ctx context.Context, id string) (container.Inspec
 	return c, nil
 }
 
+func (r Runner) lookupContainer(ctx context.Context, name string) (nodeops.Result, error) {
+	inspected, err := r.Docker.ContainerInspect(ctx, name)
+	if err != nil {
+		return nodeops.Result{}, dockerError(err)
+	}
+	if inspected.ContainerJSONBase == nil || inspected.Name != "/"+name ||
+		(nodeops.Request{Action: nodeops.ContainerInspect, Target: inspected.ID}).Validate() != nil {
+		return nodeops.Result{}, errors.New("Docker did not confirm the requested container name and ID")
+	}
+	if inspected.Config == nil || inspected.Config.Labels[composeProjectLabel] != "" || inspected.Config.Labels["com.docker.swarm.service.id"] != "" {
+		return nodeops.Result{}, errors.New("only standalone containers can bind to this deployment environment")
+	}
+	return nodeops.Result{Container: &nodeops.Container{Name: name, FullID: inspected.ID}, ResourceObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}, nil
+}
+
 func (r Runner) container(ctx context.Context, req nodeops.Request) (nodeops.Result, error) {
 	c, err := r.exactContainer(ctx, req.Target)
 	if err != nil {

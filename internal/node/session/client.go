@@ -4,23 +4,28 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/maxtanforge/moori/internal/core/deployment"
 	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/nodeops"
+	"github.com/maxtanforge/moori/internal/core/release"
 	"github.com/maxtanforge/moori/internal/core/telemetry"
+	"github.com/maxtanforge/moori/internal/node/ledger"
 	"github.com/maxtanforge/moori/internal/node/localinv"
 	"github.com/maxtanforge/moori/internal/platform/execlog"
 	"github.com/maxtanforge/moori/internal/transport/agentwire"
 )
 
 type Client struct {
-	UpgradeEvidence func(context.Context) (agentwire.UpgradePoll, bool)
-	UpgradeCommand  func(context.Context, agentwire.UpgradeCommand) error
+	// Installation returns the local Docker identity and whether it has been resolved.
+	Installation          func(context.Context) (agentwire.Installation, bool)
+	protectedInstallation agentwire.Installation
 	// Streams runs the negotiated ephemeral relays for this control connection.
 	Streams     func(context.Context, *agentwire.Channel)
 	outputAfter *time.Time
@@ -78,7 +83,7 @@ func (c Client) Run(ctx context.Context) error {
 	defer worker.Wait()
 	reconnect := c.Interval
 	wasConnected := false
-	incompatible := false
+	var connection connectionState
 	for ctx.Err() == nil {
 		var ch messageChannel
 		var err error
@@ -93,21 +98,19 @@ func (c Client) Run(ctx context.Context) error {
 				machine.resample()
 			}
 			wasConnected = true
-			err = c.connected(ctx, ch, &active, wake, machine, &operations)
+			err = c.connected(ctx, ch, &active, wake, machine, &operations, &connection)
 		}
 		if ctx.Err() != nil {
 			break
 		}
-		if errors.Is(err, nodecaps.ErrIncompatible) {
-			if !incompatible {
-				c.Log.Warn("Agent and control have no compatible control protocol", "err", err)
+		if c.Direct == nil {
+			if errors.Is(err, nodecaps.ErrIncompatible) {
+				connection.report(c.Log, incompatibleProtocol)
+			} else {
+				connection.report(c.Log, unavailable)
 			}
-			incompatible = true
-		} else {
-			incompatible = false
-			if err != nil {
-				c.Log.Debug("Agent channel disconnected", "err", err)
-			}
+		} else if err != nil {
+			c.Log.Debug("built-in executor channel interrupted", "err", err)
 		}
 		if !delay(ctx, reconnect) {
 			break
@@ -125,13 +128,14 @@ func (c Client) execute(ctx context.Context, active *workerState, wake <-chan st
 		if err == nil {
 			runCtx, cancel := context.WithCancel(ctx)
 			if active.tryBegin(entry.Execution, cancel) {
-				err = c.Execute(runCtx, entry.Execution, entry.Document)
+				err = c.executeAccepted(runCtx, entry)
 				active.end()
 			}
 			cancel()
 		}
 		if err != nil && !errors.Is(err, sql.ErrNoRows) && ctx.Err() == nil {
-			c.Log.Warn("Agent execution needs attention", "execution", entry.Execution, "err", err)
+			// Docker and Compose errors may contain the submitted environment or output.
+			c.Log.Warn("Agent execution needs attention", "execution", entry.Execution, "error_type", fmt.Sprintf("%T", err))
 		}
 		select {
 		case <-ctx.Done():
@@ -142,7 +146,22 @@ func (c Client) execute(ctx context.Context, active *workerState, wake <-chan st
 	}
 }
 
-func (c Client) connected(ctx context.Context, ch messageChannel, active *workerState, wake chan<- struct{}, machine *machineInventory, operations *nodeOperationWorker) error {
+func (c Client) executeAccepted(ctx context.Context, entry ledger.Entry) error {
+	if c.Installation != nil {
+		identity, ready := c.Installation(ctx)
+		if !ready {
+			return nil
+		}
+		project := nodeops.Request{Action: nodeops.ComposeSourceDeploy, Target: release.ComposeProjectName(entry.Target)}
+		if identity.Protects(&project) {
+			c.Log.Warn("Compose deployment targets the running Agent", "execution", entry.Execution)
+			return c.Session.Ledger.Record(ctx, entry.Execution, deployment.Failed)
+		}
+	}
+	return c.Execute(ctx, entry.Execution, entry.Document)
+}
+
+func (c Client) connected(ctx context.Context, ch messageChannel, active *workerState, wake chan<- struct{}, machine *machineInventory, operations *nodeOperationWorker, connection *connectionState) error {
 	var stopStreams func()
 	defer func() {
 		ch.Close()
@@ -156,8 +175,11 @@ func (c Client) connected(ctx context.Context, ch messageChannel, active *worker
 	var progress inventoryProgress
 	var nextSample time.Time
 	var latest *agentwire.Message
-	if wire, ok := ch.(*agentwire.Channel); ok && c.UpgradeEvidence != nil && slices.Contains(wire.Capabilities(), nodecaps.AgentIdentity) {
-		if err := c.upgradeHeartbeat(ctx, ch, active); err != nil {
+	identityChannel, hasCapabilities := ch.(interface{ Capabilities() []string })
+	reportsIdentity := c.Installation != nil && hasCapabilities && slices.Contains(identityChannel.Capabilities(), nodecaps.AgentIdentity)
+	identityReady := c.Installation == nil
+	if reportsIdentity {
+		if err := c.identityHeartbeat(ctx, ch, active); err != nil {
 			return err
 		}
 	}
@@ -165,43 +187,28 @@ func (c Client) connected(ctx context.Context, ch messageChannel, active *worker
 		if err := operations.flush(ctx, ch, machine, c.Session.Ledger); err != nil {
 			return err
 		}
-		if err := c.cycle(ctx, ch, active, wake, &progress, &nextSample, operations); err != nil {
-			return err
-		}
-		if wire, ok := ch.(*agentwire.Channel); ok && c.UpgradeEvidence != nil && slices.Contains(wire.Capabilities(), nodecaps.AgentIdentity) && !time.Now().Before(nextIdentity) {
-			evidence, ok := c.UpgradeEvidence(ctx)
-			if ok {
-				m, err := agentwire.Encode(agentwire.KindUpgradePoll, evidence)
-				if err != nil {
+		if c.Installation != nil && !time.Now().Before(nextIdentity) {
+			evidence, ready := c.Installation(ctx)
+			if (!ready && nextIdentity.IsZero() || identityReady && !ready) && c.Log != nil {
+				c.Log.Warn("Agent container identity unavailable; waiting before claiming tasks")
+			}
+			if ready && reportsIdentity {
+				if err := reportInstallation(ch, evidence); err != nil {
 					return err
-				}
-				r, err := exchange(ch, m)
-				if err != nil {
-					return err
-				}
-				var command agentwire.UpgradeCommand
-				if err := agentwire.Decode(r, agentwire.KindUpgradeCommand, &command); err != nil {
-					return err
-				}
-				if command.Action == "start" {
-					idle, err := c.Session.Ledger.UpgradeIdle(ctx)
-					if err != nil {
-						return err
-					}
-					if !idle || active.busy() || operations.results.hasResults() {
-						command.Action = ""
-					}
-				}
-				if command.Action != "" && c.UpgradeCommand != nil {
-					if err := c.UpgradeCommand(ctx, command); err != nil {
-						return err
-					}
 				}
 			}
+			c.protectedInstallation = evidence
+			identityReady = ready
 			nextIdentity = time.Now().Add(5 * time.Second)
+		}
+		if err := c.cycle(ctx, ch, active, wake, &progress, &nextSample, operations, identityReady); err != nil {
+			return err
 		}
 		if err := machine.send(ch, &latest); err != nil {
 			return err
+		}
+		if c.Direct == nil {
+			connection.report(c.Log, online)
 		}
 		// The first successful control exchange confirms the server installed this
 		// session before any secondary relay attempts to attach.
@@ -218,7 +225,7 @@ func (c Client) connected(ctx context.Context, ch messageChannel, active *worker
 	return ctx.Err()
 }
 
-func (c Client) cycle(ctx context.Context, ch messageChannel, active *workerState, wake chan<- struct{}, progress *inventoryProgress, nextSample *time.Time, operations *nodeOperationWorker) error {
+func (c Client) cycle(ctx context.Context, ch messageChannel, active *workerState, wake chan<- struct{}, progress *inventoryProgress, nextSample *time.Time, operations *nodeOperationWorker, allowAdmission bool) error {
 	const batchSize = 32
 	pending, err := c.Session.Ledger.Pending(ctx, batchSize)
 	if err != nil {
@@ -245,12 +252,13 @@ func (c Client) cycle(ctx context.Context, ch messageChannel, active *workerStat
 	// A heartbeat still processes cancellation while previous receipts drain.
 	activeID := active.current()
 	queuedResults := operations.results.hasResults()
-	busy := activeID != "" || queuedResults
+	busy := !allowAdmission || activeID != "" || queuedResults
 	kind := operations.kind(busy, c.NodeOperation != nil, time.Now())
 	m, err := agentwire.Encode(kind, struct{}{})
 	if err != nil {
 		return err
 	}
+	pollStarted := time.Now()
 	reply, err := exchange(ch, m)
 	if err != nil {
 		// A control server predating this capability rejects the new kind.
@@ -284,12 +292,12 @@ func (c Client) cycle(ctx context.Context, ch messageChannel, active *workerStat
 		return c.cancelExecution(ctx, ch, active, reply)
 	}
 	if reply.Kind == agentwire.KindNodeOperation && kind == agentwire.KindNodeOperationPoll {
-		return c.startNodeOperation(ctx, active, operations, reply)
+		return c.startNodeOperation(ctx, active, operations, reply, pollStarted)
 	}
 	if busy {
 		return errors.New("unexpected heartbeat response")
 	}
-	admitted, err := c.Session.Accept(ctx, reply, time.Now())
+	admitted, err := c.Session.Accept(ctx, reply, pollStarted)
 	if err != nil {
 		return err
 	}
@@ -312,8 +320,8 @@ func (c Client) cycle(ctx context.Context, ch messageChannel, active *workerStat
 	return nil
 }
 
-// Establish liveness on this specific connection before sending upgrade identity.
-func (c Client) upgradeHeartbeat(ctx context.Context, ch messageChannel, active *workerState) error {
+// Establish liveness on this specific connection before sending installation identity.
+func (c Client) identityHeartbeat(ctx context.Context, ch messageChannel, active *workerState) error {
 	m, err := agentwire.Encode(agentwire.KindHeartbeat, struct{}{})
 	if err != nil {
 		return err
@@ -334,6 +342,23 @@ func (c Client) upgradeHeartbeat(ctx context.Context, ch messageChannel, active 
 		return errors.New("unexpected initial Agent heartbeat response")
 	}
 }
+func reportInstallation(ch messageChannel, p agentwire.Installation) error {
+	m, err := agentwire.Encode(agentwire.KindInstallation, p)
+	if err != nil {
+		return err
+	}
+	reply, err := exchange(ch, m)
+	if err != nil {
+		return err
+	}
+	// Old controllers may return legacy fields. Acknowledge the frame without
+	// dispatching any command.
+	if reply.Kind != agentwire.KindInstallationAck {
+		return errors.New("unexpected Agent installation response")
+	}
+	return nil
+}
+
 func exchange(ch messageChannel, m agentwire.Message) (agentwire.Message, error) {
 	if err := ch.Send(m); err != nil {
 		return agentwire.Message{}, err
