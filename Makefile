@@ -1,5 +1,5 @@
 GO ?= go
-NPM ?= npm
+PNPM ?= pnpm
 BIN := bin
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GITCOMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
@@ -15,8 +15,8 @@ PREFIX ?= /usr/local
 .PHONY: frontend build test test-browser vet fmt clean install image-server image-control image-agent release-images release-agent
 
 frontend:
-	$(NPM) ci --prefix frontend --no-audit --no-fund
-	$(NPM) run --prefix frontend build
+	$(PNPM) -C frontend install --frozen-lockfile
+	$(PNPM) -C frontend run build
 
 build: frontend
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN)/moori ./cmd/moori

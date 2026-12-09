@@ -10,7 +10,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const web = join(root, 'internal/control/web');
-const legacy = join(web, 'testdata/legacy');
 const bundle = join(web, 'dist/bundle');
 const browser = process.env.MOORI_BROWSER_BIN || [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -141,7 +140,7 @@ const server = createServer(async (req, res) => {
         res.writeHead(400).end(); return;
       }
       const result = command.action === 'container.logs' ? { log: logText(container, command.all_log_runs) } : command.action === 'container.inspect' ? { container } :
-        { edit_config: { environment: { WORKER_POOL: 'local-fixture', WORKER_CHROME_PATH: '/usr/local/lib/workers/bin/browser', WORKER_SECRET: null },
+        { image: container.image, edit_config: { environment: { WORKER_POOL: 'local-fixture', WORKER_CHROME_PATH: '/usr/local/lib/workers/bin/browser', WORKER_SECRET: null },
           labels: { 'traefik.http.routers.worker-preview.rule': 'Host("worker.example.test") && PathPrefix("/assets/")', 'org.opencontainers.image.revision': 'a'.repeat(64) } } };
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
         id: '1'.repeat(32), state: 'succeeded', result,
@@ -207,14 +206,11 @@ const server = createServer(async (req, res) => {
   }
   let file;
   if (path === '/favicon.ico') file = join(web, 'favicon.ico');
-  else if (params.has('reference') || path === '/console' || path.startsWith('/settings/') || path === '/environments' || path.startsWith('/node/')) file = join(legacy, 'index.html');
   else if (path === '/' || /^\/(nodes|audit|users|webhooks|registries|pipelines|alerts|account|templates|projects)(\/|$)/.test(path)) file = join(bundle, 'index.html');
-  else {
-    const current = path.startsWith('/console-assets/');
-    const base = current ? bundle : legacy;
-    file = resolve(base, '.' + (current ? path.slice('/console-assets'.length) : path));
-    if (!file.startsWith(resolve(base) + sep)) { res.writeHead(404).end(); return; }
-  }
+  else if (path.startsWith('/console-assets/')) {
+    file = resolve(bundle, '.' + path.slice('/console-assets'.length));
+    if (!file.startsWith(resolve(bundle) + sep)) { res.writeHead(404).end(); return; }
+  } else { res.writeHead(404).end(); return; }
   try {
     const body = await readFile(file);
     if (extname(file) === '.html') res.setHeader('Set-Cookie', 'mock-auth=' + (['setup','login','admin'].includes(params.get('auth')) ? params.get('auth') : '') + '; Path=/; SameSite=Strict');
@@ -231,11 +227,11 @@ try {
     { stdio: 'inherit', windowsHide: true, env: { ...process.env, MOORI_SCREENSHOTS: output } });
   const [code] = await once(child, 'exit');
   if (code !== 0) throw new Error('Browser test failed');
-  const screens = [...primaryScreens.map(([key,title]) => ({key,title,paired:true})),
-    ...references.map(({key,title}) => ({key,title,paired:true})), ...interactionScreens.map(([key,title]) => ({key,title,paired:false}))];
+  const screens = [...primaryScreens.map(([key,title]) => ({key,title,paired:false})),
+    ...references.map(({key,title}) => ({key,title,paired:false})), ...interactionScreens.map(([key,title]) => ({key,title,paired:false}))];
   for (const screen of screens) {
     for (const device of screen.key === 'settingsmenu' ? ['mobile'] : ['desktop', 'mobile']) {
-      for (const version of screen.paired ? ['original','solid'] : ['solid']) {
+      for (const version of ['solid']) {
         const name = [device, version, screen.key].join('-') + '.png';
         const png = await readFile(join(output, name));
         const [width,height] = device === 'desktop' ? [1440,900] : [390,844];

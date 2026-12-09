@@ -2,24 +2,25 @@
   "name": "moori-console",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@12.14.0",
   "scripts": {
     "dev": "vite",
-    "test:mock": "npm run build && node tests/mock-console.mjs",
+    "test:mock": "pnpm run build && node tests/mock-console.mjs",
     "check:i18n": "node scripts/generate-i18n.mjs --check",
-    "build": "npm run check:i18n && tsc --noEmit && vite build",
+    "build": "pnpm run check:i18n && tsc --noEmit && vite build",
     "generate:i18n": "node scripts/generate-i18n.mjs"
   },
   "dependencies": {
-    "@solidjs/router": "2.0.1",
-    "@solidjs/web": "2.0.4",
-    "@xterm/addon-fit": "0.11.0",
-    "@xterm/xterm": "6.0.0",
-    "solid-js": "2.0.4",
-    "uplot": "1.6.32"
+    "@solidjs/router": "^2.0.1",
+    "@solidjs/web": "^2.0.4",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "solid-js": "^2.0.4",
+    "uplot": "^1.6.32"
   },
   "devDependencies": {
-    "@solidjs/vite-plugin": "3.0.1",
-    "typescript": "5.9.3",
-    "vite": "8.4.1"
+    "@solidjs/vite-plugin": "^3.0.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
   }
 }

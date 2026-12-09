@@ -38,6 +38,9 @@ type replacingDocker struct {
 	healthChecks int
 	healthWait   time.Duration
 	imageMissing bool
+	sourceRef    string
+	stagedImage  string
+	localImage   image.InspectResponse
 	oldMissing   bool
 }
 
@@ -48,7 +51,7 @@ func (d *replacingDocker) ImageInspect(context.Context, string, ...client.ImageI
 	if d.imageMissing {
 		return image.InspectResponse{}, errdefs.NotFound(errors.New("image not found"))
 	}
-	return image.InspectResponse{}, nil
+	return d.localImage, nil
 }
 
 func (d *replacingDocker) ContainerInspect(ctx context.Context, id string) (container.InspectResponse, error) {
@@ -70,7 +73,7 @@ func (d *replacingDocker) ContainerInspect(ctx context.Context, id string) (cont
 			}
 		}
 		return container.InspectResponse{
-			ContainerJSONBase: &container.ContainerJSONBase{ID: id, State: state, HostConfig: d.createHost},
+			ContainerJSONBase: &container.ContainerJSONBase{ID: id, Image: d.stagedImage, State: state, HostConfig: d.createHost},
 			Config:            d.createConfig,
 			Mounts:            testMountPoints(d.createHost),
 		}, nil
@@ -78,7 +81,7 @@ func (d *replacingDocker) ContainerInspect(ctx context.Context, id string) (cont
 	return container.InspectResponse{
 		ContainerJSONBase: &container.ContainerJSONBase{ID: id, Name: "/" + d.oldName, Image: "sha256:" + strings.Repeat("c", 64),
 			State: &container.State{Running: d.running}, HostConfig: &container.HostConfig{}},
-		Config: &container.Config{Env: []string{"TOKEN=keep-only-on-node", "MODE=old"}, StopTimeout: d.stopTimeout, Healthcheck: d.health},
+		Config: &container.Config{Image: d.sourceRef, Env: []string{"TOKEN=keep-only-on-node", "MODE=old"}, StopTimeout: d.stopTimeout, Healthcheck: d.health},
 		Mounts: []container.MountPoint{{Type: mount.TypeVolume, Name: "app-data", Destination: "/data", RW: true}},
 	}, nil
 }
@@ -159,6 +162,38 @@ func TestContainerReplacementRestoresOriginalWhenStartFails(t *testing.T) {
 			d.createHost.PortBindings["80/tcp"][0].HostPort != "8080" {
 			t.Fatalf("replacement lost configuration: docker=%+v", d)
 		}
+	}
+}
+
+func TestConfigOnlyReplacementKeepsImageIdentity(t *testing.T) {
+	const ref = "ghcr.io/example/app:0.5.5"
+	id := "sha256:" + strings.Repeat("c", 64)
+	other := "sha256:" + strings.Repeat("d", 64)
+	digest := "ghcr.io/example/app@" + other
+	for _, tc := range []struct {
+		name, source, resolved, staged, want string
+		tags, digests                        []string
+		race                                 bool
+	}{
+		{"named tag", ref, id, id, ref, nil, nil, false},
+		{"pinned digest", digest, id, id, digest, nil, nil, false},
+		{"moved tag", ref, other, id, id, nil, nil, false},
+		{"old ID with tag", id, id, id, ref, []string{ref}, nil, false},
+		{"old ID with digest", id, id, id, digest, nil, []string{digest}, false},
+		{"ambiguous tags", id, id, id, id, []string{ref, "example:other"}, nil, false},
+		{"tag moved during create", ref, id, other, ref, nil, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &replacingDocker{oldID: strings.Repeat("a", 64), newID: strings.Repeat("b", 64), oldName: "app", running: true,
+				sourceRef: tc.source, stagedImage: tc.staged, localImage: image.InspectResponse{ID: tc.resolved, RepoTags: tc.tags, RepoDigests: tc.digests}}
+			_, err := (Runner{Docker: d}).Run(t.Context(), nodeops.Request{Action: nodeops.ContainerReplace, Target: d.oldID, Edit: &nodeops.ContainerEdit{}})
+			if d.createConfig == nil || d.createConfig.Image != tc.want || (err != nil) != tc.race {
+				t.Fatalf("created image = %v, want %s, error = %v", d.createConfig, tc.want, err)
+			}
+			if tc.race && !slices.Equal(d.steps, []string{"create", "remove-new"}) {
+				t.Fatalf("original affected: %v", d.steps)
+			}
+		})
 	}
 }
 

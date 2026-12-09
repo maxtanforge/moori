@@ -187,6 +187,8 @@ docker inspect "$(docker compose -f deploy/compose.example.yml ps -aq moori)" \
 
 已有网关可转发 WebSocket 升级到主服务的 `/api/agent/v1/tunnel`。例如网关公开 `/moori/api/agent/v1/tunnel` 时，把完整外部路径填入 `MOORI_ENDPOINT`；只填写主机和端口时，Agent 使用默认隧道路径。WS 和 WSS 都能传输控制消息、实时日志、终端、镜像归档和按任务发放的凭证。Agent 在内部 TLS 握手中验证服务身份，主服务按节点证书和当前授权核对业务请求。
 
-浏览器入口保留 `Origin` 和 `Sec-Fetch-Site`。保留原始 `Host` 和端口也能兼容缺少浏览器来源元数据的客户端。浏览器上传镜像时，网关需要流式转发请求体，大小和超时须覆盖实际传输；查看实时日志需要流式转发响应。[Nginx 配置示例](../deploy/nginx.example.conf)
+浏览器入口保留 `Origin` 和 `Sec-Fetch-Site`。保留原始 `Host` 和端口也能兼容缺少浏览器来源元数据的客户端。浏览器上传镜像时，网关需要流式转发请求体，大小和超时须覆盖实际传输；查看实时日志需要流式转发响应。
+
+Moori 自身即可对外提供服务：控制台资源由二进制内嵌，`--tls-cert`/`--tls-key` 直接启用 HTTPS。网关不是必需组件，仅在复用现有入口（TLS 证书、路由、限流）时才需要。
 
 完成后按 [Linux 验收清单](linux-deployment-acceptance.md) 核对真实部署、断线重连和恢复。

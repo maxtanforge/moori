@@ -15,7 +15,7 @@ import { ConfigMapping, mappingChanges } from './ConfigMapping';
 import { portReference, type Container, type ContainerEdit, type ContainerResources, type EditConfig } from '../../../shared/inventory/container';
 import styles from './ContainerEditor.module.css';
 
-type Result = { container?: Container; edit_config?: EditConfig; resource_observed_at?: string };
+type Result = { container?: Container; edit_config?: EditConfig; image?: string; resource_observed_at?: string };
 type Preview = { command: NodeCommand; impact: string; changes: string[] };
 const units = [
   { key: 'nano_cpus', label: iMap.inventory.cpuLimit, unit: 1e9, minimum: 1e7, maximum: 1e15, step: 'any' },
@@ -48,6 +48,7 @@ export function ContainerEditor(props: {
   const [reading, setReading] = createSignal(false);
   const [registries, setRegistries] = createSignal<Registry[]>([]);
   const [image, setImage] = createSignal('');
+  const [loadedImage, setLoadedImage] = createSignal('');
   const [registryID, setRegistryID] = createSignal('');
   const [restart, setRestart] = createSignal('');
   const [issue, setIssue] = createFeedback();
@@ -61,7 +62,10 @@ export function ContainerEditor(props: {
   const job = createNodeJob<Result>(() => props.node, props.confirmSession);
   const scopes = () => matchingRegistries(registries(), image());
   const ready = () => props.management && (creating ? props.supports('container.create') : !!item() && (props.recreate || !!config()));
-  const initialImage = () => item()?.image || item()?.image_id || '';
+  // Change detection must compare against exactly what the form was prefilled
+  // with: the edit-config read resolves the running image reference on the
+  // node, which can differ from the stale inventory snapshot.
+  const initialImage = () => loadedImage();
   const initialResources = (): ContainerResources => ({
     nano_cpus: config()?.resources?.nano_cpus ?? item()?.nano_cpus ?? 0,
     memory_bytes: config()?.resources?.memory_bytes ?? item()?.memory_limit_bytes ?? 0,
@@ -94,13 +98,16 @@ export function ContainerEditor(props: {
       const container = (await read('container.inspect'))?.container;
       if (!container || container.full_id !== target) throw new Error(t(iMap.inventory.noCurrent));
       if (container.compose_project) throw new Error(t(iMap.inventory.composeOwned));
-      const configuration = props.recreate ? undefined : (await read('container.edit-config'))?.edit_config;
+      const resolved = props.recreate ? undefined : await read('container.edit-config');
+      const configuration = resolved?.edit_config;
       if (!props.recreate && !configuration) throw new Error(t(iMap.inventory.noEditable));
       if (signal.aborted || node.generation !== props.node.generation) return;
       setItem(container);
       setConfig(configuration);
       setRestart(container.restart_policy?.split(':')[0] || '');
-      setImage(container.image || container.image_id || '');
+      const reference = resolved?.image || container.image || container.image_id || '';
+      setLoadedImage(reference);
+      setImage(reference);
       setRegistryID('');
       setDirty(false);
     } catch (cause) {

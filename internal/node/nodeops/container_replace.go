@@ -53,6 +53,13 @@ func (r Runner) replaceContainer(ctx context.Context, req nodeops.Request, expec
 	if err != nil {
 		return nodeops.Result{}, err
 	}
+	if req.Edit.Image == "" {
+		config.Image = r.currentImageReference(ctx, old)
+		if config.Image != old.Image {
+			// The name can be retagged between inspect and create.
+			expectedImageID = old.Image
+		}
+	}
 	policy := volumePolicyFor(req)
 	// A release must enforce its environment grants even for an unbound legacy request.
 	policy.scoped = policy.scoped || expected != nil
@@ -138,7 +145,7 @@ func (r Runner) replaceContainer(ctx context.Context, req nodeops.Request, expec
 		return discardStage(errors.New("Docker did not return the replacement container configuration"))
 	}
 	if expectedImageID != "" && staged.Image != expectedImageID {
-		return discardStage(errors.New("the release tag changed during container creation"))
+		return discardStage(errors.New("the image reference changed during container creation"))
 	}
 	if configuration != nil {
 		if !configuration.matches(staged.Config) {
@@ -220,6 +227,29 @@ func (r Runner) replaceContainer(ctx context.Context, req nodeops.Request, expec
 	result := r.confirmedContainerResult(ctx, replacement)
 	result.CIRuntime = configFingerprints
 	return result, nil
+}
+
+// Reuse a local name only when it resolves to the exact image the container runs.
+func (r Runner) currentImageReference(ctx context.Context, c container.InspectResponse) string {
+	ref := c.Config.Image
+	if ref == "" || c.Image == "" {
+		return c.Image
+	}
+	img, err := r.Docker.ImageInspect(ctx, ref)
+	if err != nil || img.ID != c.Image {
+		return c.Image
+	}
+	if nodeops.PullableContainerImage(ref) {
+		return ref
+	}
+	// Earlier replacements stored just the image ID. Recover an unambiguous
+	// name from this node without inventing a tag from the image version.
+	for _, refs := range [][]string{img.RepoTags, img.RepoDigests} {
+		if len(refs) == 1 && nodeops.PullableContainerImage(refs[0]) {
+			return refs[0]
+		}
+	}
+	return c.Image
 }
 
 func hasReplacementHealthCheck(config *container.HealthConfig) bool {

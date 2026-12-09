@@ -25,10 +25,19 @@ export default function ContainerTerminal(props: {
     disposeSession?.();
     setFinished(false);
     setStatus(t(iMap.access.connectingTerminal));
+    // ANSI colors are tuned for the navy background (WCAG ≥ 4.5 except black,
+    // which stays dark so color schemes can still use it as a background);
+    // xterm's default Tango palette drops below 2.5:1 for grays and blue here.
+    // A solid, non-blinking block keeps the cursor visible while it rests on
+    // empty cells — a blinking block disappears for half of every cycle there.
     const terminal = new Terminal({
-      cursorBlink: true, scrollback: 4000, fontSize: 13,
+      cursorBlink: false, cursorStyle: 'block', cursorInactiveStyle: 'block', scrollback: 4000, fontSize: 13,
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-      theme: { background: '#10151c', foreground: '#dce3ea', cursor: '#6fb28f', selectionBackground: '#2c4a63' },
+      theme: {
+        background: '#10151c', foreground: '#dce3ea', cursor: '#6fb28f', cursorAccent: '#10151c', selectionBackground: '#2c4a63',
+        black: '#5c6370', red: '#e06c75', green: '#98c379', yellow: '#e5c07b', blue: '#61afef', magenta: '#c678dd', cyan: '#56b6c2', white: '#dce3ea',
+        brightBlack: '#8b949e', brightRed: '#ff8f8f', brightGreen: '#b5e890', brightYellow: '#fff0a0', brightBlue: '#9ecdff', brightMagenta: '#e2a8ff', brightCyan: '#7de8f4', brightWhite: '#ffffff',
+      },
     });
     const fit = new FitAddon();
     terminal.loadAddon(fit);

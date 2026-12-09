@@ -48,24 +48,17 @@ export async function checkConsole({ evaluate, until, mouse, touch, screenshot: 
   }
   const target = '2'.padStart(64, '0');
   const scenes = [
-    ['original-directory', '/environments', "#node-list a[href*='build-01']"],
     ['solid-directory', '/nodes', "main a[href*='build-01/overview']"],
-    ...[
-      ['overview', 'overview', '.node-snapshot-summary progress', 'main progress'],
-      ['detail', 'containers/' + target, '#container-heading', 'main [role=tab][aria-selected=true]'],
-      ['logs', 'containers/' + target + '/logs', '#container-logs-output', 'main pre'],
-      ['monitor', 'monitor', '#monitor-charts canvas', 'main figure canvas'],
-      ['instance', 'containers/' + target + '/monitor', '#monitor-charts canvas', 'main figure canvas'],
-    ].flatMap(([name, tail, original, solid]) => [
-      ['original-' + name, '/node/local/' + tail, original], ['solid-' + name, '/nodes/local/' + tail, solid],
-    ]),
-    ['original-containers', '/node/local/containers', '.container-list tbody tr'],
+    ['solid-overview', '/nodes/local/overview', 'main progress'],
+    ['solid-detail', '/nodes/local/containers/' + target, 'main [role=tab][aria-selected=true]'],
+    ['solid-logs', '/nodes/local/containers/' + target + '/logs', 'main pre'],
+    ['solid-monitor', '/nodes/local/monitor', 'main figure canvas'],
+    ['solid-instance', '/nodes/local/containers/' + target + '/monitor', 'main figure canvas'],
     ['solid-containers', '/nodes/local/containers', 'main tbody tr'],
   ];
   for (const [name,path] of scenes) if (name.startsWith('solid-')) destinations.set(path,name.slice(6));
   for (const [device, width, height] of [['desktop', 1440, 900], ['mobile', 390, 844]]) {
     await viewport(width, height);
-    const baseline = new Map();
     for (const [name, path, selector] of scenes) {
       await navigate(path);
       await until("location.pathname === " + JSON.stringify(path) + " && document.querySelector(" + JSON.stringify(selector) + ")?.getClientRects().length");
@@ -73,20 +66,7 @@ export async function checkConsole({ evaluate, until, mouse, touch, screenshot: 
       if (name.endsWith('overview')) await until("document.querySelector('main').innerText.includes('28.1.0')");
       if (name.endsWith('containers')) await until("document.querySelector(" + JSON.stringify(selector) + ").innerText.includes('worker-')");
       assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true, name + ' page overflow');
-      const frame = await evaluate(`(() => {
-        const heading = [...document.querySelectorAll('main h1')].find(el => el.getClientRects().length);
-        const box = heading.getBoundingClientRect();
-        const shell = document.querySelector('body > header, .site-header, .top').getBoundingClientRect();
-        return { x: box.x, y: box.y, header: shell.height };
-      })()`);
-      const [version, page] = name.split('-');
-      if (version === 'original') baseline.set(page, frame);
-      else if (page === 'containers' || page === 'directory' || page === 'overview') {
-        const old = baseline.get(page);
-        assert.ok(Math.abs(frame.x - old.x) <= 12 && Math.abs(frame.y - old.y) <= 12,
-          device + ' ' + page + ' title position: ' + JSON.stringify({ old, frame }));
-        assert.ok(Math.abs(frame.header - old.header) <= 4, device + ' header height');
-      }
+      const page = name.slice(6);
       if (page === 'containers') {
         const row = "document.querySelector(" + JSON.stringify(selector) + ")";
         const labels = await evaluate("[..." + row + ".cells[5].querySelectorAll('span,code')].map(el=>el.textContent)");
@@ -159,21 +139,19 @@ export async function checkConsole({ evaluate, until, mouse, touch, screenshot: 
   for (const [device, w, h] of [['desktop',1440,900], ['mobile',390,844]]) {
     await viewport(w,h);
     for (const ref of references) {
-      for (const version of ['original','solid']) {
-        const path = ref[version];
-        await navigate(path);
-        try {
-          await until("location.pathname === " + JSON.stringify(path.split('?')[0]) +
-            " && document.querySelector('main')?.innerText.includes(" + JSON.stringify(ref.text) + ")");
-          assert.equal(await evaluate("document.querySelector('main').innerText.includes('unknown fixture')"), false, 'missing mock response');
-          assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), true, 'horizontal overflow');
-        } catch (cause) {
-          const reason = device + ' ' + version + ' ' + path + ' · ' + await evaluate("document.querySelector('main')?.innerText.slice(0,450)") + ' (' + cause.message + ')';
-          console.error(reason);
-          mismatches.push(reason);
-        }
-        await screenshot(device + '-' + version + '-' + ref.key);
+      const path = ref.solid;
+      await navigate(path);
+      try {
+        await until("location.pathname === " + JSON.stringify(path.split('?')[0]) +
+          " && document.querySelector('main')?.innerText.includes(" + JSON.stringify(ref.text) + ")");
+        assert.equal(await evaluate("document.querySelector('main').innerText.includes('unknown fixture')"), false, 'missing mock response');
+        assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), true, 'horizontal overflow');
+      } catch (cause) {
+        const reason = device + ' solid ' + path + ' · ' + await evaluate("document.querySelector('main')?.innerText.slice(0,450)") + ' (' + cause.message + ')';
+        console.error(reason);
+        mismatches.push(reason);
       }
+      await screenshot(device + '-solid-' + ref.key);
     }
   }
   assert.equal(mismatches.length, 0, mismatches.join('\n'));

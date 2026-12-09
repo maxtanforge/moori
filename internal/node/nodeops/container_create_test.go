@@ -168,6 +168,7 @@ func (d editConfigDocker) ContainerInspect(_ context.Context, id string) (contai
 
 func TestStandaloneContainerEditConfigurationSeparatesSensitiveValues(t *testing.T) {
 	d := editConfigDocker{config: &container.Config{
+		Image:  "ghcr.io/example/app:0.5.5",
 		Env:    []string{"EQUALS=value=with=equals", "EMPTY=", "UNSET", "MULTILINE=line one\nline two"},
 		Labels: map[string]string{"app.annotation": "line one\nline two", "com.docker.example": ""},
 	}}
@@ -183,6 +184,9 @@ func TestStandaloneContainerEditConfigurationSeparatesSensitiveValues(t *testing
 	}
 	if result.Container != nil || result.EditConfig == nil {
 		t.Fatal("configuration was not separated from normal inspect")
+	}
+	if result.Image != d.config.Image {
+		t.Fatalf("configured image = %q", result.Image)
 	}
 	values := result.EditConfig.Environment
 	if values["EQUALS"] == nil || *values["EQUALS"] != "value=with=equals" || values["EMPTY"] == nil || *values["EMPTY"] != "" ||

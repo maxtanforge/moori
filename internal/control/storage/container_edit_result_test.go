@@ -36,7 +36,7 @@ func TestContainerEditResultIsTemporaryAndPrivateToRequester(t *testing.T) {
 	_, _, err = s.NextNodeOperation(ctx, "node-1", 1, now)
 	must(err)
 	value := "application value\nwith a newline"
-	result := &nodeops.Result{EditConfig: &nodeops.ContainerEditConfigResult{
+	result := &nodeops.Result{Image: "registry.example/team/app:1.2", EditConfig: &nodeops.ContainerEditConfigResult{
 		Environment: map[string]*string{"APP_TEXT": &value},
 		Labels:      map[string]string{"app.owner": "team"},
 	}}
@@ -51,7 +51,7 @@ func TestContainerEditResultIsTemporaryAndPrivateToRequester(t *testing.T) {
 	}
 	got, err := s.GetNodeOperation(ctx, token, "node-1", op.ID, now)
 	must(err)
-	if got.Result == nil || got.Result.EditConfig == nil || got.Result.EditConfig.Environment["APP_TEXT"] == nil ||
+	if got.Result == nil || got.Result.Image != result.Image || got.Result.EditConfig == nil || got.Result.EditConfig.Environment["APP_TEXT"] == nil ||
 		*got.Result.EditConfig.Environment["APP_TEXT"] != value || got.Result.EditConfig.Labels["app.owner"] != "team" {
 		t.Fatal("editor did not receive the original configuration")
 	}

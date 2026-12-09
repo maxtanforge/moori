@@ -46,5 +46,9 @@ func (r Runner) containerEditConfig(ctx context.Context, id string) (nodeops.Res
 	if err != nil || len(encoded) > nodeops.MaxContainerEditConfigBytes {
 		return nodeops.Result{}, errors.New("Docker's editable configuration exceeds the operation output limit")
 	}
-	return nodeops.Result{EditConfig: view}, nil
+	ref := c.Config.Image
+	if !nodeops.PullableContainerImage(ref) && c.Image != "" {
+		ref = r.currentImageReference(ctx, c)
+	}
+	return nodeops.Result{EditConfig: view, Image: ref}, nil
 }
