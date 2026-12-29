@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/maxtanforge/moori/internal/control/human/browser"
 	"github.com/maxtanforge/moori/internal/control/storage"
 )
 
@@ -42,7 +43,7 @@ func TestBrowserCatalogUsesCurrentProjectGrants(t *testing.T) {
 	Mount(mux, s, ViewOptions{})
 	invoke := func(path string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", "https://control"+path, nil)
-		r.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+		r.AddCookie(&http.Cookie{Name: browser.CookieName, Value: token})
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
 		return w

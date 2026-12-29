@@ -18,6 +18,7 @@ import (
 
 	"github.com/maxtanforge/moori/internal/control/dispatch"
 	"github.com/maxtanforge/moori/internal/control/dispatch/dispatchtest"
+	"github.com/maxtanforge/moori/internal/control/human/stream"
 	"github.com/maxtanforge/moori/internal/control/storage"
 	"github.com/maxtanforge/moori/internal/transport/agentwire"
 	"github.com/maxtanforge/moori/internal/transport/execstream"
@@ -60,7 +61,7 @@ func terminalServer(t *testing.T, starters ...execstream.StartTerminal) (*httpte
 			t.Fatal(err)
 		}
 	}
-	MountContainerTerminal(mux, store, broker, starter)
+	stream.MountContainerTerminal(mux, store, broker, starter)
 	services := http.NewServeMux()
 	services.Handle("GET /agent/v1/connect", dispatch.Endpoint(ctx, store, dispatch.EndpointOptions{}))
 	services.Handle("GET /agent/v1/exec-stream", dispatch.ExecStreamEndpoint(store, broker))

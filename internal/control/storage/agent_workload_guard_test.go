@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/maxtanforge/moori/internal/core/nodeops"
+	"github.com/maxtanforge/moori/internal/core/pipeline"
 )
 
 func TestAgentContainerGuardAtAdmissionAndClaim(t *testing.T) {
@@ -51,7 +52,7 @@ func TestAgentContainerGuardAtAdmissionAndClaim(t *testing.T) {
 
 	token, err := s.IssueCIPipelineToken(ctx, admin, "build", 24)
 	must(err)
-	must(s.SetCINodeGrant(ctx, admin, "build", CINodeGrant{Node: node, Generation: gen}, false))
+	must(s.SetCINodeGrant(ctx, admin, "build", pipeline.NodeGrant{Node: node, Generation: gen}, false))
 	d := CIDeclaration{Project: "app", Target: "prod", Node: node, Kind: "container", Container: "agent", Repository: "registry.example", Image: "registry.example/team/app@sha256:" + strings.Repeat("d", 64), Source: "git/123", RunNumber: 1}
 	if _, err = s.DeclareCI(ctx, token, "run", d); !errors.Is(err, ErrAccessDenied) {
 		t.Fatal("allowed app to claim the Agent's name", err)

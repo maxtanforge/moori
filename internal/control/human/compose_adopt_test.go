@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/maxtanforge/moori/internal/control/human/browser"
 	"github.com/maxtanforge/moori/internal/control/storage"
 )
 
@@ -30,7 +31,7 @@ func TestComposeAdoptAPIConvertsAndFeedsTemplates(t *testing.T) {
 		req.Header.Set("Origin", "https://control.example")
 		req.Header.Set("Content-Type", "application/json")
 		if authenticated {
-			req.AddCookie(&http.Cookie{Name: cookieName, Value: session})
+			req.AddCookie(&http.Cookie{Name: browser.CookieName, Value: session})
 		}
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, req)

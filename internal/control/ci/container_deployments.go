@@ -5,21 +5,18 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
-	"mime"
 	"net/http"
 	"time"
 
+	"github.com/maxtanforge/moori/internal/control/ci/model"
 	"github.com/maxtanforge/moori/internal/control/storage"
 	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/nodeops"
 	"github.com/maxtanforge/moori/internal/core/registry"
 )
 
-func MountContainerDeployments(mux *http.ServeMux, store *storage.Store) {
-	mountDeclarations(mux, store)
-	const path = "/api/v1/container-deployments"
-	handle := func(w http.ResponseWriter, r *http.Request) {
+func containerDeployments(store ContainerService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		token, ok := bearer(r)
 		if !ok {
@@ -44,37 +41,19 @@ func MountContainerDeployments(mux *http.ServeMux, store *storage.Store) {
 				op, err = store.ReadCIContainerDeployment(ctx, token, id, now)
 			}
 		} else {
-			keys := r.Header.Values("Idempotency-Key")
-			if len(keys) != 1 || !validID(keys[0], 128) {
-				http.Error(w, "valid Idempotency-Key required", http.StatusBadRequest)
+			key, ok := idempotencyKey(w, r)
+			if !ok {
 				return
 			}
-			media, _, mediaErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
-			if mediaErr != nil || media != "application/json" {
-				http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
-				return
-			}
-			var body struct {
-				nodeops.ContainerReleaseConfig
-				Project string `json:"project"`
-				Target  string `json:"target"`
-				Image   string `json:"image"`
-			}
-			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-			dec.DisallowUnknownFields()
-			if err := dec.Decode(&body); err != nil {
-				invalidBody(w, err)
-				return
-			}
-			if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
-				invalidBody(w, err)
+			var body model.ContainerDeployReq
+			if !decodeCI(w, r, 64<<10, &body) {
 				return
 			}
 			if !validID(body.Project, 128) || !validID(body.Target, 128) {
 				http.Error(w, "valid project and target required", http.StatusBadRequest)
 				return
 			}
-			op, err = store.QueueCIContainerDeploymentWithConfig(ctx, token, body.Project, body.Target, keys[0], body.Image, now, &body.ContainerReleaseConfig)
+			op, err = store.QueueCIContainerDeploymentWithConfig(ctx, token, body.Project, body.Target, key, body.Image, now, &body.ContainerReleaseConfig)
 			status = http.StatusAccepted
 		}
 		switch {
@@ -104,7 +83,4 @@ func MountContainerDeployments(mux *http.ServeMux, store *storage.Store) {
 			_ = json.NewEncoder(w).Encode(op)
 		}
 	}
-	mux.HandleFunc("POST "+path, handle)
-	mux.HandleFunc("GET "+path+"/{id}", handle)
-	mux.HandleFunc("POST "+path+"/{id}/cancel", handle)
 }

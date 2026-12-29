@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/maxtanforge/moori/internal/core/deployment"
+	"github.com/maxtanforge/moori/internal/core/pipeline"
 	"github.com/maxtanforge/moori/internal/core/release"
 )
 
@@ -34,7 +35,7 @@ func (s *Store) issueServiceCredential(ctx context.Context, id, project, target 
 	if err != nil {
 		return "", err
 	}
-	if err = grantCITarget(ctx, tx, "local", id, CIPipelineGrant{Project: project, Target: target, AllowPublish: publish}); err != nil {
+	if err = grantCITarget(ctx, tx, "local", id, pipeline.TargetGrant{Project: project, Target: target, AllowPublish: publish}); err != nil {
 		return "", err
 	}
 	return token, tx.Commit()

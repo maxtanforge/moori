@@ -22,6 +22,8 @@ import (
 	"github.com/maxtanforge/moori/internal/control/ci"
 	"github.com/maxtanforge/moori/internal/control/dispatch"
 	"github.com/maxtanforge/moori/internal/control/human"
+	"github.com/maxtanforge/moori/internal/control/human/registries"
+	"github.com/maxtanforge/moori/internal/control/human/stream"
 	"github.com/maxtanforge/moori/internal/control/integration/gitea"
 	"github.com/maxtanforge/moori/internal/control/localexec"
 	"github.com/maxtanforge/moori/internal/control/observability"
@@ -204,11 +206,11 @@ func serve(parent context.Context, args []string) error {
 	execBroker := new(execstream.Broker)
 	liveLogs := new(logstream.Broker)
 	mountAgentTransport(ctx, mux, store, authority, keyForSecrets, archives, execBroker, liveLogs, dispatch.EndpointOptions{Logs: logs, Health: health, NodeState: nodeState, AbortArchive: archives.Abort})
-	human.MountRegistries(mux, store, keyForSecrets)
-	human.MountImageArchives(mux, store, archives)
+	registries.Mount(mux, store, keyForSecrets)
+	stream.MountImageArchives(mux, store, archives)
 	ci.MountContainerWebhooks(mux, store)
 	ci.MountContainerDeployments(mux, store)
-	mux.HandleFunc("GET /api/v1/projects/{project}/targets/{target}/releases/{release}", ci.Handler{Store: store}.ReadRelease)
+	ci.Handler{Store: store}.MountReleaseLookup(mux)
 	if *hooks != "" {
 		bindings, err := loadGiteaBindings(*hooks)
 		if err != nil {
@@ -256,8 +258,8 @@ func serve(parent context.Context, args []string) error {
 		defer stopMonitoring()
 	}
 	human.Mount(mux, store, human.ViewOptions{Logs: logs, Health: health, NodeState: nodeState, LocalExecution: local.enabled, LocalMessage: local.message, RunLocalOperation: local.runOperation, AgentInvitation: authority.Invitation})
-	human.MountLiveLogs(mux, store, liveLogs, local.followLogs)
-	human.MountContainerTerminal(mux, store, execBroker, local.startTerminal)
+	stream.MountLiveLogs(mux, store, liveLogs, local.followLogs)
+	stream.MountContainerTerminal(mux, store, execBroker, local.startTerminal)
 	const readHeaderTimeout = 5 * time.Second
 	const readTimeout = 15 * time.Second
 	srv, err := server.NewWithOptions(*addr, publicHTTP(mux, ci.Handler{Store: store, Logs: logs}), server.Options{

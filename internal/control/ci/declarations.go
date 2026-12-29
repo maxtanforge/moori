@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"mime"
 	"net/http"
 	"time"
 
@@ -14,38 +12,25 @@ import (
 	"github.com/maxtanforge/moori/internal/core/registry"
 )
 
-func mountDeclarations(mux *http.ServeMux, s *storage.Store) {
-	mux.HandleFunc("POST /api/v1/ci/declarations", func(w http.ResponseWriter, r *http.Request) {
+func declarations(s ContainerService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		token, ok := bearer(r)
 		if !ok {
 			unauthorized(w)
 			return
 		}
-		keys := r.Header.Values("Idempotency-Key")
-		if len(keys) != 1 || !validID(keys[0], 128) {
-			http.Error(w, "valid Idempotency-Key required", 400)
-			return
-		}
-		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if err != nil || media != "application/json" {
-			http.Error(w, "Content-Type must be application/json", 415)
+		key, ok := idempotencyKey(w, r)
+		if !ok {
 			return
 		}
 		var body storage.CIDeclaration
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&body); err != nil {
-			invalidBody(w, err)
-			return
-		}
-		if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
-			invalidBody(w, err)
+		if !decodeCI(w, r, 1<<20, &body) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
-		result, err := s.DeclareCI(ctx, token, keys[0], body)
+		result, err := s.DeclareCI(ctx, token, key, body)
 		var conflict *storage.CIDeclarationConflict
 		var busy *storage.BindingBusyError
 		var impact *storage.BindingImpact
@@ -75,5 +60,5 @@ func mountDeclarations(mux *http.ServeMux, s *storage.Store) {
 			w.WriteHeader(202)
 			_ = json.NewEncoder(w).Encode(result)
 		}
-	})
+	}
 }

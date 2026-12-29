@@ -16,7 +16,7 @@ make release-agent VERSION=0.1.1
 # dist/release/SHA256SUMS、sizes.txt
 ```
 
-主服务完整构建需要 Go 1.27.4 或更新的兼容版本，以及 Node.js 24 与 npm。`make build` 先构建并嵌入 Solid 控制台。`make frontend` 可单独生成前端资源供调试和浏览器测试使用。独立 Agent 二进制仅需要 Go。Agent 运行环境是 Linux；跨平台构建可设置 `GOOS=linux GOARCH=amd64` 或 `arm64`。
+主服务完整构建需要 Go 1.27.5 或更新的兼容版本，以及 Node.js 24 与 pnpm 12。`make build` 先构建并嵌入 Solid 控制台。`make frontend` 可单独生成前端资源供调试和浏览器测试使用。独立 Agent 二进制仅需要 Go。Agent 运行环境是 Linux；跨平台构建可设置 `GOOS=linux GOARCH=amd64` 或 `arm64`。
 
 ## 镜像
 

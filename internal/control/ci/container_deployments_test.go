@@ -14,6 +14,7 @@ import (
 	"github.com/maxtanforge/moori/internal/control/storage"
 	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/nodeops"
+	"github.com/maxtanforge/moori/internal/core/pipeline"
 	"github.com/maxtanforge/moori/internal/core/release"
 )
 
@@ -155,14 +156,14 @@ func TestOneCITokenDeploysLocalAndRemoteTargets(t *testing.T) {
 	must(s.RegisterAssignedTarget(ctx, "release-project", "compose-secondary", "remote", remoteGeneration))
 	must(s.RegisterAssignedTarget(ctx, "release-project", "read-only", storage.LocalExecutorID, 1))
 	must(s.RegisterContainerTarget(ctx, "other", "ungranted", storage.LocalExecutorID, 1, "elsewhere", repo, ""))
-	if _, err = s.IssueCIPipelineToken(ctx, admin, "invalid", 24, storage.CIPipelineGrant{Project: "local-project", Target: "local"}, storage.CIPipelineGrant{Project: "remote-project", Target: "remote", AllowPublish: true}); !errors.Is(err, storage.ErrInvalid) {
+	if _, err = s.IssueCIPipelineToken(ctx, admin, "invalid", 24, pipeline.TargetGrant{Project: "local-project", Target: "local"}, pipeline.TargetGrant{Project: "remote-project", Target: "remote", AllowPublish: true}); !errors.Is(err, storage.ErrInvalid) {
 		t.Fatalf("container publish grant accepted: %v", err)
 	}
-	token, err := s.IssueCIPipelineToken(ctx, admin, "gitea", 24, storage.CIPipelineGrant{Project: "local-project", Target: "local"},
-		storage.CIPipelineGrant{Project: "remote-project", Target: "remote"},
-		storage.CIPipelineGrant{Project: "release-project", Target: "release", AllowPublish: true},
-		storage.CIPipelineGrant{Project: "release-project", Target: "compose-secondary", AllowPublish: true},
-		storage.CIPipelineGrant{Project: "release-project", Target: "read-only"})
+	token, err := s.IssueCIPipelineToken(ctx, admin, "gitea", 24, pipeline.TargetGrant{Project: "local-project", Target: "local"},
+		pipeline.TargetGrant{Project: "remote-project", Target: "remote"},
+		pipeline.TargetGrant{Project: "release-project", Target: "release", AllowPublish: true},
+		pipeline.TargetGrant{Project: "release-project", Target: "compose-secondary", AllowPublish: true},
+		pipeline.TargetGrant{Project: "release-project", Target: "read-only"})
 	must(err)
 	grants, err := s.PageCIPipelineTokens(ctx, admin, "remote", "")
 	must(err)

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/maxtanforge/moori/internal/control/human/browser"
 	"github.com/maxtanforge/moori/internal/control/storage"
 )
 
@@ -48,7 +49,7 @@ func TestPlatformAuditBefore(t *testing.T) {
 	invoke := func(token, query string, want int) storage.ProjectAuditPage {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodGet, "https://control/api/v1/audit"+query, nil)
-		r.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+		r.AddCookie(&http.Cookie{Name: browser.CookieName, Value: token})
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
 		if w.Code != want {

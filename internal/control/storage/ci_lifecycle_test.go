@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/maxtanforge/moori/internal/core/pipeline"
 )
 
 func TestCITargetDeleteDoesNotDeleteOrReauthorizeToken(t *testing.T) {
@@ -35,7 +37,7 @@ func TestCITargetDeleteDoesNotDeleteOrReauthorizeToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, b := range []CIPipelineTarget{old, other} {
-		must(s.SetCIGrant(ctx, admin, "pipeline", CIPipelineGrant{Project: b.Project, Target: b.Target}, false))
+		must(s.SetCIGrant(ctx, admin, "pipeline", pipeline.TargetGrant{Project: b.Project, Target: b.Target}, false))
 	}
 	must(queue(old, "first"))
 	var busy *BindingBusyError
@@ -71,7 +73,7 @@ func TestCITargetDeleteDoesNotDeleteOrReauthorizeToken(t *testing.T) {
 	if err = s.DeleteCITarget(ctx, admin, old, decision); !errors.Is(err, ErrConflict) {
 		t.Fatal("stale confirmation", err)
 	}
-	staleGrant := CIPipelineGrant{Project: old.Project, Target: old.Target, InstanceID: old.InstanceID}
+	staleGrant := pipeline.TargetGrant{Project: old.Project, Target: old.Target, InstanceID: old.InstanceID}
 	for _, remove := range []bool{false, true} {
 		if err := s.SetCIGrant(ctx, admin, "pipeline", staleGrant, remove); !errors.Is(err, ErrConflict) {
 			t.Fatalf("stale grant remove=%v: %v", remove, err)
@@ -115,7 +117,7 @@ func TestDeleteComposeEnvironmentAfterCancel(t *testing.T) {
 	must(s.EnsureLocalExecutor(ctx))
 	env, err := s.CreateCIPipelineTarget(ctx, admin, CIPipelineTarget{Kind: "compose", Project: "app", Target: "prod", Node: LocalExecutorID, Generation: 1})
 	must(err)
-	token, err := s.IssueCIPipelineToken(ctx, admin, "pipeline", 24, CIPipelineGrant{Project: "app", Target: "prod", AllowPublish: true})
+	token, err := s.IssueCIPipelineToken(ctx, admin, "pipeline", 24, pipeline.TargetGrant{Project: "app", Target: "prod", AllowPublish: true})
 	must(err)
 	_, err = s.PublishForService(ctx, token, Publication{Project: "app", Target: "prod", ID: "v1", Compose: "services: {web: {image: nginx:build}}", Images: map[string]string{"web": "docker.io/library/nginx@sha256:" + strings.Repeat("a", 64)}})
 	must(err)
@@ -125,8 +127,8 @@ func TestDeleteComposeEnvironmentAfterCancel(t *testing.T) {
 	if err = s.DeleteCITarget(ctx, admin, env, BindingDecision{}); !errors.As(err, &busy) {
 		t.Fatal(err)
 	}
-	must(s.SetCIGrant(ctx, admin, "pipeline", CIPipelineGrant{Project: "app", Target: "prod", AllowPublish: false}, true))
-	must(s.SetCIGrant(ctx, admin, "pipeline", CIPipelineGrant{Project: "app", Target: "prod", AllowPublish: true}, false))
+	must(s.SetCIGrant(ctx, admin, "pipeline", pipeline.TargetGrant{Project: "app", Target: "prod", AllowPublish: false}, true))
+	must(s.SetCIGrant(ctx, admin, "pipeline", pipeline.TargetGrant{Project: "app", Target: "prod", AllowPublish: true}, false))
 	record, err := s.ReadServiceDeployment(ctx, token, id)
 	must(err)
 	if record.State != "canceled" {
@@ -213,7 +215,7 @@ func TestDeleteRevokedTokenPreservesDeploymentHistory(t *testing.T) {
 	must(s.RecordNodeOperationCapability(ctx, LocalExecutorID, 1, now))
 	binding, err := s.CreateCIPipelineTarget(ctx, admin, CIPipelineTarget{Project: "app", Target: "prod", Node: LocalExecutorID, Generation: 1, Container: "web", Repository: "nginx"})
 	must(err)
-	token, err := s.IssueCIPipelineToken(ctx, admin, "build", 24, CIPipelineGrant{Project: binding.Project, Target: binding.Target})
+	token, err := s.IssueCIPipelineToken(ctx, admin, "build", 24, pipeline.TargetGrant{Project: binding.Project, Target: binding.Target})
 	must(err)
 	image := binding.Repository + "/library/nginx@sha256:" + strings.Repeat("a", 64)
 	run, err := s.QueueCIContainerDeployment(ctx, token, binding.Project, binding.Target, "delivery", image, now)

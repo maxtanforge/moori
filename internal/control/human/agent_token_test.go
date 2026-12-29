@@ -2,7 +2,6 @@ package human
 
 import (
 	"encoding/json"
-	"github.com/maxtanforge/moori/internal/transport/nodeidentity"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -10,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/maxtanforge/moori/internal/control/human/browser"
 	"github.com/maxtanforge/moori/internal/control/storage"
+	"github.com/maxtanforge/moori/internal/transport/nodeidentity"
 )
 
 func TestCreateAgentTokenWithoutDeploymentTarget(t *testing.T) {
@@ -43,7 +44,7 @@ func TestCreateAgentTokenWithoutDeploymentTarget(t *testing.T) {
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Origin", origin)
 		if session != "" {
-			r.AddCookie(&http.Cookie{Name: cookieName, Value: session})
+			r.AddCookie(&http.Cookie{Name: browser.CookieName, Value: session})
 		}
 		if len(keys) != 0 {
 			r.Header.Set("Idempotency-Key", keys[0])

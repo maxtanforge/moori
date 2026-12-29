@@ -6,11 +6,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
-	"mime"
 	"net/http"
 	"time"
 
+	"github.com/maxtanforge/moori/internal/control/ci/model"
 	"github.com/maxtanforge/moori/internal/control/storage"
 	"github.com/maxtanforge/moori/internal/core/nodecaps"
 )
@@ -27,27 +26,12 @@ func (h Handler) Rollback(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	key := r.Header.Get("Idempotency-Key")
-	if !validID(key, 128) {
-		http.Error(w, "valid Idempotency-Key required", http.StatusBadRequest)
+	key, ok := idempotencyKey(w, r)
+	if !ok {
 		return
 	}
-	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || media != "application/json" {
-		http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
-		return
-	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
-	dec.DisallowUnknownFields()
-	var body struct {
-		Note string `json:"note"`
-	}
-	if err := dec.Decode(&body); err != nil {
-		invalidBody(w, err)
-		return
-	}
-	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
-		invalidBody(w, err)
+	var body model.RollbackReq
+	if !decodeCI(w, r, 4096, &body) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
@@ -73,8 +57,6 @@ func (h Handler) Rollback(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
-		_ = json.NewEncoder(w).Encode(struct {
-			ID string `json:"id"`
-		}{ID: id})
+		_ = json.NewEncoder(w).Encode(model.AcceptedVO{ID: id})
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/maxtanforge/go-frame/collection"
+
 	"github.com/maxtanforge/moori/internal/core/registry"
 )
 
@@ -76,21 +78,14 @@ func (s *Store) ListHumanRegistries(ctx context.Context, session, after string) 
 	}
 	// One pass for every listed registry instead of a query per registry.
 	if len(page.Items) > 0 {
-		ids := make([]string, len(page.Items))
-		for i := range page.Items {
-			ids[i] = page.Items[i].ID
-		}
-		args := make([]any, len(ids))
-		for i, id := range ids {
-			args[i] = id
-		}
+		args := collection.Map(page.Items, func(item Registry) any { return item.ID })
 		rows, err := tx.QueryContext(ctx, `SELECT registry_id,project,agent,target FROM registry_bindings
- WHERE registry_id IN (`+strings.Repeat("?,", len(ids)-1)+`?) ORDER BY project,agent,target`,
+ WHERE registry_id IN (`+strings.Repeat("?,", len(args)-1)+`?) ORDER BY project,agent,target`,
 			args...)
 		if err != nil {
 			return page, err
 		}
-		bindings := make(map[string][]RegistryBinding, len(ids))
+		bindings := make(map[string][]RegistryBinding, len(args))
 		for rows.Next() {
 			var id string
 			var binding RegistryBinding

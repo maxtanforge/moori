@@ -10,7 +10,8 @@ Moori 采用单实例主服务，主服务内置本机 Docker 执行器；管理
 | --- | --- | --- |
 | `moori` | HTTP API、控制台、身份权限、发布、调度、恢复与本机执行 | `cmd/moori`、`internal/control` |
 | `moori-agent` | 主动连接、持久化受理、Compose 执行、结果与诊断上报 | `cmd/moori-agent`、`internal/node` |
-| 领域模型 | 部署状态、发布编译、不可变快照和摘要 | `internal/core` |
+| 控制台 API | 按功能注册浏览器路由、校验输入并编排业务操作，详见[控制面业务模块](framework-ui-design.md#控制面业务模块) | `internal/control/human` |
+| 领域模型 | 部署状态、流水线令牌与授权规则、发布编译、不可变快照和摘要 | `internal/core` |
 | 连接与入口 | 节点配对、端到端 TLS、WebSocket 和能力协商 | `internal/transport/nodeidentity`、`nodetunnel`、`agentwire` |
 | Docker 执行 | 资源采集、Docker Engine 操作和 Compose 调用 | `internal/node/localinv`、`internal/node/nodeops`、`internal/node/executor` |
 | 通用基础设施 | SQLite、受限日志存储与周期维护 | `internal/platform` |

@@ -6,13 +6,15 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"github.com/maxtanforge/go-frame/bizerror"
 )
 
 const humanUserPageSize = 50
 
 var (
-	ErrHumanPasswordConfirmation = errors.New("administrator password confirmation failed")
-	ErrHumanSelfReset            = errors.New("use account settings to change your own password")
+	ErrHumanPasswordConfirmation = bizerror.New("admin_confirmation_failed", "管理员密码验证失败。请核对当前密码，或在账号锁定解除后重试。")
+	ErrHumanSelfReset            = bizerror.New("self_reset", "请在账号设置中修改自己的密码。")
 )
 
 type HumanUserIdentity struct {

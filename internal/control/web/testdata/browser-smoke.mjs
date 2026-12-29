@@ -179,7 +179,10 @@ try {
       const added = await readToken();
       await json('PUT',grantPath,{...grant,allow_publish:true});
       const edited = await readToken();
-      await json('DELETE',grantPath);
+      const stale = await fetch(grantPath,{method:'DELETE',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({...grant,instance_id:'stale-instance'})});
+      if (stale.status !== 409 || (await readToken()).grants.length !== 1) throw new Error('stale grant removal was not rejected');
+      await json('DELETE',grantPath,grant);
       const removed = await readToken();
       await json('DELETE',tokens + '/' + issued.id);
       return [added.grants[0].target,added.grants[0].allow_publish,edited.grants[0].allow_publish,
@@ -620,6 +623,11 @@ try {
       await until("document.querySelector('dialog[open] h2')?.textContent==='删除通知目标'");
       await evaluate("document.querySelector('dialog[open] form').requestSubmit()");
       await until("document.querySelector('main').textContent.includes('通知目标已删除。') && !document.querySelector('main li code')");
+      // Exercise revocation of an independent hook before creating a bound one.
+      assert.equal(await evaluate(`fetch('/api/v1/container-webhooks', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({node:'local',generation:1,container:'frontend-next',repository:'docker.io'})
+      }).then(r=>r.status)`),201);
       await evaluate(`document.querySelector('nav a[href="/webhooks"]').click()`);
       await until(`document.querySelector('main a[href="/webhooks/new"]')`);
       await until(`document.querySelector('button[aria-label="撤销 Webhook · frontend-next"]')`);

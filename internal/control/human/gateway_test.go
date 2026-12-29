@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/maxtanforge/moori/internal/control/human/browser"
 	"github.com/maxtanforge/moori/internal/control/storage"
 )
 
@@ -61,7 +62,7 @@ func TestGatewaySessionUsesBrowserOrigin(t *testing.T) {
 		t.Fatalf("proxy login: %d", res.StatusCode)
 	}
 	cookies := res.Cookies()
-	if len(cookies) != 1 || !cookies[0].Secure || cookies[0].Name != cookieName {
+	if len(cookies) != 1 || !cookies[0].Secure || cookies[0].Name != browser.CookieName {
 		t.Fatalf("gateway cookie: %+v", cookies)
 	}
 	res, err = client.Get(gateway.URL + "/api/v1/auth/me")
@@ -140,7 +141,7 @@ func TestBrowserTransportAndOrigin(t *testing.T) {
 				}
 				return
 			}
-			if len(cookies) != 1 || cookies[0].Secure != tc.secure || (cookies[0].Name == cookieName) != tc.secure {
+			if len(cookies) != 1 || cookies[0].Secure != tc.secure || (cookies[0].Name == browser.CookieName) != tc.secure {
 				t.Fatalf("session cookie: %+v", cookies)
 			}
 			if w = invoke("GET", "/api/v1/auth/me", "", cookies[0]); w.Code != 200 {

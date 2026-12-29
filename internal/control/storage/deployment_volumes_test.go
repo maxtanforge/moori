@@ -11,6 +11,7 @@ import (
 
 	"github.com/maxtanforge/moori/internal/core/deployment"
 	"github.com/maxtanforge/moori/internal/core/nodeops"
+	"github.com/maxtanforge/moori/internal/core/pipeline"
 )
 
 func TestFirstExternalVolumeRequiresGrantBeforeDispatch(t *testing.T) {
@@ -29,7 +30,7 @@ func TestFirstExternalVolumeRequiresGrantBeforeDispatch(t *testing.T) {
 			must(err)
 			token, err := s.IssueCIPipelineToken(ctx, admin, "build", 24)
 			must(err)
-			must(s.SetCINodeGrant(ctx, admin, "build", CINodeGrant{Node: LocalExecutorID, Generation: 1}, false))
+			must(s.SetCINodeGrant(ctx, admin, "build", pipeline.NodeGrant{Node: LocalExecutorID, Generation: 1}, false))
 			must(s.RecordNodeOperationCapability(ctx, LocalExecutorID, 1, time.Now()))
 			image := "registry.example/team/app@sha256:" + strings.Repeat("1", 64)
 			d := CIDeclaration{Project: "app", Target: "prod", Kind: kind, Node: LocalExecutorID, Source: "git/repo", RunNumber: 1}
@@ -84,7 +85,7 @@ func TestComposeUpdateRequiresOnlyPreviouslyMaterializedKeys(t *testing.T) {
 	must(err)
 	token, err := s.IssueCIPipelineToken(ctx, admin, "build", 24)
 	must(err)
-	must(s.SetCINodeGrant(ctx, admin, "build", CINodeGrant{Node: LocalExecutorID, Generation: 1}, false))
+	must(s.SetCINodeGrant(ctx, admin, "build", pipeline.NodeGrant{Node: LocalExecutorID, Generation: 1}, false))
 	image := "registry.example/team/app@sha256:" + strings.Repeat("a", 64)
 	d := CIDeclaration{Project: "app", Target: "prod", Kind: "compose", Node: LocalExecutorID, Source: "git/repo", RunNumber: 1}
 	d.Compose = "services: {app: {image: '" + image + "', volumes: ['data:/data']}}\nvolumes: {data: {}}"

@@ -9,6 +9,7 @@ import (
 
 	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/nodeops"
+	"github.com/maxtanforge/moori/internal/core/pipeline"
 	"github.com/maxtanforge/moori/internal/core/registry"
 	"github.com/maxtanforge/moori/internal/core/release"
 )
@@ -41,10 +42,10 @@ func TestComposeCIEnvironmentPublicationAndHistory(t *testing.T) {
 	if _, err = s.CreateCIPipelineTarget(ctx, admin, b); !errors.Is(err, ErrInvalid) {
 		t.Fatal("unknown deployment type", err)
 	}
-	if _, err := s.IssueCIPipelineToken(ctx, admin, "too-long", 26281, CIPipelineGrant{Project: "app", Target: created.Target, AllowPublish: true}); !errors.Is(err, ErrInvalid) {
+	if _, err := s.IssueCIPipelineToken(ctx, admin, "too-long", 26281, pipeline.TargetGrant{Project: "app", Target: created.Target, AllowPublish: true}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("accepted lifetime above three years: %v", err)
 	}
-	token, err := s.IssueCIPipelineToken(ctx, admin, "pipeline", 26280, CIPipelineGrant{Project: "app", Target: created.Target, AllowPublish: true})
+	token, err := s.IssueCIPipelineToken(ctx, admin, "pipeline", 26280, pipeline.TargetGrant{Project: "app", Target: created.Target, AllowPublish: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +137,7 @@ func TestContainerDeploymentHistorySourcesAndPaging(t *testing.T) {
 		Node: LocalExecutorID, Generation: 1, Container: "web", Repository: "docker.io/library/nginx"}
 	_, err = s.CreateCIPipelineTarget(ctx, admin, target)
 	must(err)
-	_, err = s.IssueCIPipelineToken(ctx, admin, "build", 1, CIPipelineGrant{Project: target.Project, Target: target.Target, AllowPublish: false})
+	_, err = s.IssueCIPipelineToken(ctx, admin, "build", 1, pipeline.TargetGrant{Project: target.Project, Target: target.Target, AllowPublish: false})
 	must(err)
 	now := time.Now()
 	created := now.UnixMilli()
@@ -275,7 +276,7 @@ func TestCIBindingMoveKeepsHistoryAndTokenScope(t *testing.T) {
 	next.Generation = g
 	next.Container = "worker"
 	next.Repository = "registry.example/team/worker"
-	token, err := s.IssueCIPipelineToken(ctx, admin, "ci", 24, CIPipelineGrant{Project: "team", Target: "prod", AllowPublish: false})
+	token, err := s.IssueCIPipelineToken(ctx, admin, "ci", 24, pipeline.TargetGrant{Project: "team", Target: "prod", AllowPublish: false})
 	must(err)
 	suffix := "@sha256:" + strings.Repeat("a", 64)
 	queue := func(key, image string) (nodeops.Operation, error) {

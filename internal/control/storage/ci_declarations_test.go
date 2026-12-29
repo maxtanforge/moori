@@ -2,12 +2,14 @@ package storage
 
 import (
 	"errors"
-	"github.com/maxtanforge/moori/internal/core/nodecaps"
-	"github.com/maxtanforge/moori/internal/core/nodeops"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/maxtanforge/moori/internal/core/nodecaps"
+	"github.com/maxtanforge/moori/internal/core/nodeops"
+	"github.com/maxtanforge/moori/internal/core/pipeline"
 )
 
 func TestCIDeclarationAdmissionAndReplay(t *testing.T) {
@@ -28,7 +30,7 @@ func TestCIDeclarationAdmissionAndReplay(t *testing.T) {
 	if _, err = s.DeclareCI(ctx, token, "key", req); err == nil {
 		t.Fatal("missing node grant")
 	}
-	if err = s.SetCINodeGrant(ctx, admin, "build", CINodeGrant{Node: LocalExecutorID, Generation: 1}, false); err != nil {
+	if err = s.SetCINodeGrant(ctx, admin, "build", pipeline.NodeGrant{Node: LocalExecutorID, Generation: 1}, false); err != nil {
 		t.Fatal(err)
 	}
 	a, err := s.DeclareCI(ctx, token, "key", req)
@@ -87,7 +89,7 @@ func TestCIDeclaredContainerFirstCreationAndUpdate(t *testing.T) {
 	must(err)
 	token, err := s.IssueCIPipelineToken(ctx, admin, "build", 24)
 	must(err)
-	must(s.SetCINodeGrant(ctx, admin, "build", CINodeGrant{Node: LocalExecutorID, Generation: 1}, false))
+	must(s.SetCINodeGrant(ctx, admin, "build", pipeline.NodeGrant{Node: LocalExecutorID, Generation: 1}, false))
 	d := CIDeclaration{Project: "app", Target: "production", Kind: "container", Node: LocalExecutorID, Source: "https://git.example/123", RunNumber: 1, Container: "web", Repository: "registry.example", Image: "registry.example/team/app@sha256:" + strings.Repeat("1", 64)}
 	first, err := s.DeclareCI(ctx, token, "run1", d)
 	must(err)
@@ -236,7 +238,7 @@ func TestCIDeclarationConcurrentReplayAndRebind(t *testing.T) {
 	must(err)
 	token, err := s.IssueCIPipelineToken(ctx, admin, "build", 24)
 	must(err)
-	must(s.SetCINodeGrant(ctx, admin, "build", CINodeGrant{Node: LocalExecutorID, Generation: 1}, false))
+	must(s.SetCINodeGrant(ctx, admin, "build", pipeline.NodeGrant{Node: LocalExecutorID, Generation: 1}, false))
 	d := CIDeclaration{Project: "app", Target: "prod", Kind: "compose", Node: LocalExecutorID, Source: "https://git.example/123", RunNumber: 1, Compose: "services: {web: {image: registry.test/app@sha256:" + strings.Repeat("3", 64) + "}}", RunURL: "https://git.example/123/actions/1", Commit: strings.Repeat("a", 40)}
 	type result struct {
 		r   CIDeclarationReceipt
@@ -266,7 +268,7 @@ func TestCIDeclarationConcurrentReplayAndRebind(t *testing.T) {
 	_, generation, err := s.IssueAgentCredential(ctx, "edge", time.Hour)
 	must(err)
 	must(s.RecordAgentCapabilities(ctx, "edge", generation, nodecaps.Supported()))
-	must(s.SetCINodeGrant(ctx, admin, "build", CINodeGrant{Node: "edge", Generation: generation}, false))
+	must(s.SetCINodeGrant(ctx, admin, "build", pipeline.NodeGrant{Node: "edge", Generation: generation}, false))
 	var instance string
 	must(s.db.QueryRow("SELECT instance_id FROM targets WHERE id=?", d.Target).Scan(&instance))
 	next := d
@@ -306,7 +308,7 @@ func TestCIDeclarationRequiresExplicitBoundAdoption(t *testing.T) {
 	must(err)
 	token, err := s.IssueCIPipelineToken(ctx, admin, "build", 1)
 	must(err)
-	must(s.SetCINodeGrant(ctx, admin, "build", CINodeGrant{Node: LocalExecutorID, Generation: 1}, false))
+	must(s.SetCINodeGrant(ctx, admin, "build", pipeline.NodeGrant{Node: LocalExecutorID, Generation: 1}, false))
 	original := strings.Repeat("f", 64)
 	_, err = s.CreateCIPipelineTarget(ctx, admin, CIPipelineTarget{Project: "app", Target: "prod", Kind: "container", Node: LocalExecutorID, Generation: 1, Container: "web", Repository: "registry.example", MigrationContainerID: original})
 	must(err)

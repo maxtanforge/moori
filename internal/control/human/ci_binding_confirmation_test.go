@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/maxtanforge/moori/internal/control/storage"
+	"github.com/maxtanforge/moori/internal/core/pipeline"
 )
 
 func TestConfirmUnchangedCIBindingReviewsUncertainRun(t *testing.T) {
@@ -26,7 +27,7 @@ func TestConfirmUnchangedCIBindingReviewsUncertainRun(t *testing.T) {
 	must(store.RecordNodeOperationCapability(ctx, storage.LocalExecutorID, 1, time.Now()))
 	token, err := store.IssueCIPipelineToken(ctx, admin.Value, "build", 1)
 	must(err)
-	must(store.SetCINodeGrant(ctx, admin.Value, "build", storage.CINodeGrant{Node: storage.LocalExecutorID, Generation: 1}, false))
+	must(store.SetCINodeGrant(ctx, admin.Value, "build", pipeline.NodeGrant{Node: storage.LocalExecutorID, Generation: 1}, false))
 	id := strings.Repeat("f", 64)
 	draft := storage.CIPipelineTarget{Project: "app", Target: "prod", Kind: "container", Node: storage.LocalExecutorID, Generation: 1,
 		Container: "web", Repository: "registry.example", MigrationContainerID: id}

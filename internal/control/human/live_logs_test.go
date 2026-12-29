@@ -15,6 +15,7 @@ import (
 
 	"github.com/maxtanforge/moori/internal/control/dispatch"
 	"github.com/maxtanforge/moori/internal/control/dispatch/dispatchtest"
+	"github.com/maxtanforge/moori/internal/control/human/stream"
 	"github.com/maxtanforge/moori/internal/control/storage"
 	"github.com/maxtanforge/moori/internal/transport/agentwire"
 	"github.com/maxtanforge/moori/internal/transport/logstream"
@@ -41,7 +42,7 @@ func testLiveLogCancellation(t *testing.T, reason string) {
 	mux := http.NewServeMux()
 	Mount(mux, store, ViewOptions{})
 	broker := new(logstream.Broker)
-	MountLiveLogs(mux, store, broker, nil)
+	stream.MountLiveLogs(mux, store, broker, nil)
 	endpoint := dispatch.LiveLogEndpoint(store, broker)
 	agentMux := http.NewServeMux()
 	agentMux.Handle("GET /agent/v1/log-stream/next", endpoint)

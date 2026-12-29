@@ -7,21 +7,15 @@ import (
 	"time"
 
 	"github.com/maxtanforge/moori/internal/core/nodeops"
+	"github.com/maxtanforge/moori/internal/core/pipeline"
 )
 
-type CIPipelineGrant struct {
-	InstanceID   string `json:"instance_id,omitempty"`
-	Project      string `json:"project"`
-	Target       string `json:"target"`
-	AllowPublish bool   `json:"allow_publish"`
-}
-
 type CIPipelineToken struct {
-	ID         string            `json:"id"`
-	ExpiresAt  time.Time         `json:"expires_at"`
-	Revoked    bool              `json:"revoked"`
-	NodeGrants []CINodeGrant     `json:"node_grants"`
-	Grants     []CIPipelineGrant `json:"grants"`
+	ID         string                 `json:"id"`
+	ExpiresAt  time.Time              `json:"expires_at"`
+	Revoked    bool                   `json:"revoked"`
+	NodeGrants []pipeline.NodeGrant   `json:"node_grants"`
+	Grants     []pipeline.TargetGrant `json:"grants"`
 }
 
 type CIPipelineRun struct {
@@ -182,15 +176,13 @@ func (s *Store) PageCIPipelineTokens(ctx context.Context, session, target, after
 	return page, rows.Err()
 }
 
-func (s *Store) IssueCIPipelineToken(ctx context.Context, session, id string, ttlHours int, grants ...CIPipelineGrant) (string, error) {
-	return s.IssueCIPipelineTokenWithNodes(ctx, session, id, ttlHours, grants, nil)
+func (s *Store) IssueCIPipelineToken(ctx context.Context, session, id string, ttlHours int, grants ...pipeline.TargetGrant) (string, error) {
+	return s.IssuePipelineToken(ctx, session, pipeline.IssueCommand{ID: id, TTLHours: ttlHours, Grants: grants})
 }
 
-func (s *Store) IssueCIPipelineTokenWithNodes(ctx context.Context, session, id string, ttlHours int, grants []CIPipelineGrant, nodes []CINodeGrant) (string, error) {
-	if len(nodes) > 50 {
-		return "", ErrInvalid
-	}
-	if !webhookKey.MatchString(id) || ttlHours < 1 || ttlHours > 3*365*24 || len(grants) > 50 {
+// IssuePipelineToken commits the credential, its grants and their audit trail together.
+func (s *Store) IssuePipelineToken(ctx context.Context, session string, cmd pipeline.IssueCommand) (string, error) {
+	if err := cmd.Validate(); err != nil {
 		return "", ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -205,31 +197,34 @@ func (s *Store) IssueCIPipelineTokenWithNodes(ctx context.Context, session, id s
 	if err = requireRecoveryComplete(ctx, tx); err != nil {
 		return "", err
 	}
-	token, err := createServiceToken(ctx, tx, id, time.Now().Add(time.Duration(ttlHours)*time.Hour))
+	token, err := createServiceToken(ctx, tx, cmd.ID, time.Now().Add(time.Duration(cmd.TTLHours)*time.Hour))
 	if err != nil {
 		return "", err
 	}
-	if err = addProjectAudit(ctx, tx, "", "ci_credential.issued", actor, id, ""); err != nil {
+	if err = addProjectAudit(ctx, tx, "", "ci_credential.issued", actor, cmd.ID, ""); err != nil {
 		return "", err
 	}
-	for _, grant := range grants {
+	for _, grant := range cmd.Grants {
 		if err = checkGrantInstance(ctx, tx, grant); err != nil {
 			return "", err
 		}
-		if err = grantCITarget(ctx, tx, actor, id, grant); err != nil {
+		if err = grantCITarget(ctx, tx, actor, cmd.ID, grant); err != nil {
 			return "", err
 		}
 	}
-	for _, node := range nodes {
-		if err = grantCINode(ctx, tx, actor, id, node); err != nil {
+	for _, node := range cmd.NodeGrants {
+		if err = grantCINode(ctx, tx, actor, cmd.ID, node); err != nil {
 			return "", err
 		}
 	}
-	return token, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	return token, nil
 }
 
 // Browser grants are tied to the environment that the administrator selected.
-func checkGrantInstance(ctx context.Context, tx *sql.Tx, g CIPipelineGrant) error {
+func checkGrantInstance(ctx context.Context, tx *sql.Tx, g pipeline.TargetGrant) error {
 	if g.InstanceID == "" {
 		return nil
 	} // Trusted programmatic callers can address a target by name.
@@ -243,7 +238,7 @@ func checkGrantInstance(ctx context.Context, tx *sql.Tx, g CIPipelineGrant) erro
 	return nil
 }
 
-func grantCITarget(ctx context.Context, tx *sql.Tx, actor, id string, g CIPipelineGrant) error {
+func grantCITarget(ctx context.Context, tx *sql.Tx, actor, id string, g pipeline.TargetGrant) error {
 	res, err := tx.ExecContext(ctx, `INSERT INTO ci_credential_grants(credential,project,target,can_publish)
  SELECT ?,t.project,t.id,? FROM targets t WHERE t.project=? AND t.id=?
  AND (NOT ? OR NOT EXISTS(SELECT 1 FROM ci_container_targets b WHERE b.target=t.id))
@@ -254,7 +249,7 @@ func grantCITarget(ctx context.Context, tx *sql.Tx, actor, id string, g CIPipeli
 	return addProjectAudit(ctx, tx, g.Project, "ci_credential.granted", actor, id, g.Target)
 }
 
-func (s *Store) SetCIGrant(ctx context.Context, session, id string, g CIPipelineGrant, remove bool) error {
+func (s *Store) SetCIGrant(ctx context.Context, session, id string, g pipeline.TargetGrant, remove bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

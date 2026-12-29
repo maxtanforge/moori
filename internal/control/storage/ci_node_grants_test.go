@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/maxtanforge/moori/internal/core/nodeops"
+	"github.com/maxtanforge/moori/internal/core/pipeline"
 )
 
 func TestCINodeGrantScopeAndRevocation(t *testing.T) {
@@ -27,15 +28,15 @@ func TestCINodeGrantScopeAndRevocation(t *testing.T) {
 	check(err)
 	_, err = s.CreateCIPipelineTarget(ctx, admin, CIPipelineTarget{Project: "app", Target: "live", Node: LocalExecutorID, Generation: 1, Container: "web", Repository: "registry.test"})
 	check(err)
-	token, err := s.IssueCIPipelineToken(ctx, admin, "pipeline", 1, CIPipelineGrant{Project: "app", Target: "live"})
+	token, err := s.IssueCIPipelineToken(ctx, admin, "pipeline", 1, pipeline.TargetGrant{Project: "app", Target: "live"})
 	check(err)
 	if _, _, err = requireCINodeGrant(ctx, s.db, token, LocalExecutorID); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("target grant expanded: %v", err)
 	}
-	check(s.SetCIGrant(ctx, admin, "pipeline", CIPipelineGrant{Project: "app", Target: "live"}, true))
-	local := CINodeGrant{Node: LocalExecutorID, Generation: 1}
+	check(s.SetCIGrant(ctx, admin, "pipeline", pipeline.TargetGrant{Project: "app", Target: "live"}, true))
+	local := pipeline.NodeGrant{Node: LocalExecutorID, Generation: 1}
 	check(s.SetCINodeGrant(ctx, admin, "pipeline", local, false))
-	check(s.SetCINodeGrant(ctx, admin, "pipeline", CINodeGrant{Node: "edge", Generation: gen}, false))
+	check(s.SetCINodeGrant(ctx, admin, "pipeline", pipeline.NodeGrant{Node: "edge", Generation: gen}, false))
 	image := "registry.test/app@sha256:" + strings.Repeat("a", 64)
 	op, err := s.QueueCIContainerDeployment(ctx, token, "app", "live", "first", image, time.Now())
 	check(err)
@@ -87,8 +88,8 @@ func TestCIComposeNodeRevocationBeforeClaim(t *testing.T) {
 	must(s.EnsureLocalExecutor(ctx))
 	_, err = s.CreateCIPipelineTarget(ctx, admin, CIPipelineTarget{Project: "app", Target: "stage", Node: LocalExecutorID, Generation: 1, Kind: "compose"})
 	must(err)
-	node := CINodeGrant{Node: LocalExecutorID, Generation: 1}
-	token, err := s.IssueCIPipelineTokenWithNodes(ctx, admin, "compose", 24, nil, []CINodeGrant{node})
+	node := pipeline.NodeGrant{Node: LocalExecutorID, Generation: 1}
+	token, err := s.IssuePipelineToken(ctx, admin, pipeline.IssueCommand{ID: "compose", TTLHours: 24, NodeGrants: []pipeline.NodeGrant{node}})
 	must(err)
 	_, err = s.PublishForService(ctx, token, Publication{Project: "app", Target: "stage", ID: "r1", Compose: "services: {web: {image: nginx:build}}", Images: map[string]string{"web": "docker.io/library/nginx@sha256:" + strings.Repeat("a", 64)}})
 	must(err)
@@ -113,7 +114,7 @@ func TestCIComposeNodeRevocationBeforeClaim(t *testing.T) {
 	_, err = s.ReadServiceDeployment(ctx, token, id)
 	must(err)
 	must(s.SetCINodeGrant(ctx, admin, "compose", node, true))
-	must(s.SetCINodeGrant(ctx, admin, "compose", CINodeGrant{Node: "edge", Generation: generation}, false))
+	must(s.SetCINodeGrant(ctx, admin, "compose", pipeline.NodeGrant{Node: "edge", Generation: generation}, false))
 	if _, err = s.ReadServiceDeployment(ctx, token, id); err == nil {
 		t.Fatal("new placement could read a deployment authorized only on the old node")
 	}

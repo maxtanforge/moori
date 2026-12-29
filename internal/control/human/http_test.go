@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/maxtanforge/moori/internal/control/human/browser"
 	"github.com/maxtanforge/moori/internal/control/storage"
 )
 
@@ -78,7 +79,7 @@ func TestWriteErrorMapsTargetBusyToConflict(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
-			writeError(recorder, tc.err)
+			browser.WriteError(recorder, tc.err)
 			if recorder.Code != http.StatusConflict {
 				t.Fatalf("writeError status = %d, want %d", recorder.Code, http.StatusConflict)
 			}
@@ -93,7 +94,7 @@ func TestWriteErrorMapsTargetBusyToConflict(t *testing.T) {
 				t.Fatalf("writeError envelope = %q (%v)", recorder.Body.String(), err)
 			}
 			recorder = httptest.NewRecorder()
-			writeNodeOperationError(recorder, tc.err)
+			browser.WriteNodeOperationError(recorder, tc.err)
 			if recorder.Code != http.StatusConflict {
 				t.Fatalf("writeNodeOperationError status = %d, want %d", recorder.Code, http.StatusConflict)
 			}

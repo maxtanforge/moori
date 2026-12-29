@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/maxtanforge/moori/internal/control/human/browser"
 	"github.com/maxtanforge/moori/internal/control/observability"
 	"github.com/maxtanforge/moori/internal/control/storage"
 )
@@ -64,7 +65,7 @@ func TestNodeDisplayNamesPersistWithoutChangingIdentity(t *testing.T) {
 			r.Header.Set("Content-Type", "application/json")
 		}
 		if session != "" {
-			r.AddCookie(&http.Cookie{Name: cookieName, Value: session})
+			r.AddCookie(&http.Cookie{Name: browser.CookieName, Value: session})
 		}
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)

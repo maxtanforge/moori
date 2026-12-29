@@ -7,15 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/maxtanforge/moori/internal/core/pipeline"
 )
 
 //go:embed ci_node_grants.sql
 var ciNodeGrantSchema string
-
-type CINodeGrant struct {
-	Node       string `json:"node"`
-	Generation int64  `json:"generation"`
-}
 
 func requireCINodeGrant(ctx context.Context, q queryRower, token, node string) (string, int64, error) {
 	hash, err := credentialHash(token)
@@ -33,7 +30,7 @@ func requireCINodeGrant(ctx context.Context, q queryRower, token, node string) (
 	return id, gen, err
 }
 
-func grantCINode(ctx context.Context, tx *sql.Tx, actor, id string, g CINodeGrant) error {
+func grantCINode(ctx context.Context, tx *sql.Tx, actor, id string, g pipeline.NodeGrant) error {
 	if g.Node == "" || g.Generation <= 0 {
 		return ErrInvalid
 	}
@@ -46,7 +43,7 @@ func grantCINode(ctx context.Context, tx *sql.Tx, actor, id string, g CINodeGran
 	return addProjectAudit(ctx, tx, "", "ci_credential.node_granted", actor, id, fmt.Sprintf("%s / %d", g.Node, g.Generation))
 }
 
-func (s *Store) SetCINodeGrant(ctx context.Context, session, id string, g CINodeGrant, remove bool) error {
+func (s *Store) SetCINodeGrant(ctx context.Context, session, id string, g pipeline.NodeGrant, remove bool) error {
 	if g.Node == "" || g.Generation <= 0 {
 		return ErrInvalid
 	}

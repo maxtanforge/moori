@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/maxtanforge/moori/internal/core/nodeops"
+	"github.com/maxtanforge/moori/internal/core/pipeline"
 )
 
 func TestReviewedCIReceiptAfterRebind(t *testing.T) {
@@ -27,7 +28,7 @@ func TestReviewedCIReceiptAfterRebind(t *testing.T) {
 			must(err)
 			token, err := s.IssueCIPipelineToken(ctx, admin, "build", 24)
 			must(err)
-			must(s.SetCINodeGrant(ctx, admin, "build", CINodeGrant{Node: LocalExecutorID, Generation: 1}, false))
+			must(s.SetCINodeGrant(ctx, admin, "build", pipeline.NodeGrant{Node: LocalExecutorID, Generation: 1}, false))
 			d := CIDeclaration{Project: "app", Target: "prod", Node: LocalExecutorID, Kind: "container", Container: "web", Repository: "registry.example", Image: "registry.example/team/app@sha256:" + strings.Repeat("d", 64), Source: "git/123", RunNumber: 1}
 			first, err := s.DeclareCI(ctx, token, "run1", d)
 			must(err)
@@ -98,7 +99,7 @@ func TestLateDeclaredCreateReceiptPreservesRuntimeBaseline(t *testing.T) {
 	must(err)
 	token, err := s.IssueCIPipelineToken(ctx, admin, "build", 24)
 	must(err)
-	must(s.SetCINodeGrant(ctx, admin, "build", CINodeGrant{Node: LocalExecutorID, Generation: 1}, false))
+	must(s.SetCINodeGrant(ctx, admin, "build", pipeline.NodeGrant{Node: LocalExecutorID, Generation: 1}, false))
 	restart := "unless-stopped"
 	secret := "release-config-test-value"
 	d := CIDeclaration{Project: "app", Target: "prod", Node: LocalExecutorID, Kind: "container", Container: "web",

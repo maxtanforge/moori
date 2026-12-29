@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/maxtanforge/moori/internal/control/storage"
+	"github.com/maxtanforge/moori/internal/core/pipeline"
 )
 
 func TestDeclarationBearerHTTP(t *testing.T) {
@@ -48,7 +49,7 @@ func TestDeclarationBearerHTTP(t *testing.T) {
 		return res
 	}
 	call("key", body, 403)
-	if err = s.SetCINodeGrant(ctx, admin, "ci", storage.CINodeGrant{Node: storage.LocalExecutorID, Generation: 1}, false); err != nil {
+	if err = s.SetCINodeGrant(ctx, admin, "ci", pipeline.NodeGrant{Node: storage.LocalExecutorID, Generation: 1}, false); err != nil {
 		t.Fatal(err)
 	}
 	call("key", "{", 400)
@@ -84,7 +85,7 @@ func TestDeclarationBearerHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.SetCINodeGrant(ctx, admin, "other", storage.CINodeGrant{Node: storage.LocalExecutorID, Generation: 1}, false); err != nil {
+	if err = s.SetCINodeGrant(ctx, admin, "other", pipeline.NodeGrant{Node: storage.LocalExecutorID, Generation: 1}, false); err != nil {
 		t.Fatal(err)
 	}
 	cancelRun(receipt.ID, observer, 404)
@@ -106,7 +107,7 @@ func TestDeclarationBearerHTTP(t *testing.T) {
 		t.Fatal("first deployment lost declaration configuration")
 	}
 	cancelRun(receipt.ID, token, 409)
-	if err = s.SetCINodeGrant(ctx, admin, "ci", storage.CINodeGrant{Node: storage.LocalExecutorID, Generation: 1}, true); err != nil {
+	if err = s.SetCINodeGrant(ctx, admin, "ci", pipeline.NodeGrant{Node: storage.LocalExecutorID, Generation: 1}, true); err != nil {
 		t.Fatal(err)
 	}
 	cancelRun(receipt.ID, token, 404)

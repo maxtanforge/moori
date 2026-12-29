@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/maxtanforge/moori/internal/control/human/browser"
 	"github.com/maxtanforge/moori/internal/control/storage"
 	"github.com/maxtanforge/moori/internal/core/deployment"
 	"github.com/maxtanforge/moori/internal/core/release"
@@ -49,7 +50,7 @@ func TestProjectAccessAndAudit(t *testing.T) {
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Idempotency-Key", "test-operation")
 		if who != "" {
-			r.AddCookie(&http.Cookie{Name: cookieName, Value: sessions[who]})
+			r.AddCookie(&http.Cookie{Name: browser.CookieName, Value: sessions[who]})
 		}
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)

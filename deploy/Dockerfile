@@ -1,10 +1,10 @@
 # Current control plane, including its Go-embedded browser UI.
 FROM --platform=$BUILDPLATFORM node:24-alpine AS frontend
 WORKDIR /src/frontend
-COPY frontend/package*.json ./
-RUN npm ci --no-audit --no-fund
+COPY frontend/package.json frontend/pnpm-lock.yaml ./
+RUN npm install -g "$(node -p "require('./package.json').packageManager")" && pnpm install --frozen-lockfile
 COPY frontend/ ./
-RUN npm run build
+RUN pnpm run build
 
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 WORKDIR /src

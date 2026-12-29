@@ -5,20 +5,18 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
-	"mime"
 	"net/http"
 	"time"
 
+	"github.com/maxtanforge/moori/internal/control/ci/model"
 	"github.com/maxtanforge/moori/internal/control/storage"
 	"github.com/maxtanforge/moori/internal/core/nodecaps"
 	"github.com/maxtanforge/moori/internal/core/nodeops"
 	"github.com/maxtanforge/moori/internal/core/registry"
 )
 
-func MountContainerWebhooks(mux *http.ServeMux, store *storage.Store) {
-	const path = "/api/v1/webhooks/containers/{hook}"
-	handle := func(w http.ResponseWriter, r *http.Request) {
+func containerWebhooks(store WebhookService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		token, ok := bearer(r)
 		if !ok || len(token) > 128 {
@@ -32,35 +30,23 @@ func MountContainerWebhooks(mux *http.ServeMux, store *storage.Store) {
 		var op nodeops.Operation
 		var err error
 		status := http.StatusOK
-		if r.Method == http.MethodGet {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead:
 			op, err = store.ContainerWebhookOperation(ctx, hook, token, r.PathValue("operation"), now)
-		} else {
-			keys := r.Header.Values("Idempotency-Key")
-			if len(keys) != 1 || !validID(keys[0], 128) {
-				http.Error(w, "valid Idempotency-Key required", http.StatusBadRequest)
+		case http.MethodPost:
+			key, ok := idempotencyKey(w, r)
+			if !ok {
 				return
 			}
-			media, _, mediaErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
-			if mediaErr != nil || media != "application/json" {
-				http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
+			var body model.WebhookReq
+			if !decodeCI(w, r, 4096, &body) {
 				return
 			}
-			r.Body = http.MaxBytesReader(w, r.Body, 4096)
-			body := struct {
-				Image string `json:"image"`
-			}{}
-			dec := json.NewDecoder(r.Body)
-			dec.DisallowUnknownFields()
-			if err := dec.Decode(&body); err != nil {
-				invalidBody(w, err)
-				return
-			}
-			if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
-				invalidBody(w, err)
-				return
-			}
-			op, err = store.QueueContainerWebhook(ctx, hook, token, keys[0], body.Image, now)
+			op, err = store.QueueContainerWebhook(ctx, hook, token, key, body.Image, now)
 			status = http.StatusAccepted
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
 		}
 		switch {
 		case errors.Is(err, storage.ErrForbidden):
@@ -86,6 +72,4 @@ func MountContainerWebhooks(mux *http.ServeMux, store *storage.Store) {
 			_ = json.NewEncoder(w).Encode(op)
 		}
 	}
-	mux.HandleFunc("POST "+path, handle)
-	mux.HandleFunc("GET "+path+"/{operation}", handle)
 }

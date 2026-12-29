@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
-	"mime"
 	"net/http"
 	"time"
 
@@ -20,20 +18,8 @@ func (h Handler) Publish(w http.ResponseWriter, r *http.Request) {
 		unauthorized(w)
 		return
 	}
-	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || media != "application/json" {
-		http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
-		return
-	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-	dec.DisallowUnknownFields()
 	var p storage.Publication
-	if err := dec.Decode(&p); err != nil {
-		invalidBody(w, err)
-		return
-	}
-	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
-		invalidBody(w, err)
+	if !decodeCI(w, r, 1<<20, &p) {
 		return
 	}
 	if !validID(p.Project, 128) || !validID(p.Target, 128) || !validID(p.ID, 128) || p.Template != "" && !validID(p.Template, 128) {

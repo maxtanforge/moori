@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/maxtanforge/moori/internal/control/human/browser"
 	"github.com/maxtanforge/moori/internal/control/storage"
 	"github.com/maxtanforge/moori/internal/core/deployment"
 )
@@ -38,7 +39,7 @@ func TestComposeTemplateAPI(t *testing.T) {
 		req.Header.Set("Origin", "https://control.example")
 		req.Header.Set("Content-Type", "application/json")
 		if authenticated {
-			req.AddCookie(&http.Cookie{Name: cookieName, Value: session})
+			req.AddCookie(&http.Cookie{Name: browser.CookieName, Value: session})
 		}
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, req)
@@ -65,6 +66,9 @@ func TestComposeTemplateAPI(t *testing.T) {
 		t.Fatalf("invalid preview: %+v, %v", preview, err)
 	}
 	const deployment = `{"project":"apps","target":"production","idempotency_key":"test-key"}`
+	// A preview stays read-only even with a complete deployment payload.
+	call(http.MethodPost, collection+"/"+item.ID+"/versions/1/preview", deployment, 200, true)
+	call(http.MethodPost, collection+"/"+item.ID+"/versions/1/deploy", `{"project":"apps","target":"production"}`, 400, true)
 	response = call(http.MethodPost, collection+"/"+item.ID+"/versions/1/deploy", deployment, 202, true)
 	if !strings.Contains(response.Body.String(), "dep-") {
 		t.Fatalf("missing deployment id: %s", response.Body)
@@ -114,7 +118,7 @@ networks:
 		req := httptest.NewRequest(http.MethodPost, "https://control.example"+path+action, strings.NewReader("{"+body+"}"))
 		req.Header.Set("Origin", "https://control.example")
 		req.Header.Set("Content-Type", "application/json")
-		req.AddCookie(&http.Cookie{Name: cookieName, Value: session})
+		req.AddCookie(&http.Cookie{Name: browser.CookieName, Value: session})
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, req)
 		if w.Code != status {

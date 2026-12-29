@@ -31,7 +31,16 @@ func TestCINodeGrantAdminRoutes(t *testing.T) {
 	}
 	tokens := "/api/v1/ci/tokens"
 	grant := tokens + "/pipe/node-grants/local"
-	request(http.MethodPost, tokens, `{"id":"pipe","ttl_hours":24,"node_grants":[{"node":"local","generation":1}]}`, 201)
+	for _, body := range []string{
+		`{"id":"pipe","ttl_hours":0}`,
+		`{"id":"pipe","ttl_hours":26281}`,
+		`{"id":"pipe","ttl_hours":1,"grants":[{"project":"p","target":"test"}]}`,
+		`{"id":"pipe","ttl_hours":1,"node_grants":[{"node":"local","generation":0}]}`,
+		`{"id":"pipe","ttl_hours":1,"node_grants":[{"node":"local","generation":1},{"node":"local","generation":1}]}`,
+	} {
+		request(http.MethodPost, tokens, body, http.StatusBadRequest)
+	}
+	request(http.MethodPost, tokens, `{"id":"pipe","ttl_hours":26280,"node_grants":[{"node":"local","generation":1}]}`, 201)
 	checkNodes := func(want int) {
 		t.Helper()
 		var listing struct {

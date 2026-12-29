@@ -19,6 +19,8 @@ import (
 
 	"github.com/maxtanforge/moori/internal/control/ci"
 	"github.com/maxtanforge/moori/internal/control/human"
+	"github.com/maxtanforge/moori/internal/control/human/registries"
+	"github.com/maxtanforge/moori/internal/control/human/stream"
 	"github.com/maxtanforge/moori/internal/control/observability"
 	"github.com/maxtanforge/moori/internal/control/storage"
 	"github.com/maxtanforge/moori/internal/core/deployment"
@@ -215,7 +217,7 @@ func testBrowserSession(t *testing.T, viaProxy bool) {
 		return nodeops.Result{}, fmt.Errorf("unexpected fixture operation %q for %q", req.Action, req.Target)
 	}
 	human.Mount(mux, store, human.ViewOptions{AgentInvitation: authority.Invitation, LocalExecution: true, NodeState: nodeState, Health: health, RunLocalOperation: run})
-	human.MountLiveLogs(mux, store, nil, func(_ context.Context, id string, _ int, _, all bool) (io.ReadCloser, error) {
+	stream.MountLiveLogs(mux, store, nil, func(_ context.Context, id string, _ int, _, all bool) (io.ReadCloser, error) {
 		if id != containerID {
 			return nil, fmt.Errorf("unexpected test stream %q", id)
 		}
@@ -224,14 +226,14 @@ func testBrowserSession(t *testing.T, viaProxy bool) {
 		}
 		return io.NopCloser(strings.NewReader("current-run\n")), nil
 	})
-	human.MountContainerTerminal(mux, store, new(execstream.Broker), func(_ context.Context, id string, _, _ int) (execstream.Terminal, error) {
+	stream.MountContainerTerminal(mux, store, new(execstream.Broker), func(_ context.Context, id string, _, _ int) (execstream.Terminal, error) {
 		if id != containerID {
 			return nil, fmt.Errorf("unexpected terminal container %q", id)
 		}
 		return solidFixtureTerminal{strings.NewReader("fixture terminal output")}, nil
 	})
-	human.MountImageArchives(mux, store, archives)
-	human.MountRegistries(mux, store, vaultKey)
+	stream.MountImageArchives(mux, store, archives)
+	registries.Mount(mux, store, vaultKey)
 	mux.HandleFunc("POST /_test/solid-project-release", func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		artifact, err := release.Compile(ctx, []byte("services: {web: {image: 'nginx@"+usedImage+"'}}"), nil, nil, nil)
@@ -385,4 +387,3 @@ func TestBrowserSolidAccount(t *testing.T) {
 	}
 	t.Log(string(output))
 }
-
